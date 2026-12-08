@@ -240,8 +240,15 @@ var xsn_miss: u64;
     return rc;
 }
 
-@insns(1415)
+// The account index has one writer: admission (shard 0 of xe_in.tl's
+// admission shards, TL_XE_ADM_K); the other shards (xsn_shard != 0) only find,
+// asking shard 0 to insert what they miss (xsn_ixget: XAD_IXASK
+// until it answered, and the record waits as for a balance).
+@insns(2330)
 @span(a, 20) fn xe_adm_idx(a: u64) -> u64 {
+    if xsn_shard != 0 {
+        return xsn_ixget(a);
+    }
     return xai_insert(a);
 }
 
@@ -687,6 +694,97 @@ var xsn_mapped: u64;
     xsn_new0 = xo_map(XSN_NBB, XO_POP);
     xsn_tok0 = xo_map(XSN_TOKB, XO_POP);
     xsn_rq = rq;
+    return 0;
+}
+
+// Admission shards but 0 (xe_in.tl, TL_XE_ADM_K): their asks to shard 0,
+// the account index's one writer. xe_in.tl sets the ring (xsn_ap_shard)
+// and, each pass, how far shard 0 answered (xsn_ixdone).
+const XSN_IXC = 1024;          // a shard's index asks remembered (direct-mapped)
+var xsn_ixq: u64;              // the ask ring (xe_in.tl xin_ixq[j]): 32-byte entries, seq and address
+var xsn_ixdone: u64;           // the last ask shard 0 answered (xe_in.tl xin_astep reads it each pass)
+var xsn_ixk: [u64; 1024];      // this shard's asks: the address's key, its seq
+var xsn_ixs: [u64; 1024];
+var xsn_ixseq: u64;            // its last ask's seq
+var xsn_n_ixa: u64;            // asks sent
+
+// Admission shards but 0 (xe_in.tl, TL_XE_ADM_K; xe_adm_idx): the account index of the
+// address at a: its index when it has one; else, while shard 0 has not
+// answered an ask for it, XAD_IXASK with xsn_unk = 1 (asked now, unless
+// asked before: the record is parked and decided again, xe_in.tl xin_wretry); else
+// (shard 0 answered and it still has none: the index full) XAI_NONE, as
+// shard 0's own insert answers it.
+@span(a, 20) fn xsn_ixget(a: u64) -> u64 {
+    let i = xai_find(a);
+    if i != XAI_NONE {
+        return i;
+    }
+    if xsn_ixneed(a) == 1 {
+        xsn_unk = 1;
+        return XAD_IXASK;
+    }
+    return XAI_NONE;
+}
+
+// Shards but 0: 1 while the address at a has no account index and shard 0
+// has not answered an ask for it yet (asked now, unless asked before and
+// still unanswered); 0 when it has one, or shard 0 answered and it still
+// has none (the index full: no index, the general tier, as shard 0's own
+// insert answers it). The account index has one writer, shard 0, as it had
+// one in a single admission process: no two processes ever insert.
+@span(a, 20) fn xsn_ixneed(a: u64) -> u64 {
+    if xai_find(a) != XAI_NONE {
+        return 0;
+    }
+    let key = xai_home(a) | 1;
+    let h = (key >> 40) & (XSN_IXC - 1);
+    if xsn_ixq == 0 {
+        return 0;
+    }
+    let done = xsn_ixdone;
+    if xsn_ixk[h] == key {
+        if xsn_ixs[h] <= done {
+            return 0;
+        }
+        return 1;
+    }
+    let p = xq_prod(xsn_ixq, 43);
+    let f = xq_reserve(p, 1);
+    if f == 0 {
+        return 1;                    // the ring full: asked again at a later try
+    }
+    if xq_free_n(f) == 0 {
+        xq_pub(p, f, 0);
+        return 1;
+    }
+    let seq = wadd(xsn_ixseq, 1);
+    let d = xq_slot(p, f, 0, 32);
+    store64(d, seq);
+    mem_copy(d + 8, a, 20);
+    xq_pub(p, f, 1);
+    xsn_ixseq = seq;
+    xsn_ixk[h] = key;
+    xsn_ixs[h] = seq;
+    xsn_n_ixa = wadd(xsn_n_ixa, 1);
+    return 1;
+}
+
+// Admission shard j's process (xe_in.tl, TL_XE_ADM_K), after its fork and
+// xsn_ap_on: its asks on its own request ring rq; and the other shards
+// (j > 0) find in the account index, never insert, and keep a seen table
+// of their own (the table has one writer; each shard's records are its own
+// senders', so only its own finalized transactions can repeat in them).
+var xsn_shard: u64;          // this admission process's shard (0 the index's writer)
+fn xsn_ap_shard(rq: u64, j: u64, ixq: u64) -> u64 {
+    xsn_rq = rq;
+    xsn_shard = j;
+    if j != 0 {
+        xsn_ixq = ixq;
+        xsn_seen0 = xo_map(XSN_SEENB, XO_PRIV | XO_POP);
+        if xsn_seen0 == 0 {
+            return 1;
+        }
+    }
     return 0;
 }
 

@@ -204,6 +204,7 @@ enum XadRej {
     Wait, // not a verdict: admission's process parked the record (its sender's balance not published yet) and writes the verdict into its entry later
 }
 const XAD_NOIX = 4294967294;   // xe_adm_idx answers at or above it carry no index (XAI_SLOW, XR_NOIDX)
+const XAD_IXASK = 4294967293;  // xe_adm_idx: not known yet, asked (xe_seam_node.tl xsn_ixget, admission shards): refused XadRej.Acct, the record waits
 const XAD_DKX = 4294967296;    // debit keys of senders with no index: XAD_DKX + a fold of the address
 const XAD_DKG = 4611686018427387904;   // xe_adm_put's records: live, with no debit cell (2^62)
 
@@ -960,6 +961,9 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
         if blo != 0 || bhi != 0 {
             si = xe_adm_idx(r + XR_SENDER);
         }
+        if si == XAD_IXASK {
+            return xad_refuse(r, XadRej.Acct);
+        }
         if si >= XAD_NOIX {
             si = XR_NOIDX;
             noix = 1;
@@ -977,6 +981,9 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
     let ri = XR_NOIDX;
     if noix == 0 {
         ri = xe_adm_idx(r + XR_TO);
+        if ri == XAD_IXASK {
+            return xad_refuse(r, XadRej.Acct);
+        }
     } else {
         ri = xai_find(r + XR_TO);
     }

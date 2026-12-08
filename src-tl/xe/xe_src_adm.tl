@@ -12,12 +12,12 @@
 // xe_src_raw, nothing copied on the way to a block; a general record's
 // bytes over XAD_RAWC lie in the cell of xe_src.tl's big store its raw_ref
 // names (xe_in.tl xin_mfeed). Admitted refs arrive on the ready ring (u32 refs,
-// xin_rqid); xsa_feed, which the pipeline calls before each selection
+// xin_rqid, one per admission shard); xsa_feed, which the pipeline calls before each selection
 // (xe_src_v0_feed), finds what admission's step (xsa_pump, from the
 // intake step) moved onto the leader's own queue. Requeues and retries stay on that queue (a
 // requeue at its head, a retry at its tail; after XSV_TRIES retries the
 // ref is dropped). A finalized or dropped ref goes back to admission on
-// the fin ring (u32 refs, xin_fqid), which frees its slot, pending cell
+// the fin ring of the shard that holds it (u32 refs, xin_fqid, xin_rsh), which frees its slot, pending cell
 // and debit (xe_adm_fin). Admission and the leader run in one process
 // today; the two rings are the seam an admission process of its own would
 // take, each side writing only its own words of each.
@@ -58,6 +58,8 @@ var xsa_n_in: u64;             // refs taken from the ready ring, sent back
 var xsa_n_out: u64;
 var xsa_n_lin: u64;            // the consensus process's own refs queued, freed (TL_XE_ADM_PROC=1)
 var xsa_n_lout: u64;
+var xsa_tb: [u64; XSA_N];      // a flush's fin ring words (u32: ref | XIN_FINC) | shard << 32, in queue order
+var xsa_rr: u64;               // the ready ring the next step drains first (round robin over the shards)
 
 // A held ref onto the queue's tail (XSA_READY).
 @insns(31)
@@ -71,26 +73,22 @@ fn xsa_push(r: u64) -> u64 {
     return 1;
 }
 
-// The pending refs sent on the fin ring, as many as it has room for.
+// The pending refs sent back, each on the fin ring of the admission shard
+// whose pool slots hold it (xe_in.tl xin_rsh; one shard: all on its ring),
+// in queue order on each.
 fn xsa_flush() -> u64 {
     let ph = xsa_ph;
     let n = wsub(xsa_pt, ph);
     if n == 0 || n > XSA_N {
         return 0;
     }
-    let p = xq_prod(xin_fqid(), 7);
-    let f = xq_reserve(p, n);
-    if f == 0 {
-        return 0;
-    }
-    let m = xq_free_n(f);
     // admission in its own process (xe_in.tl, TL_XE_ADM_PROC=1): the
     // consensus process's own general refs freed here, not sent; each of
     // admission's refs' senders read again first, so admission frees a
     // pending debit only once its balance cell shows the block (xin_lref)
+    let k = 0;
     let i = 0;
-    let j = 0;
-    while i < n && j < m && i < XSA_N fuel XSA_N {
+    while i < n && i < XSA_N fuel XSA_N {
         let w = xsa_pr[wadd(ph, i) & xad_qmk & XSA_NM];
         let r = w & XSA_NM;
         i = i + 1;
@@ -99,14 +97,74 @@ fn xsa_flush() -> u64 {
             xsa_n_lout = wadd(xsa_n_lout, 1);
         } else {
             xin_lref(r);
-            xe_st32(xq_slot(p, f, j, 4), w);
-            j = j + 1;
+            xsa_tb[k & XSA_NM] = (w & 4294967295) | (xin_rsh(r) << 32);
+            k = wadd(k, 1);
         }
     }
+    xsa_ph = wadd(ph, n);
+    let t = 0;
+    let ns = xin_nshard();
+    let sh = 0;
+    while sh < ns && sh < 8 fuel 8 {
+        t = wadd(t, xsa_flush1(sh, k));
+        sh = sh + 1;
+    }
+    xsa_n_out = wadd(xsa_n_out, t);
+    return t;
+}
+
+// Shard sh's words of the k in xsa_tb onto its fin ring. A word its ring
+// has no room for goes back on the pending queue (never: a ring holds
+// every ref of the pool). How many were sent.
+fn xsa_flush1(sh: u64, k: u64) -> u64 {
+    let c = 0;
+    let i = 0;
+    while i < k && i < XSA_N fuel XSA_N {
+        if (xsa_tb[i] >> 32) == sh {
+            c = wadd(c, 1);
+        }
+        i = i + 1;
+    }
+    if c == 0 {
+        return 0;
+    }
+    let p = xq_prod(xin_fqid(sh), 7);
+    let f = xq_reserve(p, c);
+    if f == 0 {
+        xsa_back_all(sh, k, 0);
+        return 0;
+    }
+    let m = xq_free_n(f);
+    let j = 0;
+    i = 0;
+    while i < k && j < m && i < XSA_N fuel XSA_N {
+        let w = xsa_tb[i];
+        if (w >> 32) == sh {
+            xe_st32(xq_slot(p, f, j, 4), w & 4294967295);
+            j = wadd(j, 1);
+        }
+        i = i + 1;
+    }
     xq_pub(p, f, j);
-    xsa_ph = wadd(ph, i);
-    xsa_n_out = wadd(xsa_n_out, j);
+    if j < c {
+        xsa_back_all(sh, k, i);
+    }
     return j;
+}
+
+// Shard sh's words of the k in xsa_tb from i0 on back on the pending
+// queue (its fin ring had no room for them).
+fn xsa_back_all(sh: u64, k: u64, i0: u64) -> u64 {
+    let i = i0;
+    while i < k && i < XSA_N fuel XSA_N {
+        let w = xsa_tb[i];
+        if (w >> 32) == sh && wsub(xsa_pt, xsa_ph) <= xad_qmk {
+            xsa_pr[xsa_pt & xad_qmk & XSA_NM] = w & 4294967295;
+            xsa_pt = wadd(xsa_pt, 1);
+        }
+        i = i + 1;
+    }
+    return 0;
 }
 
 // A popped ref back to admission: finalized (fin 1) or dropped (0).
@@ -148,7 +206,21 @@ fn xsa_pump() -> u64 {
         return 0;
     }
     xsa_flush();
-    let c = xq_cons(xin_rqid(), 8);
+    // every shard's ready ring, the first one in turn
+    let k = xin_nshard();
+    let t = 0;
+    let i = 0;
+    while i < k && i < 8 fuel 8 {
+        t = wadd(t, xsa_pump1(wadd(xsa_rr, i) % k));
+        i = i + 1;
+    }
+    xsa_rr = wadd(xsa_rr, 1);
+    return t;
+}
+
+// Shard sh's ready ring's refs onto the queue.
+fn xsa_pump1(sh: u64) -> u64 {
+    let c = xq_cons(xin_rqid(sh), 8);
     let f = xq_peek(c, XSA_N);
     if f == 0 {
         return 0;
@@ -316,18 +388,32 @@ fn xsa_retry(r: u64) -> u64 {
     return k;
 }
 
-// Refs on the queue, and those still on the ready ring.
-@insns(80)
+// Refs on the queue, and those still on the ready rings.
+@insns(585)
 @total fn xsa_ready() -> u64 {
-    let q = xin_rqid();
-    return wadd(wsub(xsa_qt, xsa_qh), wsub(xq_stat(q, 6), xq_stat(q, 7)));
+    let t = wsub(xsa_qt, xsa_qh);
+    let k = xin_nshard();
+    let sh = 0;
+    while sh < k && sh < 8 fuel 8 {
+        let q = xin_rqid(sh);
+        t = wadd(t, wsub(xq_stat(q, 6), xq_stat(q, 7)));
+        sh = sh + 1;
+    }
+    return t;
 }
 
 // Refs not back with admission: every ref it published, less those sent
-// back on the fin ring.
-@insns(49)
+// back on the fin rings.
+@insns(384)
 @total fn xsa_live() -> u64 {
-    return wsub(xq_stat(xin_rqid(), 6), xsa_n_out);
+    let t = 0;
+    let k = xin_nshard();
+    let sh = 0;
+    while sh < k && sh < 8 fuel 8 {
+        t = wadd(t, xq_stat(xin_rqid(sh), 6));
+        sh = sh + 1;
+    }
+    return wsub(t, xsa_n_out);
 }
 
 // Ref r's mempool ring position + 1 (a general record's, xe_in.tl

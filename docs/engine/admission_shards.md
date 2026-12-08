@@ -65,3 +65,24 @@ The mempool process's CPU at saturation (perf, 30 s):
 
 K = 1 (today) against K = 2 and 4, load.sh at 50k and 150k offered, TL_RPC_HOLD=0 on both arms until
 W4's hold fix lands, N=3 interleaved.
+
+## Sender partition (src-tl/lib/snd_part.tl)
+
+xe's admission shards (src-tl/xe/xe_in.tl, TL_XE_ADM_K; docs/engine/xe_intake.md section 8) pick a sender's shard with
+this function, so a sender's transactions, and its nonce order, stay in one shard (disk3's mempool shards are to
+use the same one):
+
+- `snd_seed_init() -> u64`: the node's seed, 64 bits from getrandom(2) through node/hex.tl's rand seam
+  (nd_random64), drawn on the first call and returned unchanged after. The consensus process calls it before it
+  forks anything; the seed is a plain global, so every process forked later (front workers, shards) has the same
+  one. `snd_seed_pin(s)` sets it instead, for tests and replays.
+- `snd_part(a20, n) -> u64` (@total, @span(a20, 20), @pre(1 <= n <= 64), @insns(27)): the shard in [0, n) of
+  the 20-byte sender at a20. k = ld64le(a20) ^ ld64le(a20 + 8) ^ ld32le(a20 + 16) ^ seed; h = the high 32 bits of
+  k * 0x9E3779B97F4A7C15 (mod 2^64); the shard is (h * n) >> 32. No division and no keccak: a sender is already
+  keccak output, and the seed, unknown outside the node, keeps crafted senders from piling onto one shard.
+  Every process of one node agrees; two nodes generally do not.
+- src-tl/tests/snd_part.tl checks it: within 2% of uniform for n = 2, 4 and 8 over 100,000 pseudo-random
+  senders, < n for every n in 1..64, the same shards under a pinned seed, and senders picked onto one shard under
+  one seed spread evenly under another.
+- Linked in xe's validator builds (src-tl/node/sources.sh FW_XE_SRC, before xe_in.tl), so tl0c can inline it
+  into its caller.

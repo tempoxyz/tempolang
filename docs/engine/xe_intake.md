@@ -721,6 +721,49 @@ flowchart LR
   time in passes that had records or fins. Both stats lines end with ` dgive`: pool slots given back while
   free (xe_adm.tl xad_free of a ref not pooled, a slot given back twice; xe_adm_dgive), admission's process's and
   the leader's, 0 in in.sh's runs.
+- **Shards by sender (TL_XE_ADM_K=K, 1..8, default 1; only with TL_XE_ADM_PROC=1).** K admission processes,
+  forked one after another right after the front workers, shard j owning the senders with
+  snd_part(sender, K) == j (src-tl/lib/snd_part.tl, linked before xe_in.tl in node/sources.sh's FW_XE_SRC; its
+  seed drawn in xin_init before every fork). A sender's transactions, and so its pending cells, debits,
+  forwarded transactions and repeats, all meet in one shard; a record with no recovered sender goes to shard 0,
+  which refuses it as before.
+  - Rings: each front worker s has K rings and K arenas, one per shard (an arena is released in order, so one
+    consumer each), made by xin_init before the forks; arenas XIN_AB / K rounded to a power of two, at least
+    4 MiB. xin_fw_flush computes each staged record's shard after the batch's recovery and puts it on that ring
+    (with K > 1 after a room check on every ring, so a batch goes whole or waits). Each staging position notes
+    its shard and its place in that ring, so answers stay in each connection's request order whichever ring
+    decided them.
+  - Roles: shard 0 XIN_RAP (3), shard j >= 1 XIN_RAS + j (49..55).
+  - Pool: admission's slots split evenly (xin_plo; the last shard takes the remainder) and its XIN_FPA
+    footprint slots likewise, the leader keeping the top XIN_GEN. Each shard publishes its own slots in use;
+    the workers' XIN_FULL check sums them.
+  - Per shard its own ready ring, fin ring and request ring; the leader's xsa_pump (xe_src_adm.tl) drains the K
+    ready rings round robin, xsa_flush sends each finalized or dropped ref to the fin ring of the shard whose
+    slot range holds it (xin_rsh), and the leader answers asks from all K request rings each step. Each shard
+    sleeps on its own wake word.
+  - The leader's caches (seen, mempool hashes, balances, token policies, head facts) have one writer, the
+    leader, and any number of readers. Balance cells are keyed by sender index, which only the sender's shard
+    asks for.
+  - The account index (xe_aix.tl) keeps one writer, shard 0: recipients are anyone's, so a partition by sender
+    cannot give each address one writer, and the platform has no compare-and-swap. A shard j >= 1 only finds
+    (xe_seam_node.tl xsn_ixget); before it admits a hot record whose sender or recipient is missing it asks
+    shard 0 (xsn_ixneed: address and a sequence number) and the record waits in its ring, as for a balance;
+    shard 0 inserts each asked address in its next pass, publishes the last sequence it answered and wakes the
+    shard. So every address keeps one index; the cost is one shard-0 pass of latency the first time a shard
+    meets an address.
+  - Pinning: TL_XE_ADM_CPU=c pins shard j to CPU c + j.
+  - Stats: each shard writes its counters to its block of a shared stats page; the stats line's ap fields are
+    their sums, and it ends with ` shards in/adm/busy_us/ixask/nap` and one
+    `j:<in>/<adm>/<busy us>/<index asks>/<sleeps>` per shard. scripts/test.sh runs tests/xe/in.sh with
+    K=2 as xe_in_ap2.
+  - Measured (the dev Hand, 5 shared CPUs, indicative only): scripts/engine/xe_adm_lat.sh, 40,000 transfers
+    from 1,000 senders over one connection at 20,000 a second, TL_XE_SRC=1, N=3 interleaved. K=1 abusy_us
+    67,101 / 59,066 / 58,779; K=2 the busier shard's busy_us 36,175 / 43,038 / 40,393 (median -32%), both
+    shards' sum 69,389 / 84,144 / 78,826 (+33%: each shard's own passes, ~500 index asks a run). Every
+    transfer answered and admitted in both; answer p50 244-297 us against 274-289 us. 20,000 a second does
+    not saturate one shard here, so this shows the per-shard cost, not a throughput gain. The default (K=1)
+    against the commit before it, N=9 interleaved: abusy_us median 62,350 against 59,615, answer p50 272
+    against 271 us (within the box's noise).
 - **One copy of the state.** in.sh's check holds: admission's process maps no state; on the test's devnet its PSS
   is ~110 MB (its tables, its share of the slab and caches) against the consensus process's ~530 MB.
 
