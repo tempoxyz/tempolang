@@ -36,6 +36,8 @@ Box: c7i.metal-24xl (48 physical cores, 96 vCPUs, Xeon Platinum 8488C, IFMA). Me
 
 These N=3 runs used the MADV_NOHUGEPAGE form of the fix; the committed MADV_RANDOM form ran wide 6 of 6 fast (139,163-153,582, all_ok).
 
+On main 9918257a5 itself (the fix as landed, plus 0bdde6dc4 and 357dfaf6b), same box and method: wide 153,364 / 152,261 / 152,324 tx/s and m1 (1M txs, one run) 153,339, all checker all_ok, verify 13.1-13.9 µs/tx.
+
 **L per stage, µs/tx (1e6 / the stage's tx_s, median of 3), against ENGINE.md 10.1's L column:**
 
 | Stage on L | m1 (1M) | wide | 10.1 at 300k | 10.1 at 1M |
