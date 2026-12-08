@@ -2056,6 +2056,7 @@ fn node_start(gen: u64) -> u64 {
                         flush();
                         vh_fork_idle(1);
                         vt_vs_start();
+                        vt_vtr_start();
                         vh_fork_idle(0);
                     }
                 }

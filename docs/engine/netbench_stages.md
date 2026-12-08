@@ -507,6 +507,15 @@ TL_VTR's AWS A/B (6f0173b50 both arms, TL_VTR=1 vs 0, 4 validators, 50k tx/s off
 live-pool A/B's arms (the same verify code) differed by 0.1-0.3 us/tx too. At ~1.5k-tx blocks that is
 within the noise; it stays off until a 300k-sized block (the bench box) resolves it.
 
+**On by default since the bench box resolved it (Dec 8 2026).** c7i.metal-48xl (192 vCPU), the 1M
+chain (49 blocks of 20k transfers) imported through the input catch-up with its sender workers (TL_CUVS,
+d70ae06e5) and the worker started there too, val built FULL_R3=1, TL_XE=3 TL_XE_VERIFY=1 TL_PAR=0, 5
+interleaved pairs: verify 5.47/5.36/4.99/5.00/5.05 us/tx with TL_VTR=0 (median 5.05) and
+4.92/4.92/5.09/4.89/4.95 with TL_VTR=1 (median 4.92), lower in 4 of 5 pairs; 9 of 10 pairs over two sets
+at the default 16 sender workers. imp_list_root (4.4% of the importing process's samples) leaves the
+verifying thread; part of it comes back as its own sender recovery in vt_mp_hints (1.1% to 3.9%), since
+execution now reaches the hints sooner. TL_VTR=0 keeps the root inline.
+
 ## The live-pool fix (mp_live != 0) at c2918ebe1, AWS A/B, 2026-12-08
 
 **Landed as a bug fix: the consensus thread 0.979 to 0.933 us/tx (window, median of 12

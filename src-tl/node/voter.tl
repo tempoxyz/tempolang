@@ -1101,7 +1101,8 @@ fn vt_vs_start() -> u64 {
 // --- the transactions root's worker (TL_VTR) ---
 // A peer block's transactions root (import.tl imp_body: imp_list_root, a
 // trie of every transaction's bytes) cost the verifying thread ~0.5 us a
-// transaction before execution started. With TL_VTR=1 vt_vtr_start forks
+// transaction before execution started. With TL_VTR=1 (the default;
+// TL_VTR=0 keeps it inline) vt_vtr_start forks
 // one worker beside the sender workers; vt_apply copies the block's bytes
 // into the worker's shared region (vtr_post: one copy, ~0.02 us a
 // transaction), and imp_body leaves the root to it (imp_txr_defer); the
@@ -1155,13 +1156,13 @@ var vt_vtr_wus: u64;               // the last block's wait for the answer (us)
     return vtr_sl(32, 32);
 }
 
-// Forks the worker (TL_VTR set), once: 1 when it runs, else 0.
+// Forks the worker (TL_VTR unset or nonzero), once: 1 when it runs, else 0.
 fn vt_vtr_start() -> u64 {
     if vtr_sh != 0 || vtr_read == VtrRead.Read {
         return 0;
     }
     vtr_read = VtrRead.Read;
-    let m = imp_env(bufaddr(vtr_k), 7, 0);
+    let m = imp_env(bufaddr(vtr_k), 7, 1);
     if m == 0 {
         return 0;
     }
