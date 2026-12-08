@@ -556,6 +556,34 @@ both arms, TL_NETPROF=1 with TL_MP_BK=0 / 1 (run 48072025630, N=1):
   thread: mp_txh's batches on the sender workers (vsw), which read the same bytes, leaving ch3r the
   pool lookups.
 
+## TL_VSH: the arriving block's hashes on the sender workers, not landed, 2026-12-08
+
+The idea (the "Next for 0.5" above): vt_vs_block copies the block's transaction list into a shared
+region, bumps a request word and wakes the sender workers (vsw). Each worker walks the list with rlp_hdr,
+hashes every nw-th batch of 128 with keccak256_many and stores its count. The consensus thread spin-waits
+for all of them (5 ms deadline, else inline mp_txh) and copies the hashes into mp_hx.
+
+Built on wip/vsh (087a7b645, off by default; TL_VSH=2 also hashes inline and counts differences; vsw
+gains hus = hash wall us and hw = 0 inline / 1 workers / 2 workers with a difference). meter --check and
+scorecard green, GROUP=node senders and mempool pass. AWS, IMPL=xe-d3, 4 validators us-east-1, 50k tx/s
+offered, same commit both arms, TL_NETPROF=1:
+
+- Correctness (run 48101656529, TL_VSH=2 vs 1): 5,490 blocks / 8.8M txs on the workers, hw=1 on every
+  one: no difference, no late or bad answer.
+- Timing (run 48112337945, TL_VSH=0 vs 1, N=1):
+
+| arm | hash wall us/tx (4 validators) | vsw prep us/tx | tps | ch3_handle us/tx |
+|---|---|---|---|---|
+| a (TL_VSH=0, inline) | 0.177-0.212 | 0.357-0.423 | 34,115 | 0.4154 |
+| b (TL_VSH=1, workers) | 0.198-0.216 | 0.374-0.423 | 34,072 | 0.4247 |
+
+- Slower on every validator. Inline keccak256_many is already ~0.19 us/tx (the ~0.3 us/tx above was
+  before the batched path), and the copy, wake and wait for the slowest worker cost as much as the hashing
+  they take away. Rounds 2-3 were cancelled: a per-validator loss on all 4 leaves nothing for N=3 to flip.
+- Not landed: a synchronous hand-off cannot beat a 0.19 us/tx inline hash. Only overlap would help
+  (hashing started at arrival while the thread does other work, collected at vt_vs_block).
+- **Next for 0.5:** AEAD decrypt (open, 0.23-0.36 us/tx) off the consensus thread.
+
 ## Commands
 
     # box: setup once, then N=3 interleaved, stages per run under ~/bench-box/runs/<id>/landed-*/stages.txt
