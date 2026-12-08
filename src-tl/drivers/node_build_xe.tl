@@ -23,7 +23,7 @@ var nbx_np: u64;                   // proposals made
 @span(parent, 32, out, 32) fn nb_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if nbx_np == 0 {
         nbx_sk = imp_env(bufaddr(nbx_k1), 12, 0);
-        xrp_start();                 // x3_prep's lanes (xe/xe_x3.tl), forked before the first proposal
+        xrl_start();                 // x3_prep's lanes (xe/xe_rl.tl), forked before the first proposal
         nbh_start();
     }
     let r = xg_propose(parent, view, ts_ms, out);

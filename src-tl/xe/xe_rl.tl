@@ -1,0 +1,513 @@
+// xe_rl.tl: x3_prep's recovery lanes, work-stealing (prefix xrl_).
+//
+// x3_prep's per-signature work after the walk (the signing hash, the
+// sender's recovery, the replay hash keccak256(payload || sender) and the
+// seen key keccak256(replay || u(1)): ~5 us a transaction, most of the
+// leader's prep) runs on XRL lanes: worker processes forked once at startup
+// (xrl_start, without the node's large private mappings: xe_x4.tl
+// x4_fork_skip) that share one mapping with the leader.
+//
+// A round: the leader (xe_x3.tl xq_stage) stages each entry in the mapping
+// (its descriptor and payload: written by the leader only, never by a
+// lane), then posts the round's number and entry count to every worker.
+// The entries are cut into pieces of XRL_PC signatures (a full batch for
+// the 8-way keccak and IFMA recovery). Every party (the leader is party 0,
+// worker w party w + 1) walks the pieces once, worker w from its own
+// starting piece, and takes each piece whose claim word does not hold the
+// round yet: it stores the round there and runs the piece. Two parties may
+// race to one piece and both run it; each writes only its own results.
+//
+// Results are lane-private and round-tagged: party q writes piece p's
+// results into its own area (XRL_R + XRL_RQ q) and then, after a fence,
+// the round into its own tag word for p. The leader reads a piece's results
+// from a party whose tag for it holds the round, so it never reads a
+// result another round, or a late worker, wrote: a party writes its area
+// only for pieces it runs, a tag only after the data, and never runs a
+// piece twice in one round. A piece no party answered for within
+// XRL_WAIT_NS after the leader's own walk the leader runs again itself
+// into its own area; its descriptors and payloads are the leader's and no
+// lane writes them, so a stalled worker can never change what the leader
+// reads, and the lanes stay on. A worker that reads a round's inputs while
+// the leader already stages the next one (a stalled worker) computes
+// garbage into its own area under the old round's tag, which nobody reads:
+// it checks every offset and length it reads before using it, and stops
+// its walk as soon as its control word moves on.
+//
+// Every output is a function of its entry's bytes alone (keccak256_many,
+// ecrecover_address_batch with srq_flush's validity rule: ok and low s), so
+// the results are the sequential passes'. A forked child of the leader
+// (another pid) and small batches run the passes themselves (xe_x3.tl). An
+// idle worker spins XRL_SPIN pauses, then sleeps on its control word
+// (futex).
+
+@deterministic;
+
+const XRL_MAXW = 7;                 // workers at most
+const XRL_NQ = 8;                   // parties: the leader and XRL_MAXW workers
+const XRL_SH = 4194304;             // the shared mapping: two banks
+const XRL_BK = 2097152;             // bank b (round rd's: rd & 1) at XRL_BK b, its offsets below
+const XRL_H = 512;                  // a bank's header: 0 its round, 8 its entries, 64 + 8 w worker w's first piece
+const XRL_C = 64;                   // worker w's control line at XRL_C * w (in bank 0's first 512 bytes): 0 the last round posted
+const XRL_PC = 8;                   // signatures a piece
+const XRL_NP = 32;                  // pieces at most (EB_MAX / XRL_PC)
+const XRL_D = 4096;                 // entry e's descriptor at XRL_D + 128 e: 0 data offset, 8 payload length, 16 parity, 24 kind (0 recover, 1 sender known, 2 invalid parity), 32 r, 64 s, 96 the known sender
+const XRL_CL = 36864;               // piece p's claim word at XRL_CL + 8 p: the last round a party took it in
+const XRL_T = 40960;                // party q's tag for piece p at XRL_T + 256 q + 8 p: the round its results are of
+const XRL_DATA = 49152;             // the payloads (each at an 8-aligned offset)
+const XRL_R = 1048576;              // party q's results: entry e's at XRL_R + XRL_RQ q + 128 e: 0 has a sender, 8 signing hash, 40 sender, 64 replay hash, 96 seen key
+const XRL_RQ = 32768;               // EB_MAX * 128
+const XRL_MIN = 32;                 // smaller batches stay sequential
+const XRL_WAIT_NS = 1000000;        // the leader's wait for a claimed piece before it runs it itself
+const XRL_SPIN = 1024;              // a worker's pauses before it sleeps (futex) between rounds
+const XRL_PBN = 2112;               // a private payload buffer (XFE_PBS: the payload and 20 bytes for the sender)
+
+machine XrlReady {
+    Unset, Ready;
+    Unset -> Ready;
+    Ready -> Ready;
+}
+var xrl_ready: XrlReady;            // xrl_start ran (its @once guard)
+@span(XRL_SH) var xrl_sh: u64;                    // the shared mapping (0: none)
+var xrl_n: u64;                     // workers (0: the lanes are off)
+var xrl_pid: u64;                   // the leader's pid
+var xrl_gen: u64;                   // the leader's last round
+var xrl_who: [u64; 64];             // bank b's piece p (32 b + p) -> the party whose results the leader reads
+var xrl_nb: u64;                    // rounds the lanes ran
+var xrl_redo: u64;                  // pieces the leader ran again after a wait
+var xrl_mine: u64;                  // pieces the leader ran in its own walk
+
+// A party's private buffers (each process has its own copy after the fork):
+// keccak256_many's arrays, the payload || sender preimages and the seen key
+// preimages of one piece.
+var xrl_ka: [u8; 192];
+var xrl_pb: [u8; 16896];            // XRL_PC * XRL_PBN
+var xrl_sp: [u8; 512];              // XRL_PC * 64
+var xrl_okv: [u64; 8];              // entry of the piece -> its payload was usable
+
+@pre(j < XRL_PC) fn xrl_kput(j: u64, src: u64, n: u64, dst: u64) -> u64 {
+    let a = mem_sl(bufaddr(xrl_ka), 192, 0, 192);
+    store64(mem_sl(a, 192, 8 * j, 8), src);
+    store64(mem_sl(a, 192, 8 * (XRL_PC + j), 8), n);
+    store64(mem_sl(a, 192, 8 * (2 * XRL_PC + j), 8), dst);
+    return 0;
+}
+
+@pre(m <= XRL_PC) fn xrl_kmany(m: u64) -> u64 {
+    if m == 0 {
+        return 0;
+    }
+    let a = mem_sl(bufaddr(xrl_ka), 192, 0, 192);
+    keccak256_many(m, a, a + 8 * XRL_PC, a + 16 * XRL_PC);
+    return 0;
+}
+
+// Party q's result line for bank b's entry e.
+@span(sh, XRL_SH, return, 128) @pre(b < 2 && q < XRL_NQ && e < EB_MAX) fn xrl_res(sh: u64, b: u64, q: u64, e: u64) -> u64 {
+    return mem_sl(sh, XRL_SH, XRL_BK * b + XRL_R + XRL_RQ * q + 128 * e, 128);
+}
+
+// Bank b's entry e's descriptor.
+@span(sh, XRL_SH, return, 128) @pre(b < 2 && e < EB_MAX) fn xrl_desc(sh: u64, b: u64, e: u64) -> u64 {
+    return mem_sl(sh, XRL_SH, XRL_BK * b + XRL_D + 128 * e, 128);
+}
+
+// Piece p of round rd (entries 8 p .. min(8 p + 8, n) - 1) by party q: the
+// signing hashes (kinds 0 and 2), the senders (kind 0 recovered in one
+// batch, valid only when ok with a low s as srq_flush), then for those with
+// a sender the replay hashes and seen keys, into q's own results; then q's
+// tag for p. Reads the descriptors and payloads (the leader's) and writes
+// only q's results and tag, and this process's own buffers and ecb_*.
+@span(sh, XRL_SH) @pre(b < 2 && q < XRL_NQ && p < XRL_NP) fn xrl_piece(sh: u64, b: u64, q: u64, p: u64, n: u64, rd: u64) -> u64 {
+    let lo = XRL_PC * p;
+    let hi = n;
+    if hi > lo + XRL_PC {
+        hi = lo + XRL_PC;
+    }
+    if hi > EB_MAX {
+        hi = EB_MAX;
+    }
+    // the payloads into this party's own buffers (offsets and lengths
+    // checked: a stalled worker may read a descriptor the leader rewrites)
+    let m = 0;
+    let cnt = 0;
+    if hi > lo {
+        cnt = hi - lo;
+    }
+    let i = 0;
+    while i < cnt && i < XRL_PC fuel XRL_PC {
+        let e = lo + i;
+        if e >= EB_MAX {
+            break;
+        }
+        let d = xrl_desc(sh, b, e);
+        let o = xrl_res(sh, b, q, e);
+        let po = load64(d);
+        let pn = load64(d + 8);
+        let ok = 0;
+        if i < XRL_PC && pn <= XRL_PBN - 20 && po >= XRL_DATA && po <= XRL_R && pn <= XRL_R - po {
+            let pb = mem_sl(bufaddr(xrl_pb), 16896, XRL_PBN * i, XRL_PBN);
+            hd_copy(mem_sl(pb, XRL_PBN, 0, pn), mem_sl(sh, XRL_SH, XRL_BK * b + po, pn), pn);
+            ok = 1;
+            if load64(d + 24) != 1 && m < XRL_PC {
+                xrl_kput(m, pb, pn, mem_sl(o, 128, 8, 32));
+                m = m + 1;
+            }
+        }
+        if i < XRL_PC {
+            xrl_okv[i] = ok;
+        }
+        i = i + 1;
+    }
+    xrl_kmany(m);
+    let nr = 0;
+    i = 0;
+    while i < cnt && i < XRL_PC fuel XRL_PC {
+        let e = lo + i;
+        if e >= EB_MAX {
+            break;
+        }
+        let d = xrl_desc(sh, b, e);
+        let o = xrl_res(sh, b, q, e);
+        if i < XRL_PC && xrl_okv[i] == 1 && load64(d + 24) == 0 && nr < XRL_PC {
+            let bi = mem_sl(bufaddr(ecb_in), 24832, 97 * nr, 97);
+            hd_copy(mem_sl(bi, 97, 0, 32), mem_sl(o, 128, 8, 32), 32);
+            hd_copy(mem_sl(bi, 97, 32, 64), mem_sl(d, 128, 32, 64), 64);
+            store8(bi + 96, load64(d + 16) & 1);
+            nr = nr + 1;
+        }
+        i = i + 1;
+    }
+    if nr > 0 {
+        ecrecover_address_batch(nr);
+    }
+    let k = 0;
+    i = 0;
+    while i < cnt && i < XRL_PC fuel XRL_PC {
+        let e = lo + i;
+        if e >= EB_MAX {
+            break;
+        }
+        let d = xrl_desc(sh, b, e);
+        let o = xrl_res(sh, b, q, e);
+        let kd = load64(d + 24);
+        let ok = 0;
+        if i < XRL_PC && xrl_okv[i] == 1 {
+            if kd == 0 {
+                if k < EB_MAX && ecb_ok[k] == 1 && ecb_lows[k] == 1 {
+                    hd_copy(mem_sl(o, 128, 40, 20), mem_sl(bufaddr(ecb_addr), 5120, 20 * k, 20), 20);
+                    ok = 1;
+                }
+                k = k + 1;
+            } else if kd == 1 {
+                hd_copy(mem_sl(o, 128, 40, 20), mem_sl(d, 128, 96, 20), 20);
+                ok = 1;
+            }
+        }
+        store64(o, ok);
+        i = i + 1;
+    }
+    // replay hashes: keccak256(payload || sender), the payload in this
+    // party's own buffer
+    m = 0;
+    i = 0;
+    while i < cnt && i < XRL_PC fuel XRL_PC {
+        let e = lo + i;
+        if e >= EB_MAX {
+            break;
+        }
+        let d = xrl_desc(sh, b, e);
+        let o = xrl_res(sh, b, q, e);
+        let pn = load64(d + 8);
+        if i < XRL_PC && xrl_okv[i] == 1 && load64(o) == 1 && pn <= XRL_PBN - 20 && m < XRL_PC {
+            let pl = pn + 20;
+            let pb = mem_sl(bufaddr(xrl_pb), 16896, XRL_PBN * i, XRL_PBN);
+            hd_copy(mem_sl(pb, XRL_PBN, pn, 20), mem_sl(o, 128, 40, 20), 20);
+            xrl_kput(m, pb, pl, mem_sl(o, 128, 64, 32));
+            m = m + 1;
+        }
+        i = i + 1;
+    }
+    xrl_kmany(m);
+    // seen keys: keccak256(replay || u(1))
+    m = 0;
+    i = 0;
+    while i < cnt && i < XRL_PC fuel XRL_PC {
+        let e = lo + i;
+        if e >= EB_MAX {
+            break;
+        }
+        let o = xrl_res(sh, b, q, e);
+        if i < XRL_PC && load64(o) == 1 && m < XRL_PC {
+            let sp = mem_sl(bufaddr(xrl_sp), 512, 64 * i, 64);
+            hd_copy(mem_sl(sp, 64, 0, 32), mem_sl(o, 128, 64, 32), 32);
+            hd_u64_32(mem_sl(sp, 64, 32, 32), HD_SEEN);
+            xrl_kput(m, sp, 64, mem_sl(o, 128, 96, 32));
+            m = m + 1;
+        }
+        i = i + 1;
+    }
+    xrl_kmany(m);
+    xo_fence();
+    store64(mem_sl(sh, XRL_SH, XRL_BK * b + XRL_T + 256 * q + 8 * p, 8), rd);
+    return 0;
+}
+
+// Party q's walk over round rd's np pieces (bank b) from piece p0: each
+// piece whose claim word does not hold rd yet is claimed and run. A worker
+// (q != 0, worker q - 1) stops once its control word is two rounds past rd
+// (the leader may restage bank b). Returns the pieces it ran.
+@span(sh, XRL_SH) @pre(b < 2 && q < XRL_NQ && np <= XRL_NP) fn xrl_walk(sh: u64, b: u64, q: u64, rd: u64, n: u64, np: u64, p0: u64) -> u64 {
+    let ran = 0;
+    let k = 0;
+    while k < np fuel XRL_NP {
+        if q != 0 && wsub(load64(mem_sl(sh, XRL_SH, XRL_C * (q - 1), 8)), rd) >= 2 {
+            break;
+        }
+        let p = (p0 + k) % np;
+        if p >= XRL_NP {
+            break;
+        }
+        let cl = mem_sl(sh, XRL_SH, XRL_BK * b + XRL_CL + 8 * p, 8);
+        if load64(cl) != rd {
+            store64(cl, rd);
+            xrl_piece(sh, b, q, p, n, rd);
+            ran = ran + 1;
+        }
+        k = k + 1;
+    }
+    return ran;
+}
+
+// Worker w's walk of round rd, as its bank's header gives it (nothing when
+// the header holds another round: a round already restaged).
+@span(sh, XRL_SH) @pre(w < XRL_MAXW) fn xrl_do(sh: u64, w: u64, rd: u64) -> u64 {
+    let b = rd & 1;
+    let h = mem_sl(sh, XRL_SH, XRL_BK * b + XRL_H, 128);
+    if load64(h) != rd {
+        return 0;
+    }
+    xo_fence();
+    let n = load64(h + 8);
+    let p0 = load64(mem_sl(h, 128, 64 + 8 * w, 8));
+    if n > EB_MAX {
+        return 0;
+    }
+    let np = (n + XRL_PC - 1) / XRL_PC;
+    if np > XRL_NP || p0 >= XRL_NP || b >= 2 {
+        return 0;
+    }
+    return xrl_walk(sh, b, w + 1, rd, n, np, p0);
+}
+
+// Worker w: serves its control line until the leader dies (xo_pdeath).
+// Two rounds may be live (the leader posts round rd + 1 before it joins
+// rd): the older one not yet walked first.
+@span(sh, XRL_SH) @pre(w < XRL_MAXW) fn xrl_serve(sh: u64, w: u64, ppid: u64) -> u64 {
+    xo_pdeath(ppid);
+    ly_child();
+    let c = mem_sl(sh, XRL_SH, XRL_C * w, XRL_C);
+    let last = 0;
+    let it = 0;
+    while it < 18446744073709551615 fuel 18446744073709551615 {
+        it = it + 1;
+        let g = load64(c);
+        if g == last {
+            let sp = 0;
+            while sp < XRL_SPIN && load64(c) == last fuel XRL_SPIN {
+                xo_pause();
+                sp = sp + 1;
+            }
+            if load64(c) == last {
+                xo_wait(c, last, 100000000);
+            }
+        } else {
+            xo_fence();
+            let r = g;
+            if g > 1 && wsub(g, 1) != last && wsub(g, last) == 2 {
+                r = wsub(g, 1);
+            }
+            xrl_do(sh, w, r);
+            last = r;
+        }
+    }
+    return 0;
+}
+
+// The party whose tag for bank b's piece p holds round rd, the leader
+// first; XRL_NQ when none.
+@span(sh, XRL_SH) @pre(b < 2 && p < XRL_NP) fn xrl_tagged(sh: u64, b: u64, p: u64, rd: u64) -> u64 {
+    let q = 0;
+    while q < XRL_NQ fuel XRL_NQ {
+        if load64(mem_sl(sh, XRL_SH, XRL_BK * b + XRL_T + 256 * q + 8 * p, 8)) == rd {
+            return q;
+        }
+        q = q + 1;
+    }
+    return XRL_NQ;
+}
+
+// Forks the workers once, at startup under TL_XE=3 or 4 (xe_x4.tl x4_warm
+// in the validator, drivers/node_build_xe.tl's first proposal): one fewer
+// than the CPUs this process may run on, at most XRL_MAXW. 1 when at least
+// one runs; else xrl_n stays 0 and x3_prep runs its passes itself.
+@once fn xrl_start() -> u64 {
+    if xrl_ready == XrlReady.Ready {
+        return 0;
+    }
+    xrl_ready = XrlReady.Ready;
+    let m = xe_getenv(bufaddr(xe_k1), 6);
+    if m != 3 && m != 4 {
+        return 0;
+    }
+    let a = xo_allowed();
+    if a < 2 {
+        return 0;
+    }
+    let n = a - 1;
+    if n > XRL_MAXW {
+        n = XRL_MAXW;
+    }
+    xrl_sh = xo_map(XRL_SH, 0);
+    if xrl_sh == 0 {
+        return 0;
+    }
+    let sh = xrl_sh;
+    let me = xo_getpid();
+    flush();
+    x4_fork_skip(1);
+    let got = 0;
+    let i = 0;
+    while i < n && i < XRL_MAXW fuel XRL_MAXW {
+        let pid = xo_fork();
+        if pid == 0 {
+            xrl_serve(sh, i, me);
+            xo_exit(0);
+        }
+        if sk_bad(pid) == 1 {
+            break;
+        }
+        got = got + 1;
+        i = i + 1;
+    }
+    x4_fork_skip(0);
+    xrl_pid = me;
+    xrl_gen = 0;
+    xrl_n = got;
+    if got == 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// Whether this process may run a round now: the lanes are on and this is
+// the leader that forked them.
+fn xrl_on() -> u64 {
+    if xrl_n == 0 || xrl_sh == 0 || xo_getpid() != xrl_pid {
+        return 0;
+    }
+    return 1;
+}
+
+// The bank the next round stages into (descriptors at XRL_D, payloads in
+// [XRL_DATA, XRL_R) of bank xrl_nextb()): the one of the round before the
+// last, which the leader joined already.
+fn xrl_nextb() -> u64 {
+    return wadd(xrl_gen, 1) & 1;
+}
+
+// Posts the next round over the n entries the leader staged in bank
+// xrl_nextb(): its header (entries, each worker's first piece, then the
+// round, written last), then every worker's control word and a wake.
+// Returns the round, 0 (nothing posted) when the lanes are off.
+@pre(n <= EB_MAX) fn xrl_go(n: u64) -> u64 {
+    if n == 0 || xrl_sh == 0 {
+        return 0;
+    }
+    let sh = xrl_sh;
+    let np = (n + XRL_PC - 1) / XRL_PC;
+    if np > XRL_NP {
+        return 0;
+    }
+    let nw = xrl_n;
+    if nw > XRL_MAXW {
+        nw = XRL_MAXW;
+    }
+    if nw == 0 {
+        return 0;
+    }
+    let rd = wadd(xrl_gen, 1);
+    let b = rd & 1;
+    let h = mem_sl(sh, XRL_SH, XRL_BK * b + XRL_H, 128);
+    store64(h + 8, n);
+    // (the leader joins later: the workers split every piece between them)
+    let w = 0;
+    while w < nw fuel XRL_MAXW {
+        store64(mem_sl(h, 128, 64 + 8 * w, 8), (w * np) / nw);
+        w = w + 1;
+    }
+    xo_fence();
+    store64(h, rd);
+    xo_fence();
+    w = 0;
+    while w < nw fuel XRL_MAXW {
+        let c = mem_sl(sh, XRL_SH, XRL_C * w, 8);
+        store64(c, rd);
+        xo_wake(c, 1);
+        w = w + 1;
+    }
+    xrl_gen = rd;
+    return rd;
+}
+
+// Round rd's (posted by xrl_go over n entries) results: the leader's own
+// walk of the pieces left, then every piece's results found (xrl_who) or,
+// after XRL_WAIT_NS, run again by the leader. Afterwards xrl_out(sh, rd & 1, e)
+// is entry e's result line. 0 when nothing was run.
+@pre(n <= EB_MAX) fn xrl_join(rd: u64, n: u64) -> u64 {
+    if n == 0 || xrl_sh == 0 || rd == 0 || wsub(xrl_gen, rd) >= 2 {
+        return 0;
+    }
+    let sh = xrl_sh;
+    let np = (n + XRL_PC - 1) / XRL_PC;
+    if np > XRL_NP {
+        return 0;
+    }
+    let b = rd & 1;
+    xrl_mine = wadd(xrl_mine, xrl_walk(sh, b, 0, rd, n, np, 0));
+    let p = 0;
+    while p < np && p < XRL_NP fuel XRL_NP {
+        let q = xrl_tagged(sh, b, p, rd);
+        if q == XRL_NQ {
+            let t0 = xo_now();
+            let k = 0;
+            while q == XRL_NQ fuel 18446744073709551615 {
+                xo_pause();
+                q = xrl_tagged(sh, b, p, rd);
+                k = wadd(k, 1);
+                if q == XRL_NQ && (k & 255) == 0 && wsub(xo_now(), t0) > XRL_WAIT_NS {
+                    break;
+                }
+            }
+            if q == XRL_NQ {
+                xrl_piece(sh, b, 0, p, n, rd);
+                xrl_redo = wadd(xrl_redo, 1);
+                q = 0;
+            }
+        }
+        xo_fence();
+        xrl_who[32 * b + p] = q;
+        p = p + 1;
+    }
+    xrl_nb = wadd(xrl_nb, 1);
+    return 1;
+}
+
+// Bank b's entry e's result line after xrl_join: in the area of the party
+// whose tag for e's piece held the round.
+@span(sh, XRL_SH, return, 128) @pre(b < 2 && e < EB_MAX) fn xrl_out(sh: u64, b: u64, e: u64) -> u64 {
+    let q = xrl_who[32 * b + e / XRL_PC];
+    if q >= XRL_NQ {
+        q = 0;
+    }
+    return xrl_res(sh, b, q, e);
+}

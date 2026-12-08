@@ -806,9 +806,13 @@ var x3_mkm_p: u64;
 // payload || sender) and seen keys keccak256(replay hash || u(1)) in one
 // keccak256_many each, the account indexes and token columns, flags hot,
 // sender and admitted. Each position's reason (x3_rsn: 0 the kernel's
-// shape, else x3_why's code) is set; returns c.
+// shape, else x3_why's code) is set; returns c. With the lanes on, a
+// batch's passes 2-5 finish while the caller walks the next one: complete
+// at the batch reaching n (or a call at k0 >= n), so a caller looping
+// k = k + c while k < n finds every record complete after its loop.
 fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
     if k0 >= n || n > PR_MAXTX {
+        xq_flush();
         return 0;
     }
     let c = 0;
@@ -842,11 +846,18 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
         }
         c = c + 1;
     }
-    // passes 2-4 on the lanes (xq_run), else here
+    // passes 2-4 and 5 on the lanes, pipelined (xq_stage: joined by the
+    // next batch's, or here when this batch reaches n, so every position
+    // below n is complete when the caller's loop ends), else here after
+    // the pending round's
     let m = 0;
-    if xq_run(c) == 1 {
-        return x3_prep5(k0, c, hf);
+    if xq_stage(k0, c, hf) == 1 {
+        if wadd(k0, c) >= n {
+            xq_flush();
+        }
+        return c;
     }
+    xq_flush();
     // pass 2: the signing hashes of those without a sender
     let j = 0;
     while j < c && j < XE_KB fuel XE_KB {
@@ -932,43 +943,51 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
 fn x3_prep5(k0: u64, c: u64, hf: u64) -> u64 {
     let j7 = 0;
     while j7 < c && j7 < XE_KB fuel XE_KB {
-        let x7 = x3_srec(x3_sref[j7]);
-        let p7 = wadd(k0, j7);
-        if (x3_spn[j7] != 0 || x3_sadm[j7] == 1) && p7 < PR_MAXTX {
-            let f7 = xr_flags(x7);
-            if (f7 & XR_F_SENDER) == 0 {
-                x3_rsn[p7] = x3_nohot(x7, hf, X3_W_SENDER);
-            } else if x3_sadm[j7] == 1 && xi_ax == 1 {
-                // admission's indexes and columns are the kernel's
-                // (xe_idx.tl xi_ax): kept as they are, the accounts' and
-                // tokens' records made on first sight; its fee column is
-                // pathUSD's (an admitted record names that fee token)
-                if xi_ax_acc(xr_sender_idx(x7), x7 + XR_SENDER) == 1 && xi_ax_acc(xr_recip_idx(x7), x7 + XR_TO) == 1 && xi_ax_tok(xr_token_col(x7), x7 + XR_TOKEN) == 1 && xi_ax_tok(xr_fee_col(x7), xi_fixa(XFA_PATH) + 12) == 1 {
-                    x3_rsn[p7] = 0;
-                } else {
-                    x3_rsn[p7] = x3_nohot(x7, hf, X3_W_IDX);
-                }
-            } else {
-                let si = xi_get(x7 + XR_SENDER);
-                let ti = xi_get(x7 + XR_TO);
-                let tok = xi_tokid(x7 + XR_TOKEN);
-                let ftk = tok;           // no fee token named: the call's (user_tokens[sender] zero: x3_hot checks it every block)
-                if (x3_mark(x7) & X3_MNOFT) == 0 {
-                    ftk = xi_tokid(xi_fixa(XFA_PATH) + 12);
-                }
-                if si < XI_MAX && ti < XI_MAX && tok < XE_NTOK && ftk < XE_NTOK {
-                    xr_set_idx(x7, si, ti);
-                    xr_set_colf(x7, tok, ftk, f7 | XR_F_ADMIT);
-                    x3_set_mark(x7, (wadd(hf, 1) << 16) | (x3_mark(x7) & X3_MNOFT) | 2);
-                    x3_rsn[p7] = 0;
-                } else {
-                    x3_rsn[p7] = x3_nohot(x7, hf, X3_W_IDX);
-                }
-            }
-        }
+        x3_p5one(wadd(k0, j7), x3_sref[j7], x3_spn[j7], x3_sadm[j7], hf);
         j7 = j7 + 1;
     }
     return c;
+}
+
+// Pass 5 for position p7 (its record's ref, signing payload length and
+// admission bit): its reason, and for a hot one its indexes, columns,
+// flags and mark.
+fn x3_p5one(p7: u64, ref: u64, spn: u64, adm: u64, hf: u64) -> u64 {
+    let x7 = x3_srec(ref);
+    if (spn == 0 && adm != 1) || p7 >= PR_MAXTX {
+        return 0;
+    }
+    let f7 = xr_flags(x7);
+    if (f7 & XR_F_SENDER) == 0 {
+        x3_rsn[p7] = x3_nohot(x7, hf, X3_W_SENDER);
+    } else if adm == 1 && xi_ax == 1 {
+        // admission's indexes and columns are the kernel's
+        // (xe_idx.tl xi_ax): kept as they are, the accounts' and
+        // tokens' records made on first sight; its fee column is
+        // pathUSD's (an admitted record names that fee token)
+        if xi_ax_acc(xr_sender_idx(x7), x7 + XR_SENDER) == 1 && xi_ax_acc(xr_recip_idx(x7), x7 + XR_TO) == 1 && xi_ax_tok(xr_token_col(x7), x7 + XR_TOKEN) == 1 && xi_ax_tok(xr_fee_col(x7), xi_fixa(XFA_PATH) + 12) == 1 {
+            x3_rsn[p7] = 0;
+        } else {
+            x3_rsn[p7] = x3_nohot(x7, hf, X3_W_IDX);
+        }
+    } else {
+        let si = xi_get(x7 + XR_SENDER);
+        let ti = xi_get(x7 + XR_TO);
+        let tok = xi_tokid(x7 + XR_TOKEN);
+        let ftk = tok;           // no fee token named: the call's (user_tokens[sender] zero: x3_hot checks it every block)
+        if (x3_mark(x7) & X3_MNOFT) == 0 {
+            ftk = xi_tokid(xi_fixa(XFA_PATH) + 12);
+        }
+        if si < XI_MAX && ti < XI_MAX && tok < XE_NTOK && ftk < XE_NTOK {
+            xr_set_idx(x7, si, ti);
+            xr_set_colf(x7, tok, ftk, f7 | XR_F_ADMIT);
+            x3_set_mark(x7, (wadd(hf, 1) << 16) | (x3_mark(x7) & X3_MNOFT) | 2);
+            x3_rsn[p7] = 0;
+        } else {
+            x3_rsn[p7] = x3_nohot(x7, hf, X3_W_IDX);
+        }
+    }
+    return 0;
 }
 
 // Position c's walk: ref's raw bytes through xfe_t76 into the scratch
@@ -2847,6 +2866,7 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
         }
         k = wadd(k, c);
     }
+    xq_flush();
     // their tokens' configs and fee sides (once a block)
     let m = 0;
     let i = 0;
@@ -4122,298 +4142,32 @@ unitless x3_put_nonce "writes the hot segment's seen (nonce) entries: h is a tra
 
 
 // ---- prep lanes ---------------------------------------------------------------
-// x3_prep's per-signature work after the walk (the signing hash, the sender's
-// recovery, the replay hash keccak256(payload || sender) and the seen key
-// keccak256(replay || u(1)): passes 2-4 above, ~5 us a transaction, most of
-// the leader's prep) split over XRP lanes: worker processes forked once at
-// startup (xrp_start, without the node's large private mappings: xe_x4.tl
-// x4_fork_skip, as xe_seal.tl's helper) that share one mapping with the
-// leader. The leader stages each entry (its payload, r, s, parity, or the
-// sender the record already has) in the mapping, cuts the batch into
-// xrp_n + 1 contiguous ranges, runs the first itself (xq_job) while worker
-// w runs range w + 1 (xrp_post), then, once every worker answered
-// (xrp_join), writes each entry's results where passes 2-4 write them.
-// Every output is a function of its entry's bytes alone (keccak256_many,
-// ecrecover_address_batch with srq_flush's validity rule: ok and low s), so
-// the results are the sequential passes'. A worker that does not answer
-// within XRP_WAIT_NS turns the lanes off for good (xrp_n 0, the mapping,
-// which the late worker may still read and write, never touched again)
-// before anything was written back, and x3_prep runs that batch's passes
-// itself from the slots' private data; a forked child of the leader
-// (another pid) and small batches run them too. An idle worker spins
-// XRP_SPIN pauses, then sleeps on its control word (futex).
-const XRP_MAXW = 7;                 // workers at most
-const XRP_SH = 1048576;             // the shared mapping
-const XRP_C = 64;                   // worker w's control line at XRP_C * w: 0 gen, 8 lo, 16 hi, 24 done
-const XQ_D = 4096;                  // entry e's descriptor at XQ_D + 128 e: 0 data offset, 8 payload length, 16 parity, 24 kind (0 recover, 1 sender known, 2 invalid parity), 32 r, 64 s, 96 the known sender
-const XQ_O = 40960;                 // entry e's results at XQ_O + 128 e: 0 has a sender, 8 signing hash, 40 sender, 64 replay hash, 96 seen key
-const XQ_DATA = 81920;              // the payloads, each followed by 20 bytes for the sender
-const XRP_MIN = 32;                 // smaller batches stay sequential
-const XRP_WAIT_NS = 2000000000;
-const XRP_SPIN = 1024;              // a worker's pauses before it sleeps (futex) between batches
-machine XrpReady {
-    Unset, Ready;
-    Unset -> Ready;
-    Ready -> Ready;
-}
-var xrp_ready: XrpReady;            // xrp_start ran (its @once guard)
-var xrp_sh: u64;                    // the shared mapping (0: none)
-var xrp_n: u64;                     // workers taking batches (0: the lanes are off)
-var xrp_pid: u64;                   // the leader's pid
-var xrp_gen: u64;
-var xrp_lo: [u64; 8];
-var xrp_hi: [u64; 8];
-var xrp_nb: u64;                    // batches the lanes took
-var xq_ix: [u64; 256];              // entry -> its slot in x3_prep's batch
+// x3_prep's passes 2-4 on the recovery lanes (xe_rl.tl), pipelined: the
+// batch just walked is staged in the next bank (each slot's descriptor and
+// payload) and posted as a round, its slots' refs, payload lengths and
+// admission bits kept with the bank (xq_bref, xq_bspn, xq_badm, entries ->
+// slot xq_bix), and x3_prep returns to walk the next batch while the lanes
+// work; the round is joined (xq_fin: its results written into the records,
+// then pass 5) before the round after it posts, and after the last batch
+// (xq_flush). Pass 5 runs in batch order, so the indexes it hands out are
+// the sequential passes'. Each output is a function of its entry's bytes
+// alone, so the records are the sequential passes'.
+var xq_bref: [u64; 512];            // bank b's slot j (256 b + j): its record's ref
+var xq_bspn: [u64; 512];            // its signing payload length (0: none)
+var xq_badm: [u64; 512];            // its admission bit (x3_sadm)
+var xq_bix: [u64; 512];             // bank b's entry e -> its slot
+var xq_bk0: [u64; 2];               // bank b's first position
+var xq_bc: [u64; 2];                // its slots
+var xq_bne: [u64; 2];                // its entries
+var xq_prd: u64;                    // the round posted and not yet joined (0: none)
+var xq_phf: u64;                    // its hardfork
 
-// keccak256_many's message arrays for xq_job: its own (static), since a
-// worker forked without the node's large mappings has no xe_kam.
-var xq_ka: [u8; 6144];
-
-@pre(j < XE_KB) fn xq_kput(j: u64, src: u64, n: u64, dst: u64) -> u64 {
-    let a = mem_sl(bufaddr(xq_ka), 6144, 0, 6144);
-    store64(mem_sl(a, 6144, 8 * j, 8), src);
-    store64(mem_sl(a, 6144, 8 * (XE_KB + j), 8), n);
-    store64(mem_sl(a, 6144, 8 * (2 * XE_KB + j), 8), dst);
-    return 0;
-}
-
-@pre(m <= XE_KB) fn xq_kmany(m: u64) -> u64 {
-    if m == 0 {
-        return 0;
-    }
-    let a = mem_sl(bufaddr(xq_ka), 6144, 0, 6144);
-    keccak256_many(m, a, a + 8 * XE_KB, a + 16 * XE_KB);
-    return 0;
-}
-
-// Entries lo .. hi - 1 of the staged batch: their signing hashes (kinds 0
-// and 2), the senders (kind 0 recovered in one batch, valid only when ok
-// with a low s as srq_flush), then for those with a sender the replay
-// hashes and seen keys. Touches only those entries' descriptors, results
-// and payloads (and this process's own ecb_* and xq_ka): one party runs a
-// range, the leader's write-back reads it only once it answered.
-@span(sh, XRP_SH) fn xq_job(sh: u64, lo: u64, hi: u64) -> u64 {
-    if lo >= hi || hi > EB_MAX {
-        return 0;
-    }
-    let m = 0;
-    let e = lo;
-    while e < hi && e < EB_MAX fuel EB_MAX {
-        let d = mem_sl(sh, XRP_SH, XQ_D + 128 * e, 128);
-        let o = mem_sl(sh, XRP_SH, XQ_O + 128 * e, 128);
-        let po = load64(d);
-        let pn = load64(d + 8);
-        if load64(d + 24) != 1 && pn <= XFE_PBS - 20 && m < XE_KB {
-            let p = mem_sl(sh, XRP_SH, po, pn + 20);
-            xq_kput(m, p, pn, mem_sl(o, 128, 8, 32));
-            m = m + 1;
-        }
-        e = e + 1;
-    }
-    xq_kmany(m);
-    let nr = 0;
-    e = lo;
-    while e < hi && e < EB_MAX fuel EB_MAX {
-        let d = mem_sl(sh, XRP_SH, XQ_D + 128 * e, 128);
-        let o = mem_sl(sh, XRP_SH, XQ_O + 128 * e, 128);
-        if load64(d + 24) == 0 && nr < EB_MAX {
-            let b = mem_sl(bufaddr(ecb_in), 24832, 97 * nr, 97);
-            hd_copy(mem_sl(b, 97, 0, 32), mem_sl(o, 128, 8, 32), 32);
-            hd_copy(mem_sl(b, 97, 32, 64), mem_sl(d, 128, 32, 64), 64);
-            store8(b + 96, load64(d + 16) & 1);
-            nr = nr + 1;
-        }
-        e = e + 1;
-    }
-    if nr > 0 {
-        ecrecover_address_batch(nr);
-    }
-    let i = 0;
-    e = lo;
-    while e < hi && e < EB_MAX fuel EB_MAX {
-        let d = mem_sl(sh, XRP_SH, XQ_D + 128 * e, 128);
-        let o = mem_sl(sh, XRP_SH, XQ_O + 128 * e, 128);
-        let kd = load64(d + 24);
-        let ok = 0;
-        if kd == 0 {
-            if i < EB_MAX && ecb_ok[i] == 1 && ecb_lows[i] == 1 {
-                hd_copy(mem_sl(o, 128, 40, 20), mem_sl(bufaddr(ecb_addr), 5120, 20 * i, 20), 20);
-                ok = 1;
-            }
-            i = i + 1;
-        } else if kd == 1 {
-            hd_copy(mem_sl(o, 128, 40, 20), mem_sl(d, 128, 96, 20), 20);
-            ok = 1;
-        }
-        store64(o, ok);
-        e = e + 1;
-    }
-    m = 0;
-    e = lo;
-    while e < hi && e < EB_MAX fuel EB_MAX {
-        let d = mem_sl(sh, XRP_SH, XQ_D + 128 * e, 128);
-        let o = mem_sl(sh, XRP_SH, XQ_O + 128 * e, 128);
-        let po = load64(d);
-        let pn = load64(d + 8);
-        if load64(o) == 1 && pn <= XFE_PBS - 20 && m < XE_KB {
-            let pl = pn + 20;
-            let p = mem_sl(sh, XRP_SH, po, pl);
-            hd_copy(mem_sl(p, pl, pn, 20), mem_sl(o, 128, 40, 20), 20);
-            xq_kput(m, p, pl, mem_sl(o, 128, 64, 32));
-            m = m + 1;
-        }
-        e = e + 1;
-    }
-    xq_kmany(m);
-    m = 0;
-    e = lo;
-    while e < hi && e < EB_MAX fuel EB_MAX {
-        let d = mem_sl(sh, XRP_SH, XQ_D + 128 * e, 128);
-        let o = mem_sl(sh, XRP_SH, XQ_O + 128 * e, 128);
-        if load64(o) == 1 && m < XE_KB {
-            hd_copy(mem_sl(d, 128, 32, 32), mem_sl(o, 128, 64, 32), 32);
-            hd_u64_32(mem_sl(d, 128, 64, 32), HD_SEEN);
-            xq_kput(m, mem_sl(d, 128, 32, 64), 64, mem_sl(o, 128, 96, 32));
-            m = m + 1;
-        }
-        e = e + 1;
-    }
-    xq_kmany(m);
-    return 0;
-}
-
-// Worker w: serves its control line until the leader dies (xo_pdeath).
-@span(sh, XRP_SH) @pre(w < XRP_MAXW) fn xrp_serve(sh: u64, w: u64, ppid: u64) -> u64 {
-    xo_pdeath(ppid);
-    ly_child();
-    let c = mem_sl(sh, XRP_SH, XRP_C * w, XRP_C);
-    let last = 0;
-    let it = 0;
-    while it < 18446744073709551615 fuel 18446744073709551615 {
-        it = it + 1;
-        let g = load64(c);
-        if g == last {
-            let sp = 0;
-            while sp < XRP_SPIN && load64(c) == last fuel XRP_SPIN {
-                xo_pause();
-                sp = sp + 1;
-            }
-            if load64(c) == last {
-                xo_wait(c, last, 100000000);
-            }
-        } else {
-            xo_fence();
-            let lo = load64(c + 8);
-            let hi = load64(c + 16);
-            if lo < hi && hi <= EB_MAX {
-                xq_job(sh, lo, hi);
-            }
-            xo_fence();
-            store64(c + 24, g);
-            last = g;
-        }
-    }
-    return 0;
-}
-
-// Batch xrp_gen's entries lo .. hi - 1 to worker w: the range, then (after
-// a fence) the generation, written last, then a wake.
-@span(sh, XRP_SH) @pre(w < XRP_MAXW) fn xrp_post(sh: u64, w: u64, lo: u64, hi: u64) -> u64 {
-    let c = mem_sl(sh, XRP_SH, XRP_C * w, XRP_C);
-    store64(c + 8, lo);
-    store64(c + 16, hi);
-    xo_fence();
-    store64(c, xrp_gen);
-    xo_wake(c, 1);
-    return 0;
-}
-
-// Worker w's answer to batch xrp_gen (its done word, the results written
-// before it): 1 once it answered, 0 when it did not within XRP_WAIT_NS.
-@span(sh, XRP_SH) @pre(w < XRP_MAXW) fn xrp_join(sh: u64, w: u64) -> u64 {
-    let c = mem_sl(sh, XRP_SH, XRP_C * w, XRP_C);
-    let t0 = 0;
-    let k = 0;
-    while load64(c + 24) != xrp_gen fuel 18446744073709551615 {
-        xo_pause();
-        k = wadd(k, 1);
-        if (k & 4095) == 0 {
-            let now = xo_now();
-            if t0 == 0 {
-                t0 = now;
-            } else if wsub(now, t0) > XRP_WAIT_NS {
-                break;
-            }
-        }
-    }
-    xo_fence();
-    if load64(c + 24) != xrp_gen {
-        return 0;
-    }
-    return 1;
-}
-
-// Forks the workers once, at startup under TL_XE=3 or 4 (xe_x4.tl x4_warm
-// in the validator, drivers/node_build_xe.tl's first proposal): one fewer
-// than the CPUs this process may run on, at most XRP_MAXW. 1 when at least
-// one runs; else xrp_n stays 0 and x3_prep runs its passes itself.
-@once fn xrp_start() -> u64 {
-    if xrp_ready == XrpReady.Ready {
-        return 0;
-    }
-    xrp_ready = XrpReady.Ready;
-    let m = xe_getenv(bufaddr(xe_k1), 6);
-    if m != 3 && m != 4 {
-        return 0;
-    }
-    let a = xo_allowed();
-    if a < 2 {
-        return 0;
-    }
-    let n = a - 1;
-    if n > XRP_MAXW {
-        n = XRP_MAXW;
-    }
-    xrp_sh = xo_map(XRP_SH, 0);
-    if xrp_sh == 0 {
-        return 0;
-    }
-    let sh = xrp_sh;
-    let me = xo_getpid();
-    flush();
-    x4_fork_skip(1);
-    let got = 0;
-    let i = 0;
-    while i < n && i < XRP_MAXW fuel XRP_MAXW {
-        let pid = xo_fork();
-        if pid == 0 {
-            xrp_serve(sh, i, me);
-            xo_exit(0);
-        }
-        if sk_bad(pid) == 1 {
-            break;
-        }
-        got = got + 1;
-        i = i + 1;
-    }
-    x4_fork_skip(0);
-    xrp_pid = me;
-    xrp_gen = 0;
-    xrp_n = got;
-    if got == 0 {
-        return 0;
-    }
-    return 1;
-}
-
-// x3_prep's passes 2-4 over its c walked slots on the lanes: 1 when done
-// (every slot's signing hash, sender, replay hash and seen key written as
-// those passes write them), else 0 with nothing written: x3_prep runs them
-// itself (no lanes, another process, a small batch, or a worker that did
-// not answer, which turns the lanes off for good).
-fn xq_run(c: u64) -> u64 {
-    if srq_n != 0 || xrp_n == 0 || c > XE_KB {
+// Stages and posts the c slots x3_prep just walked (positions k0 ..): 1
+// when posted (the round pending in xq_prd), else 0 with nothing posted:
+// x3_prep then runs passes 2-4 itself (no lanes, another process, a small
+// batch or an oversized payload).
+fn xq_stage(k0: u64, c: u64, hf: u64) -> u64 {
+    if srq_n != 0 || c > XE_KB || xrl_on() == 0 {
         return 0;
     }
     let n = 0;
@@ -4428,22 +4182,30 @@ fn xq_run(c: u64) -> u64 {
         }
         j = j + 1;
     }
-    if n < XRP_MIN || xo_getpid() != xrp_pid {
+    if n < XRL_MIN {
         return 0;
     }
-    if xrp_sh == 0 {
+    if xrl_sh == 0 {
         return 0;
     }
-    let sh = xrp_sh;
-    let off = XQ_DATA;
+    let sh = xrl_sh;
+    let b = xrl_nextb();
+    if b >= 2 {
+        return 0;
+    }
+    let bo = XRL_BK * b;
+    let off = XRL_DATA;
     let e = 0;
     j = 0;
     while j < c && j < XE_KB && e < EB_MAX fuel XE_KB {
         let pn = x3_spn[j];
         if pn != 0 && pn <= XFE_PBS - 20 {
+            if off > XRL_R - pn {
+                return 0;
+            }
             let x = x3_srec(x3_sref[j]);
             let sl = x3_stsl(j);
-            let d = mem_sl(sh, XRP_SH, XQ_D + 128 * e, 128);
+            let d = xrl_desc(sh, b, e);
             store64(d, off);
             store64(d + 8, pn);
             store64(d + 16, x3_spar[j]);
@@ -4459,83 +4221,88 @@ fn xq_run(c: u64) -> u64 {
                 hd_copy(mem_sl(d, 128, 32, 32), mem_sl(sl, XFE_SLS, XFS_R, 32), 32);
                 hd_copy(mem_sl(d, 128, 64, 32), mem_sl(sl, XFE_SLS, XFS_S, 32), 32);
             }
-            let pl = pn + 20;
-            let dp = mem_sl(sh, XRP_SH, off, pl);
-            hd_copy(mem_sl(dp, pl, 0, pn), mem_sl(x3_stpb(j), XFE_PBS, 0, pn), pn);
-            off = wadd(off, (pn + 27) & 0xfffffffffffffff8);
-            xq_ix[e] = j;
+            hd_copy(mem_sl(sh, XRL_SH, bo + off, pn), mem_sl(x3_stpb(j), XFE_PBS, 0, pn), pn);
+            off = wadd(off, (pn + 7) & 0xfffffffffffffff8);
+            xq_bix[256 * b + e] = j;
             e = e + 1;
         }
         j = j + 1;
     }
-    n = e;
-    let nw = xrp_n;
-    if nw > XRP_MAXW {
-        nw = XRP_MAXW;
+    j = 0;
+    while j < c && j < XE_KB fuel XE_KB {
+        xq_bref[256 * b + j] = x3_sref[j];
+        xq_bspn[256 * b + j] = x3_spn[j];
+        xq_badm[256 * b + j] = x3_sadm[j];
+        j = j + 1;
     }
-    let parts = nw + 1;
-    let q = n / parts;
-    let rm = n % parts;
-    let c0 = q;
-    if rm > 0 {
-        c0 = q + 1;
+    xq_bk0[b] = k0;
+    xq_bc[b] = c;
+    xq_bne[b] = e;
+    // posted before the round before is joined (two rounds live, one a
+    // bank): the lanes work on through that join and its pass 5
+    let hf0 = xq_phf;
+    let rd = xrl_go(e);
+    if rd == 0 || (rd & 1) != b {
+        // (never: xrl_on held) the batch by itself: passes 2-4 here
+        xq_flush();
+        return 0;
     }
-    xrp_gen = wadd(xrp_gen, 1);
-    let lo = c0;
-    let w = 0;
-    while w < nw fuel XRP_MAXW {
-        let sz = q;
-        if wadd(w, 1) < rm {
-            sz = q + 1;
-        }
-        let hw = wadd(lo, sz);
-        xrp_lo[w] = lo;
-        xrp_hi[w] = hw;
-        if sz > 0 {
-            xrp_post(sh, w, lo, hw);
-        }
-        lo = hw;
-        w = w + 1;
+    xq_flush0(xq_prd, hf0);
+    xq_prd = rd;
+    xq_phf = hf;
+    return 1;
+}
+
+// Joins the pending round (if any, xq_flush0): its results into the records (sender,
+// flag, replay hash, seen key), then its pass 5. A round the lanes did not
+// run leaves its records without a sender: pass 5 then sends them to the
+// general tier (X3_W_SENDER).
+fn xq_flush() -> u64 {
+    let rd = xq_prd;
+    xq_prd = 0;
+    return xq_flush0(rd, xq_phf);
+}
+
+// Round rd's join, write-back and pass 5 (hf its hardfork); nothing for 0.
+fn xq_flush0(rd: u64, hf: u64) -> u64 {
+    if rd == 0 {
+        return 0;
     }
-    xq_job(sh, 0, c0);
-    w = 0;
-    while w < nw fuel XRP_MAXW {
-        if xrp_lo[w] < xrp_hi[w] && xrp_join(sh, w) == 0 {
-            // a worker that did not answer: the lanes off from here on,
-            // nothing written back
-            xrp_n = 0;
-            return 0;
-        }
-        w = w + 1;
+    let b = rd & 1;
+    if b >= 2 || xrl_sh == 0 {
+        return 0;
     }
-    xrp_nb = wadd(xrp_nb, 1);
-    e = 0;
-    while e < n && e < EB_MAX fuel EB_MAX {
-        let j2 = xq_ix[e];
-        if j2 < XE_KB {
-            let x = x3_srec(x3_sref[j2]);
-            let sl = x3_stsl(j2);
-            let pb = x3_stpb(j2);
-            let pn = x3_spn[j2];
-            let d = mem_sl(sh, XRP_SH, XQ_D + 128 * e, 128);
-            let o = mem_sl(sh, XRP_SH, XQ_O + 128 * e, 128);
-            let kd = load64(d + 24);
-            if kd != 1 {
-                hd_copy(mem_sl(sl, XFE_SLS, XFS_SH, 32), mem_sl(o, 128, 8, 32), 32);
-            }
-            if load64(o) == 1 && pn <= XFE_PBS - 20 {
-                if kd != 1 {
-                    hd_copy(mem_sl(x, XR_SZ, XR_SENDER, 20), mem_sl(o, 128, 40, 20), 20);
-                    xfe_flag(x, XR_F_SENDER);
+    let n = xq_bne[b];
+    let c = xq_bc[b];
+    if n > EB_MAX || c > XE_KB {
+        return 0;
+    }
+    let sh = xrl_sh;
+    if xrl_join(rd, n) == 1 {
+        let e = 0;
+        while e < n && e < EB_MAX fuel EB_MAX {
+            let j = xq_bix[256 * b + e];
+            if j < XE_KB {
+                let x = x3_srec(xq_bref[256 * b + j]);
+                let d = xrl_desc(sh, b, e);
+                let o = xrl_out(sh, b, e);
+                if load64(o) == 1 && xq_bspn[256 * b + j] != 0 {
+                    if load64(d + 24) != 1 {
+                        hd_copy(mem_sl(x, XR_SZ, XR_SENDER, 20), mem_sl(o, 128, 40, 20), 20);
+                        xfe_flag(x, XR_F_SENDER);
+                    }
+                    hd_copy(mem_sl(x, XR_SZ, XR_REPLAY, 32), mem_sl(o, 128, 64, 32), 32);
+                    hd_copy(mem_sl(x, XR_SZ, XR_SEEN, 32), mem_sl(o, 128, 96, 32), 32);
                 }
-                hd_copy(mem_sl(pb, XFE_PBS, pn, 20), mem_sl(o, 128, 40, 20), 20);
-                hd_copy(mem_sl(x, XR_SZ, XR_REPLAY, 32), mem_sl(o, 128, 64, 32), 32);
-                hd_copy(mem_sl(sl, XFE_SLS, XFS_SEEN, 32), mem_sl(o, 128, 64, 32), 32);
-                hd_u64_32(mem_sl(sl, XFE_SLS, XFS_SEEN + 32, 32), HD_SEEN);
-                hd_copy(mem_sl(x, XR_SZ, XR_SEEN, 32), mem_sl(o, 128, 96, 32), 32);
             }
+            e = e + 1;
         }
-        e = e + 1;
+    }
+    let k0 = xq_bk0[b];
+    let j7 = 0;
+    while j7 < c && j7 < XE_KB fuel XE_KB {
+        x3_p5one(wadd(k0, j7), xq_bref[256 * b + j7], xq_bspn[256 * b + j7], xq_badm[256 * b + j7], hf);
+        j7 = j7 + 1;
     }
     return 1;
 }

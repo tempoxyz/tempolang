@@ -335,10 +335,10 @@ fn x4_fork_skip(on: u64) -> u64 {
 // Startup (drivers/sx_validator.tl main, once node_start forked the node's
 // other workers, before the run phase): x4_start's mappings and Z's fork
 // made now, not at TL_XE=4's first hot segment (x4_hot then finds Z running),
-// then x3_prep's lanes (xe_x3.tl xrp_start, TL_XE=3 or 4), after Z's fork.
+// then x3_prep's lanes (xe_rl.tl xrl_start, TL_XE=3 or 4), after Z's fork.
 @init fn x4_warm() -> u64 {
     x4_start();
-    xrp_start();
+    xrl_start();
     return 0;
 }
 

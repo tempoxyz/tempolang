@@ -43,6 +43,8 @@ xe/xe_src.tl
 # state's; over disk3 node/sources.sh puts xe/xe_pv_d3.tl in its place
 xe/xe_pv_mem.tl
 xe/xe_pipe.tl
+# TL_XE=3: x3_prep's work-stealing recovery lanes (xrl_)
+xe/xe_rl.tl
 # TL_XE=3: the pipeline's hot segment on the kernel over the slab's refs
 # (docs/engine/xe_x3.md)
 xe/xe_x3.tl
