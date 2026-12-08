@@ -42,12 +42,14 @@
 
 @deterministic;
 
-const XRL_MAXW = 7;                 // workers at most
-const XRL_NQ = 8;                   // parties: the leader and XRL_MAXW workers
+const XRL_MAXW = 31;                // workers at most (TL_XRL_N=<n>: up to n)
+const XRL_DEFW = 7;                 // workers at most without TL_XRL_N
+const XRL_NQ = 32;                  // parties: the leader and XRL_MAXW workers
 const XRL_SH = 4194304;             // the shared mapping: two banks
 const XRL_BK = 2097152;             // bank b (round rd's: rd & 1) at XRL_BK b, its offsets below
-const XRL_H = 512;                  // a bank's header: 0 its round, 8 its entries, 64 + 8 w worker w's first piece
-const XRL_C = 64;                   // worker w's control line at XRL_C * w (in bank 0's first 512 bytes): 0 the last round posted
+const XRL_H = 2048;                 // a bank's header (XRL_HN bytes): 0 its round, 8 its entries, 64 + 8 w worker w's first piece
+const XRL_HN = 320;                 // 64 + 8 XRL_MAXW, rounded up
+const XRL_C = 64;                   // worker w's control line at XRL_C * w (in bank 0's first XRL_H bytes): 0 the last round posted
 const XRL_PC = 8;                   // signatures a piece
 const XRL_NP = 32;                  // pieces at most (EB_MAX / XRL_PC)
 const XRL_D = 4096;                 // entry e's descriptor at XRL_D + 128 e: 0 data offset, 8 payload length, 16 parity, 24 kind (0 recover, 1 sender known, 2 invalid parity), 32 r, 64 s, 96 the known sender
@@ -282,13 +284,13 @@ var xrl_okv: [u64; 8];              // entry of the piece -> its payload was usa
 // the header holds another round: a round already restaged).
 @span(sh, XRL_SH) @pre(w < XRL_MAXW) fn xrl_do(sh: u64, w: u64, rd: u64) -> u64 {
     let b = rd & 1;
-    let h = mem_sl(sh, XRL_SH, XRL_BK * b + XRL_H, 128);
+    let h = mem_sl(sh, XRL_SH, XRL_BK * b + XRL_H, XRL_HN);
     if load64(h) != rd {
         return 0;
     }
     xo_fence();
     let n = load64(h + 8);
-    let p0 = load64(mem_sl(h, 128, 64 + 8 * w, 8));
+    let p0 = load64(mem_sl(h, XRL_HN, 64 + 8 * w, 8));
     if n > EB_MAX {
         return 0;
     }
@@ -337,7 +339,7 @@ var xrl_okv: [u64; 8];              // entry of the piece -> its payload was usa
 // first; XRL_NQ when none.
 @span(sh, XRL_SH) @pre(b < 2 && p < XRL_NP) fn xrl_tagged(sh: u64, b: u64, p: u64, rd: u64) -> u64 {
     let q = 0;
-    while q < XRL_NQ fuel XRL_NQ {
+    while q < XRL_NQ && q <= xrl_n fuel XRL_NQ {
         if load64(mem_sl(sh, XRL_SH, XRL_BK * b + XRL_T + 256 * q + 8 * p, 8)) == rd {
             return q;
         }
@@ -348,8 +350,10 @@ var xrl_okv: [u64; 8];              // entry of the piece -> its payload was usa
 
 // Forks the workers once, at startup under TL_XE=3 or 4 (xe_x4.tl x4_warm
 // in the validator, drivers/node_build_xe.tl's first proposal): one fewer
-// than the CPUs this process may run on, at most XRL_MAXW. 1 when at least
+// than the CPUs this process may run on, at most TL_XRL_N when that is set
+// (not 0) and XRL_MAXW, else at most XRL_DEFW. 1 when at least
 // one runs; else xrl_n stays 0 and x3_prep runs its passes itself.
+var xrl_kn: [u8; 16] = "TL_XRL_N=";
 @once fn xrl_start() -> u64 {
     if xrl_ready == XrlReady.Ready {
         return 0;
@@ -366,6 +370,14 @@ var xrl_okv: [u64; 8];              // entry of the piece -> its payload was usa
     let n = a - 1;
     if n > XRL_MAXW {
         n = XRL_MAXW;
+    }
+    let cap = xe_getenv(bufaddr(xrl_kn), 9);
+    if cap != 0 {
+        if cap < n {
+            n = cap;
+        }
+    } else if n > XRL_DEFW {
+        n = XRL_DEFW;
     }
     xrl_sh = xo_map(XRL_SH, 0);
     if xrl_sh == 0 {
@@ -437,12 +449,12 @@ fn xrl_nextb() -> u64 {
     }
     let rd = wadd(xrl_gen, 1);
     let b = rd & 1;
-    let h = mem_sl(sh, XRL_SH, XRL_BK * b + XRL_H, 128);
+    let h = mem_sl(sh, XRL_SH, XRL_BK * b + XRL_H, XRL_HN);
     store64(h + 8, n);
     // (the leader joins later: the workers split every piece between them)
     let w = 0;
     while w < nw fuel XRL_MAXW {
-        store64(mem_sl(h, 128, 64 + 8 * w, 8), (w * np) / nw);
+        store64(mem_sl(h, XRL_HN, 64 + 8 * w, 8), (w * np) / nw);
         w = w + 1;
     }
     xo_fence();
