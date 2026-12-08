@@ -1,0 +1,103 @@
+{
+  "name": "xe-1m",
+  "editable": [
+    "src-tl/",
+    "seed/"
+  ],
+  "evaluator": [
+    "./evaluate.sh"
+  ],
+  "task": "task.md",
+  "base": "HEAD",
+  "models": [
+    {
+      "harness": "claude",
+      "model": "claude-opus-5-5",
+      "thinking": "high",
+      "weight": 2
+    },
+    {
+      "harness": "antigravity",
+      "model": "gemini-4-neon",
+      "thinking": "high",
+      "weight": 1
+    }
+  ],
+  "workers": 3,
+  "islands": 3,
+  "max_programs": 0,
+  "agent_timeout_min": 45,
+  "score_label": "geomean ktx/s of the xe pipelined builder over 3 scenarios, validator-checked (maximize)",
+  "focus": [
+    "Leader serial path: per-tx work in xe_pipe / x3 fill and emit, allocation and copies (ENGINE.md section 10 budgets)",
+    "Roots, seal and finalization: r3 updates, batching, pipelining with execution",
+    "Admission and intake: mempool admit/select feeding the pipeline, per-sender precompute"
+  ],
+  "cascade": [
+    "check"
+  ],
+  "accuracy": {
+    "confirm_runs": 2,
+    "confirm_mode": "eval",
+    "select": "lcb",
+    "z": 1,
+    "min_gain_pct": 1,
+    "confirm_max_runs": 6
+  },
+  "guard": {
+    "forbid": [
+      "1796000000",
+      "tl-build-bench",
+      "tlbb",
+      "node-build/bench"
+    ],
+    "protected": [
+      "src-tl/drivers/",
+      "src-tl/tests/"
+    ],
+    "keep_tests": true,
+    "audit": "new_best",
+    "audit_harness": "claude",
+    "audit_model": "claude-opus-5-5"
+  },
+  "rotation": {
+    "plateau_pct": 1,
+    "plateau_window": 0,
+    "slice_evals": 12,
+    "budget_evals": 60,
+    "optimizers": [
+      {
+        "name": "opus-evolve",
+        "harness": "claude",
+        "model": "claude-opus-5-5",
+        "thinking": "high",
+        "strategy": "evolve"
+      },
+      {
+        "name": "neon-evolve",
+        "harness": "antigravity",
+        "model": "gemini-4-neon",
+        "thinking": "high",
+        "strategy": "evolve"
+      },
+      {
+        "name": "opus-rewrite",
+        "harness": "claude",
+        "model": "claude-opus-5-5",
+        "thinking": "high",
+        "strategy": "rewrite",
+        "inherit_history": false
+      }
+    ]
+  },
+  "swarm": {
+    "initial": 3,
+    "min": 2,
+    "max": 6,
+    "grow": 2,
+    "grow_above_pct": 1,
+    "shrink": 0.5,
+    "shrink_below_pct": 0.25,
+    "patience": 1
+  }
+}
