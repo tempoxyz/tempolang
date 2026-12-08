@@ -1724,6 +1724,7 @@ var kv_off_cp: u64;         // [r8] = [r9], a slot (kv_copy)
 var kv_off_cp2: u64;        // the same in both groups
 var kv_off_add: [u64; 4];   // R x, R beta x, G x, G beta x
 var kv_off_sqrn: u64;
+var kv_off_sqrn2: u64;      // sqrn in both groups
 var kv_off_nmul: u64;
 var kv_off_split: u64;
 var kv_off_prep: u64;
@@ -1734,7 +1735,7 @@ var kv_off: u64;            // 1: never build (TL_IFMA=0, or a test)
 var kv_envk: [u8; 16] = "TL_IFMA=0";
 const KV_ENVCAP = 262144;   // bytes of /proc/self/environ kv_env_off reads
 var kv_envp: [u8; 4096] = "/proc/self/environ";   // 4096: the open contract reads PATH_MAX bytes at a path
-var kv_jm_names: [u8; 256] = "secp_v8_mul secp_v8_sqr secp_v8_dbl secp_v8_madd secp_v8_add secp_v8_mul2 secp_v8_sqr2 secp_v8_dbl2 secp_v8_madd2 secp_v8_add2 secp_v8_sqrn secp_v8_nmul secp_v8_split secp_v8_prep secp_v8_main secp_v8_sqrt secp_v8_ninv secp_v8_zinv";
+var kv_jm_names: [u8; 256] = "secp_v8_mul secp_v8_sqr secp_v8_dbl secp_v8_madd secp_v8_add secp_v8_mul2 secp_v8_sqr2 secp_v8_dbl2 secp_v8_madd2 secp_v8_add2 secp_v8_sqrn secp_v8_sqrn2 secp_v8_nmul secp_v8_split secp_v8_prep secp_v8_main secp_v8_sqrt secp_v8_ninv secp_v8_zinv";
 
 @pre(s < 1024)
 fn kv_s(s: u64) -> u64 {
@@ -1948,18 +1949,48 @@ fn kv_c2(p: u64, k: u64) -> u64 {
 // the 32 registers; the reduction is kv_mul_core's.
 fn kv_gen_mul2(sq: u64) -> u64 {
     let off = xj_pos;
-    let p = 0;
+    kv_ld2();
+    kv_mul2_core(sq);
+    kv_st2();
+    xj_asm_ret();
+    return off;
+}
+
+// zmm0..4 = [r9] and zmm15..19 = [r9 + KV_DB] (mul2's factors a).
+fn kv_ld2() -> u64 {
     let i = 0;
-    let j = 0;
-    let k = 0;
     while i < 5 fuel 5 {
-        p = 0;
+        let p = 0;
         while p < 2 fuel 2 {
             xjk_vmovdqu64_load(i + 15 * p, 9, 64 * i + KV_DB * p);
             p = p + 1;
         }
         i = i + 1;
     }
+    return 0;
+}
+
+// [r8] = mul2's product A (zmm5..9) and [r8 + KV_DB] = B's (zmm20..24).
+fn kv_st2() -> u64 {
+    let i = 0;
+    while i < 5 fuel 5 {
+        let p = 0;
+        while p < 2 fuel 2 {
+            xjk_vmovdqu64_store_k(8, 64 * i + KV_DB * p, kv_c2(p, i), 0);
+            p = p + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// mul2's products of zmm0..4 / zmm15..19 and [r10] / [r10 + KV_DB] (sq 0),
+// or their squares (sq 1), into zmm5..9 / zmm20..24, normalized.
+fn kv_mul2_core(sq: u64) -> u64 {
+    let p = 0;
+    let i = 0;
+    let j = 0;
+    let k = 0;
     while k < 10 fuel 10 {
         p = 0;
         while p < 2 fuel 2 {
@@ -2078,17 +2109,7 @@ fn kv_gen_mul2(sq: u64) -> u64 {
         }
         i = i + 1;
     }
-    i = 0;
-    while i < 5 fuel 5 {
-        p = 0;
-        while p < 2 fuel 2 {
-            xjk_vmovdqu64_store_k(8, 64 * i + KV_DB * p, kv_c2(p, i), 0);
-            p = p + 1;
-        }
-        i = i + 1;
-    }
-    xj_asm_ret();
-    return off;
+    return 0;
 }
 
 // sqrn: [r8] = [r9]^(2^r11), r11 >= 1, the value in zmm0..4 throughout.
@@ -2113,6 +2134,29 @@ fn kv_gen_sqrn() -> u64 {
         xjk_vmovdqu64_store_k(8, 64 * i, i, 0);
         i = i + 1;
     }
+    xj_asm_ret();
+    return off;
+}
+
+// sqrn2: sqrn in both groups ([r8 + KV_DB] = [r9 + KV_DB]^(2^r11) too),
+// the values in zmm0..4 and zmm15..19 throughout.
+fn kv_gen_sqrn2() -> u64 {
+    let off = xj_pos;
+    kv_ld2();
+    let top = xj_pos;
+    kv_mul2_core(1);
+    let i = 0;
+    while i < 5 fuel 5 {
+        let p = 0;
+        while p < 2 fuel 2 {
+            xjz_mov(i + 15 * p, kv_c2(p, i));
+            p = p + 1;
+        }
+        i = i + 1;
+    }
+    xj_asm_subi64(11, 1);
+    kj_jcc(KJ_CC_NZ, top);
+    kv_st2();
     xj_asm_ret();
     return off;
 }
@@ -2504,7 +2548,7 @@ fn kv_main_body() -> u64 {
 fn kv_sqrn(d: u64, a: u64, n: u64) -> u64 {
     kv_args(d, a, a);
     kj_movi(11, n);
-    return xj_asm_call32(kv_off_sqrn);
+    return xj_asm_call32(kv_pick(kv_off_sqrn, kv_off_sqrn2));
 }
 
 // The displacement of kv's constant k (a u64 at KV_CST + 8 k).
@@ -2945,9 +2989,24 @@ fn kv_gen_prep() -> u64 {
 // The square root entry f(kv): per lane, x (KV_QX, 64-bit words, below p)
 // -> y = (x^3 + 7)^((p+1)/4) into KV_QY and y^2 - (x^3 + 7) into KV_QD,
 // both reduced below p (x is an R when KV_QD is 0), on libsecp256k1's
-// addition chain (k6_vsqrt's): 253 squarings, 13 multiplications.
+// addition chain (k6_vsqrt's): 253 squarings, 13 multiplications. With
+// kv's KC_DUAL word 1, group B's sixteen lanes KV_DB bytes on too.
 fn kv_gen_sqrt() -> u64 {
     let off = xj_pos;
+    kj_m(KJ_OMOV + 2, KJ_RAX, KJ_RDI, kv_c(KC_DUAL));
+    kj_test(KJ_RAX, 1);
+    let two = kj_jcc_fwd(KJ_CC_NZ);
+    kv_dual = 0;
+    kv_sqrt_body();
+    kj_patch(two);
+    kv_dual = 1;
+    kv_sqrt_body();
+    kv_dual = 0;
+    return off;
+}
+
+// kv_gen_sqrt's work for one group (kv_dual 0) or two (1), then its return.
+fn kv_sqrt_body() -> u64 {
     let x = kv_s(KV_QT);
     let t = kv_s(KV_QT + 1);
     let a = kv_s(KV_QT + 2);
@@ -2965,6 +3024,9 @@ fn kv_gen_sqrt() -> u64 {
     let y = kv_s(KV_QT + 14);
     let y2 = kv_s(KV_QT + 15);
     kv_to52(x, kv_s(KV_QX));
+    if kv_dual == 1 {
+        kv_to52(kv_b(x), kv_b(kv_s(KV_QX)));
+    }
     kv_sqr(t, x);
     kv_mul(t, t, x);
     kv_lc(a, t, 1, kv_s(KV_SEVEN), 1, 0, 0, KV_KP0);
@@ -2999,9 +3061,12 @@ fn kv_gen_sqrt() -> u64 {
     kv_lc(t, y2, 1, a, 256 | 1, 0, 0, KV_KP2);
     kv_out64(kv_s(KV_QY), y);
     kv_out64(kv_s(KV_QD), t);
+    if kv_dual == 1 {
+        kv_out64(kv_b(kv_s(KV_QY)), kv_b(y));
+        kv_out64(kv_b(kv_s(KV_QD)), kv_b(t));
+    }
     xjk_vzeroupper();
-    xj_asm_ret();
-    return off;
+    return xj_asm_ret();
 }
 
 // ---- batched inversions across groups of eight (Montgomery's trick, one
@@ -3342,6 +3407,7 @@ fn kv_build() -> u64 {
         kv_dual = 0;
         kv_off_cp = kv_gen_cp();
         kv_off_sqrn = kv_gen_sqrn();
+        kv_off_sqrn2 = kv_gen_sqrn2();
         kv_off_nmul = kv_gen_nmul();
         kv_off_split = kv_gen_split();
         kv_off_prep = kv_gen_prep();
@@ -3367,6 +3433,7 @@ fn kv_build() -> u64 {
             jm_mark(kv_off_madd2);
             jm_mark(kv_off_add2[0]);
             jm_mark(kv_off_sqrn);
+            jm_mark(kv_off_sqrn2);
             jm_mark(kv_off_nmul);
             jm_mark(kv_off_split);
             jm_mark(kv_off_prep);

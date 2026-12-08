@@ -6398,7 +6398,7 @@ const ECV_NREC = 82;
 const ECV_PAD = 3;          // groups with fewer entries: on the scalar code
 const ECV_SPAD = 2;         // square roots: fewer than this, scalar code
 
-@range(255) var ecb_vidx: [u64; 8];
+@range(255) var ecb_vidx: [u64; 16];
 var ecb_nvec: u64;          // lanes the engine recovered (tests)
 var ecb_nfb: u64;           // lanes it handed to ecb_mul
 var ecb_vec_off: u64;       // 1: passes 1 and 3 on the scalar code only (tests)
@@ -6818,42 +6818,49 @@ fn ecv_batch(kv: u64, n: u64) -> u64 {
     return got;
 }
 
-// Pass 1's square roots for the cnt (1..8) entries in ecb_vidx (past
-// ecb_range) on the engine's 8-lane chain: ecb_ok[i] as ecb_root would
-// set it, R's y in K6_BAT + 4 i + 1. Unused lanes repeat the first entry.
+// Pass 1's square roots for the cnt (1..16) entries in ecb_vidx (past
+// ecb_range) on the engine's 8-lane chain (entries 8.. in group B's lanes,
+// KV_DB bytes on, both chains at once): ecb_ok[i] as ecb_root would set
+// it, R's y in K6_BAT + 4 i + 1. Unused lanes repeat the first entry.
 @modifies_assumed("secp256k1_jit.tl's pages store only through their arguments, their own stack and the arrays k6v, k6n, ec_naf (tests/jit_stores)") @trusted("8-byte loads and stores at k6j_kv + KV_QX..KV_QD rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8, entries below EB_MAX from ec_recover_batch; runs the engine's square root through call2")
 @span(kv, KV_MAP)
 fn ecv_sqrt(kv: u64, cnt: u64) -> u64 {
-    let l = 0;
-    while l < 8 fuel 8 {
+    let nh = 1;
+    if cnt > 8 {
+        nh = 2;
+    }
+    store64(kv + KV_CST + 8 * KC_DUAL, nh >> 1);
+    let e = 0;
+    while e < 8 * nh fuel 16 {
         let i = ecb_vidx[0];
-        if l < cnt {
-            i = ecb_vidx[l];
+        if e < cnt {
+            i = ecb_vidx[e];
         }
-        let rx = K6_BAT + 4 * i;
+        let q = kv + KV_DB * (e >> 3) + 8 * (e & 7) + KV_QX * KV_SL;
         let j = 0;
         while j < 4 fuel 4 {
-            store64(kv + KV_QX * KV_SL + 64 * j + 8 * l, k6v[rx * 4 + j]);
+            store64(q + 64 * j, k6v[(K6_BAT + 4 * i) * 4 + j]);
             j = j + 1;
         }
-        l = l + 1;
+        e = e + 1;
     }
     call2(k6j_vsqrt, kv, 0);
-    l = 0;
-    while l < cnt fuel 8 {
-        let i = ecb_vidx[l];
+    e = 0;
+    while e < cnt fuel 16 {
+        let i = ecb_vidx[e];
         let y = K6_BAT + 4 * i + 1;
+        let b = kv + KV_DB * (e >> 3) + 8 * (e & 7);
         let d = 0;
         let j = 0;
         while j < 4 fuel 4 {
-            d = d | load64(kv + KV_QD * KV_SL + 64 * j + 8 * l);
+            d = d | load64(b + KV_QD * KV_SL + 64 * j);
             j = j + 1;
         }
         ecb_ok[i] = 0;
         if d == 0 {
             j = 0;
             while j < 4 fuel 4 {
-                k6v[y * 4 + j] = load64(kv + KV_QY * KV_SL + 64 * j + 8 * l);
+                k6v[y * 4 + j] = load64(b + KV_QY * KV_SL + 64 * j);
                 j = j + 1;
             }
             if (k6v[y * 4] & 1) != ecb_in[97 * i + 96] {
@@ -6861,7 +6868,7 @@ fn ecv_sqrt(kv: u64, cnt: u64) -> u64 {
             }
             ecb_ok[i] = 1;
         }
-        l = l + 1;
+        e = e + 1;
     }
     return 0;
 }
@@ -6874,7 +6881,7 @@ fn ec_recover_batch(n: u64) -> u64 {
     if n > EB_MAX {
         n = EB_MAX;
     }
-    // 1: the points (square roots eight at a time on the IFMA engine when
+    // 1: the points (square roots sixteen at a time on the IFMA engine when
     // there is one), then the running product of the r (Montgomery)
     let nv = 0;
     let i = 0;
@@ -6885,8 +6892,8 @@ fn ec_recover_batch(n: u64) -> u64 {
             if ecb_ok[i] == 1 {
                 ecb_vidx[nv] = i;
                 nv = nv + 1;
-                if nv == 8 {
-                    ecv_sqrt(kv, 8);
+                if nv == 16 {
+                    ecv_sqrt(kv, 16);
                     nv = 0;
                 }
             }
