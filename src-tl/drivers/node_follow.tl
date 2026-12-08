@@ -2411,7 +2411,12 @@ fn yf_import() -> u64 {
         return 0;
     }
     let rp = bufaddr(fl_raw);
+    let dl = dec_lazy;
+    if xe_vfy_lazy() == 1 {
+        dec_lazy = 1;
+    }
     let e = dec_field(DEC_DEP, FieldKind.Struct, S_BLOCK, 0, rp, rawlen);
+    dec_lazy = dl;
     imp_st_mark(ST_DEC);
     if have_b == 0 {
         // An R line alone: the number is the header's (the previous block's
@@ -2552,7 +2557,9 @@ fn yf_import() -> u64 {
     if first == 0 {
         fpx_hand(rp, rawlen);       // node/fpx.tl: the persistent TL_PAR workers take it
     }
+    xe_vfy_begin(hdr);
     e = imp_execute(0);
+    xe_vfy_end(e);
     let r = imp_reach_word();
     let send_v = 2;
     if r >= 1 {
@@ -3077,6 +3084,33 @@ fn fol_tag(tag: u64) -> u64 {
         // witness_more), for a proof whose path the witness left
         let ml = get_hex(bufaddr(pc), 1048576);
         witness_more(bufaddr(pc), ml);
+    } else if tag == 'd' {
+        // d <path>: open a disk3 state.v2 datadir or binary bloat dump
+        if fol_inited == 0 {
+            imp_init(imp_sched_spec(fol_chain));
+            fol_inited = 1;
+        }
+        skip_sp();
+        let de = in_len;
+        if de > IN_CAP { px_exit(5); }
+        let dp = ip;
+        let dn = 0;
+        while dp < de && inb[dp] != ' ' && inb[dp] != '
+' && inb[dp] != '' && dn < 4095 fuel IN_CAP {
+            pc[dn] = inb[dp];
+            dp = dp + 1;
+            dn = dn + 1;
+        }
+        ip = dp;
+        pc[dn] = 0;
+        if dn == 0 || prestate_load_file(bufaddr(pc)) != 0 {
+            px_exit(9);
+        }
+        if ip < de && inb[ip] == ' ' {
+            if get_hex(bufaddr(fl_tmp), 64) == 32 {
+                prestate_header_root(bufaddr(fl_tmp));
+            }
+        }
     } else if tag == 'F' {
         get_hex(bufaddr(fl_tmp), 64);
     } else if tag == 'G' {

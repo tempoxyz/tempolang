@@ -496,6 +496,9 @@ fn prestate_reset() -> u64 {
     return 0;
 }
 
+@total @span(path, 4096) fn prestate_load_file(path: u64) -> u64 { return 1; }
+@total @span(root32, 32) fn prestate_header_root(root32: StateRoot) -> u64 { return 0; }
+
 // ---- iface.tl state hooks ----
 
 // The post-state trie of the last block whose root was computed (for

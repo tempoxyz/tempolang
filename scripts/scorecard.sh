@@ -132,12 +132,13 @@ fi
 run_build validator scripts/node-devnet/build-validator.sh
 run_build follower scripts/node-follow/build.sh STATE_FILES=full
 run_build follower_witness scripts/node-follow/build.sh
+run_build follower_xe_d3 scripts/node-follow/build.sh STATE_FILES=xe XE_COLD=disk3
 # the validator's other modes, name:VAR=v,VAR=v (each counts as a build of
 # its own; their files join node.files, so a file only one mode links is
 # metered and ratcheted like the rest)
 VMODES="validator_pipe:PIPE_PROPOSE=1 validator_xe:STATE_FILES=xe validator_disk3:STATE_FILES=disk3 validator_disk3_xe:STATE_FILES=disk3,D3_XE=1 validator_disk3_pipe:STATE_FILES=disk3,D3_XE=1,PIPE_PROPOSE=1 validator_xe_d3:STATE_FILES=xe,XE_COLD=disk3"
 # (all at once: each only reads the tree and writes its own log)
-BUILDS="validator follower follower_witness"; pids=""
+BUILDS="validator follower follower_witness follower_xe_d3"; pids=""
 for m in $VMODES; do
   # shellcheck disable=SC2046
   run_build "${m%%:*}" scripts/node-devnet/build-validator.sh $(echo "${m#*:}" | tr ',' ' ') & pids="$pids $!"
@@ -161,7 +162,7 @@ done
 # follower (each): build0's arguments but -o and its output, with the std
 # modules they use (tests/crypto/tlc.sh, which the recorder stands in for,
 # puts them in: scripts/std.sh)
-for b in follower follower_witness; do
+for b in follower follower_witness follower_xe_d3; do
   awk 'NR == 1 && $0 == "build0" { next } $0 == "-o" { skip = 1; next } skip { skip = 0; next } { print }' \
     "$T/log/$b/tlc.args" > "$T/$b.args"
   # shellcheck disable=SC2046

@@ -2567,7 +2567,7 @@ fn prestate_reset() -> u64 {
 // genesis lines): the bloated root kept for the alias; without a store a
 // disk3 node cannot go on.
 fn d3_gen_seal() -> u64 {
-    if d3_gen == D3Gen.Sealed || d3_gan == 0 {
+    if d3_gen == D3Gen.Sealed || (d3_gan == 0 && d3_store == D3Store.Closed) {
         return 0;
     }
     d3_gen = D3Gen.Sealed;
