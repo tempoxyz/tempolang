@@ -1323,9 +1323,33 @@ fn x3_rm_mask() -> u64 {
         prefetch(x3_ar(d));
         return 0;
     }
-    xn_hpf(load64(rs + XA_HB + 8 * fc));
-    xn_hpf(load64(rs + XA_HB + 8 * tk));
-    xn_hpf(load64(rd + XA_HB + 8 * tk));
+    if st == 1 {
+        xn_hpf(load64(rs + XA_HB + 8 * fc));
+        xn_hpf(load64(rs + XA_HB + 8 * tk));
+        xn_hpf(load64(rd + XA_HB + 8 * tk));
+    }
+    x3_bpf(fc, s, st);
+    x3_bpf(tk, s, st);
+    x3_bpf(tk, d, st);
+    return 0;
+}
+
+// x3_bal(t, i)'s first lookup started ahead when account i has no balance
+// handle yet and its cell is not this epoch's: stage 1 the state table's
+// cell, stage 2 the records it names. Hints only.
+@pre(t < XE_NTOK && i < XI_MAX) fn x3_bpf(t: u64, i: u64, st: u64) -> u64 {
+    let r = xi_rec(i);
+    if i == xi_fm || load64(r + XA_HB + 8 * t) != 0 {
+        return 0;
+    }
+    if load64(x3_ar(i) + X3_ABE + 8 * t) == x3_ep {
+        return 0;
+    }
+    let sg = 0;
+    if st == 2 {
+        sg = 1;
+    }
+    xn_spfb(xi_trec(t) + 12, r + XA_BKEY, sg);
     return 0;
 }
 // Account i's balance in token t into its kernel cell, once an epoch (after

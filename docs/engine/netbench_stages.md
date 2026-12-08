@@ -566,6 +566,15 @@ interleaved pairs: 4.43/4.16/4.21/4.18/4.19/4.28/4.43/4.25/4.74/4.35/4.15/4.22/4
 4.15), lower in 11 of 16; every block accepted. Without the prefetch 6 pairs were a tie. State in memory
 (memfd, no datadir).
 
+**Verify's first balance lookups are prefetched (xe/xe_x3.tl x3_bpf), Dec 8 2026.** x3_bal reads an
+account's balance in a token through its XA_HB record handle, but the first read of a pair (no handle yet,
+cell not this epoch's) looked the slot up cold: state_hint_find's st_sget/st_sfind, 2.35% of samples under
+x3_bal. x3_fpf now starts those lookups ahead through xn_spfb (the state table's cell 4 ahead, the records
+it names 2 ahead). Same box, chain and flags, the replay cache against it with the prefetch, 16
+interleaved pairs: 4.17/4.12/4.18/4.24/4.70/4.10/4.28/4.11/4.16/4.64/4.37/5.33/4.08/4.20/4.19/4.22 vs
+4.03/4.23/4.15/4.57/4.39/4.01/4.02/4.10/4.14/4.07/4.12/4.04/4.06/4.31/4.11/4.59 us/tx (medians 4.195 vs
+4.115), lower in 12 of 16; every block accepted. State in memory (memfd, no datadir).
+
 ## The live-pool fix (mp_live != 0) at c2918ebe1, AWS A/B, 2026-12-08
 
 **Landed as a bug fix: the consensus thread 0.979 to 0.933 us/tx (window, median of 12

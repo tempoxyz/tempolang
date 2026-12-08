@@ -353,6 +353,10 @@ fn x3v_hot(n: u64, hf: Hardfork, ok0: u64) -> u64 {
         if ib < n && ib < PR_MAXTX {
             x3_fpf(ib, 1);
         }
+        let ic = i1 + 2;
+        if ic < n && ic < PR_MAXTX {
+            x3_fpf(ic, 2);
+        }
         if x3_rsn[i1] == 0 {
             let r = x3_rec(i1);
             let s = xr_sender_idx(r);
