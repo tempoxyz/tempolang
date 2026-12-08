@@ -210,7 +210,7 @@ fn px_pn_flush() -> u64 {
         } else if k == PxKind.WCc {
             px_wnote(p1 + 8, 2);
         } else if k == PxKind.WSlot {
-            if n - off < 104 {
+            if n - off < 176 {
                 exit(70);
             }
             let q1 = rec + off;
@@ -369,6 +369,7 @@ fn px_bw_unslot() -> u64 {
         }
         store64(e + 128, wr);
         store64(e + 136, i);     // its table slot: px_bw_clear empties it without a probe
+        store64(e + 208, 0);     // oh metadata unset until first slot write
         px_tf_set(h);
         if kind == PxKind.WSlot {
             px_tf_set(px_wha(a20, 4));     // the account has storage written (px_wnote's tag 4)
@@ -390,6 +391,20 @@ fn px_bw_unslot() -> u64 {
     return 0;
 }
 
+// A slot entry's value and (on its first write into px_bw) its pre-tx value
+// and pre-hashed trie key. has_oh: 0 none, 1 hk32 only, 2 hk32 + old32.
+@span(e, PX_BWE, v, 32, old32, 32, hk32, 32) fn px_bw_sput(e: u64, v: u64, old32: u64, hk32: u64, has_oh: u64) -> u64 {
+    ev_move(e + 64, v, 32);
+    if load64(e + 208) == 0 {
+        if has_oh != 0 {
+            ev_move(e + 144, old32, 32);
+            ev_move(e + 176, hk32, 32);
+        }
+        store64(e + 208, has_oh | 4);
+    }
+    return 0;
+}
+
 fn px_bw_flush() -> u64 {
     let oc = px_ocur;
     px_ocur = 0;                 // earlier records' writes: the committer's (exec_par_onote)
@@ -397,7 +412,12 @@ fn px_bw_flush() -> u64 {
     while j < px_bwn && j < PX_BWMAX fuel PX_BWMAX {
         let e = px_bwe(j);
         if load64(e) == PxKind.WSlot {
-            tp_if_sstore(e + 8, e + 32, e + 64);
+            let fl = load64(e + 208) & 3;
+            if fl != 0 {
+                tp_if_sstore_oh(e + 8, e + 32, e + 64, e + 144, e + 176, fl - 1);
+            } else {
+                tp_if_sstore(e + 8, e + 32, e + 64);
+            }
         } else {
             tp_if_set_account(e + 8, load64(e + 32), e + 64, e + 96);
         }
@@ -576,7 +596,7 @@ fn px_fd_flush() -> u64 {
         } else if k != PxKind.WSlot {
             return px_tr_no();
         } else {
-            if n - off < 104 {
+            if n - off < 176 {
                 exit(70);
             }
             let q3 = rec + off;
@@ -681,21 +701,33 @@ fn px_fd_flush() -> u64 {
             let q5 = rec + off;
             px_bw_acput(px_bw_putw(PxKind.WAcct, q5 + 8, bufaddr(px_zk), wr), q5 + 32);
         } else {
-            if n - off < 104 {
+            if n - off < 176 {
                 exit(70);
             }
             let q6 = rec + off;
             let v = q6 + 64;
+            let dl = 0;
             j = 0;
             while j < px_dn && j < 16 fuel 16 {
                 let d = dk + 96 * j;
                 if px_eq20(d, q6 + 8) == 1 && w_eq(d + 32, q6 + 32) == 1 {
                     px_dadd(t, q6 + 64, d + 64, t + 64);
                     v = t;
+                    dl = 1;
                 }
                 j = j + 1;
             }
-            ev_move(px_bw_putw(PxKind.WSlot, q6 + 8, q6 + 32, wr) + 64, v, 32);
+            let can_old = 0;
+            if load64(rec) != 1 && dl == 0 && load64(q6 + 168) == 1 {
+                if px_full == 0 || (px_full == 2 && px_tr_xkey(q6 + 8, q6 + 32) == 0) {
+                    can_old = 1;
+                }
+            }
+            if dl == 1 {
+                px_bw_sput(px_bw_putw(PxKind.WSlot, q6 + 8, q6 + 32, wr), t, q6 + 104, q6 + 136, 1);
+            } else {
+                px_bw_sput(px_bw_putw(PxKind.WSlot, q6 + 8, q6 + 32, wr), q6 + 64, q6 + 104, q6 + 136, 1 + can_old);
+            }
         }
         off = px_rnext(rec, n, off);
     }
@@ -831,10 +863,12 @@ fn px_fd_flush() -> u64 {
             // writes taken as recorded)
             k = PxKind.None;
             px_nfast = wadd(px_nfast, 1);
-        } else if fast == 0 && k < PxKind.WDestroy && tcy_par() != 3 && px_full == 0 {
+        } else if fast == 0 && k < PxKind.WDestroy && tcy_par() != 3 && (px_full == 0 || px_full == 2) {
             // a key no tx of this block wrote reads as the workers saw it
             // (a fast record's delta-window slots are always checked: the
-            // writes of the fast records before it are not noted yet)
+            // writes of the fast records before it are not noted yet; when
+            // px_full == 2, only the guessed expiring-nonce ring pointer is
+            // excluded from the block-write/window-owner skips)
             let kind = k;
             if k == PxKind.RAcct && load64(p4 + 32) != IfRes.Ok {
                 kind = PxKind.RExists;      // a slot write may make a missing account
@@ -846,11 +880,13 @@ fn px_fd_flush() -> u64 {
                     exit(70);
                 }
                 let q8 = rec + off;
-                if px_wson == 1 {
-                    wd = px_wreadk(q8 + 16, q8 + 40);   // block notes (off under TL_PARX: 1)
-                }
-                if wd != 0 && px_ow != 0 && dw != 1 {
-                    od = px_oread(kind, q8 + 16, q8 + 40, px_ow, load64(q8 + 152));
+                if px_full == 0 || px_tr_xkey(q8 + 16, q8 + 40) == 0 {
+                    if px_wson == 1 {
+                        wd = px_wreadk(q8 + 16, q8 + 40);   // block notes (off under TL_PARX: 1)
+                    }
+                    if wd != 0 && px_ow != 0 && dw != 1 {
+                        od = px_oread(kind, q8 + 16, q8 + 40, px_ow, load64(q8 + 152));
+                    }
                 }
             } else {
                 if px_wson == 1 {
@@ -1021,7 +1057,7 @@ fn px_fd_flush() -> u64 {
                 return IfRes.Unavailable;
             }
         } else if k == PxKind.WSlot {
-            if n - off < 104 {
+            if n - off < 176 {
                 exit(70);
             }
             let q15 = rec + off;
@@ -1039,6 +1075,12 @@ fn px_fd_flush() -> u64 {
             }
             if note == 1 {
                 px_wnotek(q15 + 8, q15 + 32);
+            }
+            let can_old = 0;
+            if load64(rec) != 1 && dl == 0 && load64(q15 + 168) == 1 {
+                if px_full == 0 || (px_full == 2 && px_tr_xkey(q15 + 8, q15 + 32) == 0) {
+                    can_old = 1;
+                }
             }
             let e = px_fd_find(q15 + 8, q15 + 32);
             if e == 0 && dl == 1 && px_fdn < PX_FDMAX {
@@ -1060,23 +1102,27 @@ fn px_fd_flush() -> u64 {
             if e != 0 {
                 ev_move(e + 56, v, 32);
             } else if note == 0 {
-                ev_move(px_bw_put(PxKind.WSlot, q15 + 8, q15 + 32) + 64, v, 32);
+                if dl == 1 {
+                    px_bw_sput(px_bw_put(PxKind.WSlot, q15 + 8, q15 + 32), t, q15 + 104, q15 + 136, 1);
+                } else {
+                    px_bw_sput(px_bw_put(PxKind.WSlot, q15 + 8, q15 + 32), q15 + 64, q15 + 104, q15 + 136, 1 + can_old);
+                }
             } else {
                 if px_hon == 1 && load64(q15 + 96) != 0 {
                     state_hint_set(load64(q15 + 96));
                     px_hoff = wadd(px_hoff, 1);
                 }
                 if dl == 1 {
-                    tp_if_sstore(q15 + 8, q15 + 32, t);     // v is t
+                    tp_if_sstore_oh(q15 + 8, q15 + 32, t, q15 + 104, q15 + 136, 0);     // v is t
                 } else {
-                    tp_if_sstore(q15 + 8, q15 + 32, q15 + 64);
+                    tp_if_sstore_oh(q15 + 8, q15 + 32, q15 + 64, q15 + 104, q15 + 136, can_old);
                 }
             }
             px_ocur = ocs;
         }
         let rm5 = wsub(n, off);
-        if kk5 == PxKind.WSlot && rm5 >= 104 {
-            off = wadd(off, 104);       // at most n (checked)
+        if kk5 == PxKind.WSlot && rm5 >= 176 {
+            off = wadd(off, 176);       // at most n (checked)
         } else if kk5 == PxKind.WAcct && rm5 >= 112 {
             off = wadd(off, 112);       // at most n (checked)
         } else {
@@ -1193,7 +1239,7 @@ fn exec_par_sync() -> u64 {
         }
         let p8 = rec + off;
         if k == PxKind.WSlot {
-            if n - off < 104 {
+            if n - off < 176 {
                 exit(70);
             }
             let q17 = rec + off;
@@ -1493,7 +1539,7 @@ const PX_KCAP = 2097152;
             let q22 = rec + off;
             store64(q22 + 104, px_hint_find(q22 + 8, 0));
         } else if k == PxKind.WSlot {
-            if n - off < 104 {
+            if n - off < 176 {
                 exit(70);
             }
             let q23 = rec + off;
@@ -2093,7 +2139,7 @@ fn px_oother(h: u64, w1: u64) -> u64 {
         } else if k == PxKind.WCc {
             px_onote_a(p14 + 8, 2);
         } else if k == PxKind.WSlot {
-            if n - off < 104 {
+            if n - off < 176 {
                 exit(70);
             }
             let q26 = rec + off;

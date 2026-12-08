@@ -207,10 +207,10 @@ const PX_PNB = 1048576;   // px_pn's bytes, 16 * PX_PNMAX: a span global (nd_all
 // or the balance), code hash (32): 128 bytes.
 const PX_BWMAX = 262144;
 const PX_BWTAB = 524288;     // a power of 2, twice PX_BWMAX
-const PX_BWE = 160;          // entry bytes: the fields above, then at 128 the writer (exec_par_trust), at 136 its table slot
+const PX_BWE = 224;          // entry bytes: the fields above, at 128 writer, at 136 table slot, at 144 old32, at 176 hk32, at 208 oh flags
 var px_bw: u64;
 var px_bwt: u64;             // the hash table: entry index + 1 (0 empty)
-const PX_BWB = 41943040;     // px_bw's bytes, PX_BWE * PX_BWMAX: a span global (nd_alloc, its only assignment)
+const PX_BWB = 58720256;     // px_bw's bytes, PX_BWE * PX_BWMAX: a span global (nd_alloc, its only assignment)
 const PX_BWTB = 4194304;     // px_bwt's bytes, 8 * PX_BWTAB: likewise
 var px_zk: [u8; 32];         // zero: the slot word of an account key
 @capacity(PX_BWMAX, drop) var px_bwn: u64;    // full: px_bw_flush writes the buffer to the node and empties it

@@ -229,6 +229,7 @@ fn state_abort() -> u64 { return bk_state_abort(); }
 @span(addr20, 20, bal32, 32, codehash32, 32) fn state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 { return bk_state_set_account(addr20, nonce, bal32, codehash32); }
 @span(addr20, 20, slot32, 32, out32, 32) fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { return bk_state_sload(addr20, slot32, out32); }
 @span(addr20, 20, slot32, 32, val32, 32) fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 { return bk_state_sstore(addr20, slot32, val32); }
+@span(addr20, 20, slot32, 32, val32, 32, old32, 32, hk32, 32) fn state_sstore_oh(addr20: u64, slot32: u64, val32: u64, old32: u64, hk32: u64, has_old: u64) -> u64 { return bk_state_sstore_oh(addr20, slot32, val32, old32, hk32, has_old); }
 
 // The write-back's trie-key offer (exec/tempo.tl tp_hk), to the backend.
 @total @span(k32, 32, h32, 32) fn state_hslot_offer(k32: u64, h32: u64) -> u64 { return bk_state_hslot_offer(k32, h32); }

@@ -2660,10 +2660,11 @@ const PX_MEMSZ = PX_SLOT0 + 4096;
 // then per tx its lane tag (a word), the lane slots used (a word each)
 // and its committer mark (a byte).
 const PX_HTSZ = 8 * PX_HTN;
-const PX_HCSZ = 8 * PX_HTN + 17 * IMP_MAX_TX;
+const PX_HCSZ = 8 * PX_HTN + 25 * IMP_MAX_TX;
 const PX_TG0 = 8 * PX_HTN;
 const PX_HU0 = PX_TG0 + 8 * IMP_MAX_TX;
-const PX_HK0 = PX_HU0 + 8 * IMP_MAX_TX;
+const PX_TO0 = PX_HU0 + 8 * IMP_MAX_TX;
+const PX_HK0 = PX_TO0 + 8 * IMP_MAX_TX;
 @halts("unreviewed") @span(return, PX_HTSZ) fn ipx_htm() -> u64 {
     if imp_px_ht == 0 { exit(95); }
     return imp_px_ht;
@@ -2714,6 +2715,17 @@ const PX_HK0 = PX_HU0 + 8 * IMP_MAX_TX;
     let m = ipx_hcm();
     if j >= IMP_MAX_TX { exit(95); }
     store64(m + PX_HU0 + 8 * j, v);
+    return 0;
+}
+@halts("unreviewed") fn ipx_to_ld(k: u64) -> u64 {
+    let m = ipx_hcm();
+    if k >= IMP_MAX_TX { exit(95); }
+    return load64(m + PX_TO0 + 8 * k);
+}
+@halts("unreviewed") fn ipx_to_st(k: u64, v: u64) -> u64 {
+    let m = ipx_hcm();
+    if k >= IMP_MAX_TX { exit(95); }
+    store64(m + PX_TO0 + 8 * k, v);
     return 0;
 }
 @halts("unreviewed") fn ipx_hk_ld(k: u64) -> u64 {
@@ -5245,10 +5257,55 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
     return 0;
 }
 
+@total @span(a, 20) fn imp_px_ah(a: u64) -> u64 {
+    let x = 3 ^ load64(a) ^ load64(a + 8) ^ load64(a + 12);
+    return wmul(x, 11400714819323198485) >> PX_HTSH;
+}
+
+@total @span(a, 20, b, 20) fn imp_px_aeq(a: u64, b: u64) -> u64 {
+    if load64(a) == load64(b) && load64(a + 8) == load64(b + 8) && load64(a + 12) == load64(b + 12) {
+        return 1;
+    }
+    return 0;
+}
+
+// Hot target contract address for one Tempo call: any non-TIP20 contract,
+// or a TIP-20 call outside the per-account transfer/approve selectors (e.g. mint/burn
+// which serialize on totalSupply). Returns the target pool slot or 0.
+@total fn imp_px_hot_call(c: u64) -> u64 {
+    let to = fld(c, 0);
+    if to == 0 || to >= 4294967295 || pool_l(to) != 20 {
+        return 0;
+    }
+    let a = pool_span(to, 20);
+    if imp_is_tip20(a) == 0 {
+        return to;
+    }
+    let dat = fld(c, 2);
+    let dl = pool_l(dat);
+    if dl >= 4 {
+        let d = mem_sl(pool_span(dat, dl), dl, 0, 4);
+        let sel = (load8(d) << 24) | (load8(d + 1) << 16) | (load8(d + 2) << 8) | load8(d + 3);
+        if sel != 0xa9059cbb && sel != 0x95777d59 && sel != 0x23b872dd && sel != 0x57bc3d78 && sel != 0x095ea7b3 {
+            return to;
+        }
+    }
+    return 0;
+}
+
 // 1 when txs j and k are of one lane. With TL_PAR_XPTR a sender's
 // expiring nonce txs share its protocol nonce lane (tags 1 and 0): both
-// read its account, so they run on one worker in order.
+// read its account, so they run on one worker in order; expiring txs
+// hitting a shared non-TIP20 contract share that target's lane instead.
 @total fn imp_px_leq(j: u64, k: u64) -> u64 {
+    let tj = ipx_to_ld(j);
+    let tk = ipx_to_ld(k);
+    if tj != 0 || tk != 0 {
+        if tj == 0 || tk == 0 {
+            return 0;
+        }
+        return imp_px_aeq(pool_span(tj, 20), pool_span(tk, 20));
+    }
     let g = ipx_tg_ld(k);
     let gj = ipx_tg_ld(j);
     if gj != g && (imp_px_xptr == 0 || (gj | g) != 1) {
@@ -5267,6 +5324,10 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 
 // The first slot of tx k's lane in a PX_HTN table.
 @total fn imp_px_lh(k: u64) -> u64 {
+    let tk = ipx_to_ld(k);
+    if tk != 0 {
+        return imp_px_ah(pool_span(tk, 20));
+    }
     let g = ipx_tg_ld(k);
     let x = g & (18446744073709551615 - imp_px_xptr);   // with TL_PAR_XPTR, PX_TEXP hashes as 0 (imp_px_leq)
     if g != PX_TEXP || imp_px_xptr == 1 {
@@ -5305,6 +5366,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
     if imp_px_xptr == 0 && imp_px_hotp != 0 && nx > 1 && wmul(nx, 100) > wmul(ne, imp_px_hotp) {
         k = 0;
         while k < n fuel IMP_MAX_TX {
+            ipx_to_st(k, 0);
             ipx_hk_st(k, 0);
             if ipx_sys(k) == 0 {
                 ipx_hk_st(k, 1);
@@ -5316,6 +5378,109 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
             k = k + 1;
         }
         return 0;
+    }
+    k = 0;
+    while k < n fuel IMP_MAX_TX {
+        ipx_to_st(k, 0);
+        k = k + 1;
+    }
+    if imp_px_xptr == 1 && imp_px_gok == 0 {
+        let nu2 = 0;
+        k = 0;
+        while k < n fuel IMP_MAX_TX {
+            let t_1 = wadd(t0, k);
+            if ipx_sys(k) == 0 && TxType(pool_o(t_1)) == TxType.Tempo && imp_px_ltag(t_1) == PX_TEXP {
+                let cs_1 = fld(pool_v(t_1), 4);
+                let m_1 = pool_l(cs_1);
+                if m_1 > 64 {
+                    m_1 = 64;
+                }
+                let c0_1 = pool_v(cs_1);
+                let ci_1 = 0;
+                while ci_1 < m_1 fuel 64 {
+                    let to_1 = imp_px_hot_call(wadd(c0_1, ci_1));
+                    if to_1 != 0 {
+                        let a_1 = pool_span(to_1, 20);
+                        let i_1 = imp_px_ah(a_1);
+                        let it_1 = 0;
+                        while it_1 < PX_HTN fuel PX_HTN {
+                            let e_0 = ipx_hc_ld(i_1);
+                            if e_0 == 0 {
+                                if nu2 < IMP_MAX_TX && nu2 < PX_HTN / 2 {
+                                    ipx_hc_st(i_1, to_1 | 4294967296);
+                                    ipx_hu_st(nu2, i_1);
+                                    nu2 = wadd(nu2, 1);
+                                }
+                                break;
+                            }
+                            if imp_px_aeq(pool_span(e_0 & 4294967295, 20), a_1) == 1 {
+                                if (e_0 >> 32) < 4294967295 {
+                                    ipx_hc_st(i_1, wadd(e_0, 4294967296));
+                                }
+                                break;
+                            }
+                            i_1 = (i_1 + 1) & (PX_HTN - 1);
+                            it_1 = it_1 + 1;
+                        }
+                    }
+                    ci_1 = ci_1 + 1;
+                }
+            }
+            k = k + 1;
+        }
+        if nu2 > 0 {
+            k = 0;
+            while k < n fuel IMP_MAX_TX {
+                let t_2 = wadd(t0, k);
+                if ipx_sys(k) == 0 && TxType(pool_o(t_2)) == TxType.Tempo && imp_px_ltag(t_2) == PX_TEXP {
+                    let cs_2 = fld(pool_v(t_2), 4);
+                    let m_2 = pool_l(cs_2);
+                    if m_2 > 64 {
+                        m_2 = 64;
+                    }
+                    let c0_2 = pool_v(cs_2);
+                    let best_to = 0;
+                    let best_c = 1;
+                    let ci_2 = 0;
+                    while ci_2 < m_2 fuel 64 {
+                        let to_2 = imp_px_hot_call(wadd(c0_2, ci_2));
+                        if to_2 != 0 {
+                            let a_2 = pool_span(to_2, 20);
+                            let i_2 = imp_px_ah(a_2);
+                            let it_2 = 0;
+                            while it_2 < PX_HTN fuel PX_HTN {
+                                let e_02 = ipx_hc_ld(i_2);
+                                if e_02 == 0 {
+                                    break;
+                                }
+                                if imp_px_aeq(pool_span(e_02 & 4294967295, 20), a_2) == 1 {
+                                    if (e_02 >> 32) > best_c {
+                                        best_c = e_02 >> 32;
+                                        best_to = to_2;
+                                    }
+                                    break;
+                                }
+                                i_2 = (i_2 + 1) & (PX_HTN - 1);
+                                it_2 = it_2 + 1;
+                            }
+                        }
+                        ci_2 = ci_2 + 1;
+                    }
+                    if best_to != 0 {
+                        ipx_to_st(k, best_to);
+                    }
+                }
+                k = k + 1;
+            }
+            if nu2 > IMP_MAX_TX {
+                nu2 = IMP_MAX_TX;
+            }
+            let j2 = 0;
+            while j2 < nu2 fuel IMP_MAX_TX {
+                ipx_hc_st(ipx_hu_ld(j2), 0);
+                j2 = j2 + 1;
+            }
+        }
     }
     ne = 0;
     k = 0;
@@ -5380,6 +5545,54 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
         }
         k = k + 1;
     }
+    if hot == 0 && imp_px_gok == 0 && imp_px_xptr == 1 {
+        let pr = 0;
+        while pr < nw && pr < PX_MAXW fuel PX_MAXW {
+            let bj = IMP_MAX_TX;
+            let bfk = 0;
+            let blw = 0;
+            j = 0;
+            while j < nu fuel IMP_MAX_TX {
+                let e_3 = ipx_hc_ld(ipx_hu_ld(j));
+                if e_3 != 0 {
+                    let fk = wsub(e_3 & 4294967295, 1);
+                    if ipx_to_ld(fk) != 0 {
+                        let lw = wmul(e_3 >> 32, 2);
+                        if lw > blw {
+                            blw = lw;
+                            bj = j;
+                            bfk = fk;
+                        }
+                    }
+                }
+                j = j + 1;
+            }
+            if blw == 0 || bj >= nu {
+                break;
+            }
+            ipx_hc_st(ipx_hu_ld(bj), 0);
+            let bw = 0;
+            let w_3 = 1;
+            while w_3 < nw && w_3 < PX_MAXW fuel PX_MAXW {
+                if imp_px_cnt[w_3] < imp_px_cnt[bw] {
+                    bw = w_3;
+                }
+                w_3 = w_3 + 1;
+            }
+            let hi = imp_px_lh(bfk);
+            let hit = 0;
+            while hit < PX_HTN fuel PX_HTN {
+                if ipx_ht_ld(hi) == 0 {
+                    ipx_ht_st(hi, wadd(bfk, 1) | (bw << 32) | 9223372036854775808);
+                    imp_px_cnt[bw] = wadd(imp_px_cnt[bw], blw);
+                    break;
+                }
+                hi = (hi + 1) & (PX_HTN - 1);
+                hit = hit + 1;
+            }
+            pr = pr + 1;
+        }
+    }
     j = 0;
     while j < nu fuel IMP_MAX_TX {
         ipx_hc_st(ipx_hu_ld(j), 0);
@@ -5390,8 +5603,8 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 
 // The worker of tx k under sender affinity (txs 0..k-1 assigned before
 // it, in order): the worker of the sender's first tx, else the one with
-// the fewest txs so far (the lowest index among equals).
-@halts("unreviewed") fn imp_px_assign(k: u64) -> u64 {
+// the fewest weighted txs so far (the lowest index among equals).
+@halts("unreviewed") fn imp_px_assign(k: u64, wt: u64) -> u64 {
     if imp_px_gok == 1 {
         let g = ipx_gid_ld(k);
         let gw = 0;
@@ -5410,7 +5623,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
             exit(95);
         }
         ipx_wk_st(k, gw);
-        imp_px_cnt[gw] = wadd(imp_px_cnt[gw], 1);
+        imp_px_cnt[gw] = wadd(imp_px_cnt[gw], wt);
         return gw;
     }
     if ipx_hk_ld(k) == 1 {
@@ -5424,11 +5637,14 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
             break;
         }
         if imp_px_leq(wsub(e & 4294967295, 1), k) == 1 {
-            let w_1 = e >> 32;
+            let pre = e >> 63;
+            let w_1 = (e >> 32) & 2147483647;
             if w_1 >= PX_MAXW {
                 exit(95);
             }
-            imp_px_cnt[w_1] = wadd(imp_px_cnt[w_1], 1);
+            if pre == 0 {
+                imp_px_cnt[w_1] = wadd(imp_px_cnt[w_1], wt);
+            }
             return w_1;
         }
         i = (i + 1) & (PX_HTN - 1);
@@ -5443,7 +5659,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
         w_2 = w_2 + 1;
     }
     ipx_ht_st(i, wadd(k, 1) | (b << 32));
-    imp_px_cnt[b] = wadd(imp_px_cnt[b], 1);
+    imp_px_cnt[b] = wadd(imp_px_cnt[b], wt);
     return b;
 }
 
@@ -5572,7 +5788,11 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
             if ipx_need(k) == 1 {
                 mem_copy(ipx_snd(k), h_2 + 32, 20);
             }
-            if imp_px_assign(k) == w {
+            let wt = 1;
+            if ipx_to_ld(k) != 0 {
+                wt = 2;
+            }
+            if imp_px_assign(k, wt) == w {
                 mine = 1;
             }
         } else if k % nw == w && load64(h_2) == 0 {

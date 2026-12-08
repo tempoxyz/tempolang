@@ -17,6 +17,7 @@ fn state_abort() -> u64 { ea_note(9, 0, 0); return bk_state_abort(); }
 @trusted("the count build's state front: ea_note, then node/state_full.tl's bk_state_set_account (@legacy, not checked yet)") fn state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 { ea_note(6, addr20, 0); return bk_state_set_account(addr20, nonce, bal32, codehash32); }
 fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { ea_note(2, addr20, slot32); return bk_state_sload(addr20, slot32, out32); }
 @trusted("the count build's state front: ea_note, then node/state_full.tl's bk_state_sstore (@legacy, not checked yet)") fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 { ea_note(7, addr20, slot32); return bk_state_sstore(addr20, slot32, val32); }
+@span(addr20, 20, slot32, 32, val32, 32, old32, 32, hk32, 32) fn state_sstore_oh(addr20: u64, slot32: u64, val32: u64, old32: u64, hk32: u64, has_old: u64) -> u64 { return state_sstore(addr20, slot32, val32); }
 // The write-back's trie-key offer (exec/tempo.tl tp_hk), to the backend; not counted.
 @total @span(k32, 32, h32, 32) fn state_hslot_offer(k32: u64, h32: u64) -> u64 { return bk_state_hslot_offer(k32, h32); }
 fn state_code(codehash32: u64) -> u64 { ea_note(5, 0, 0); return bk_state_code(codehash32); }

@@ -744,6 +744,10 @@ fn bk_state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
     return IfRes.Ok;
 }
 
+@span(addr20, 20, slot32, 32, val32, 32, old32, 32, hk32, 32) fn bk_state_sstore_oh(addr20: u64, slot32: u64, val32: u64, old32: u64, hk32: u64, has_old: u64) -> u64 {
+    return bk_state_sstore(addr20, slot32, val32);
+}
+
 // The write-back's trie-key offer (exec/tempo.tl tp_hk): not taken here
 // (0, so the write-back stops hashing ahead).
 @total @span(k32, 32, h32, 32) fn bk_state_hslot_offer(k32: u64, h32: u64) -> u64 {

@@ -325,6 +325,9 @@ fn tp_bh_acct(a20: u64) -> u64 {
 @span(addr20, 20, k32, 32, v32, 32) fn tp_if_sstore(addr20: u64, k32: u64, v32: u64) -> u64 {
     return state_sstore(addr20, k32, v32);
 }
+@span(addr20, 20, k32, 32, v32, 32, old32, 32, hk32, 32) fn tp_if_sstore_oh(addr20: u64, k32: u64, v32: u64, old32: u64, hk32: u64, has_old: u64) -> u64 {
+    return state_sstore_oh(addr20, k32, v32, old32, hk32, has_old);
+}
 @span(a20, 20, c20, 20, v32, 32, inp, n, env, TPE_SIZE) fn tp_if_precompile_call(a20: u64, c20: u64, v32: u64, inp: u64, n: u64, gas: Gas, env: u64) -> u64 {
     return tempo_precompile_call(a20, c20, v32, inp, n, gas, env);
 }
@@ -1491,7 +1494,7 @@ const PX_SCAN = 1048576;     // entries a record scan visits at most
 // The length of a record entry of kind k; c is its code length (PxKind.WCode).
 fn px_klen(k: PxKind, c: u64) -> u64 {
     if k == PxKind.RSlot { return 160; }     // the most common kinds first
-    if k == PxKind.WSlot { return 104; }
+    if k == PxKind.WSlot { return 176; }
     if k == PxKind.RAcct { return 136; }
     if k == PxKind.WAcct { return 112; }
     if k == PxKind.RExists || k == PxKind.RHasst { return 40; }
@@ -2084,10 +2087,31 @@ const PX_ONES64 = 18446744073709551615;
 }
 
 @span(a20, 20, k32, 32, v32, 32) @pre(a20 < TP_ADDR_MAX) fn px_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
-    if px_rec == PxRec.Rec && px_whead(PxKind.WSlot, a20, 104) == 1 {
+    if px_rec == PxRec.Rec && px_whead(PxKind.WSlot, a20, 176) == 1 {
+        let hk = tp_mbb() + 32;
+        keccak256(k32, 32, hk);
         px_b(k32, 32);
         px_b(v32, 32);
         px_u(0);                 // hint (node/handler.tl px_hints)
+        px_b(v32, 32);           // placeholder old32 (flags 0)
+        px_b(hk, 32);
+        px_u(0);
+    }
+    if px_div == 1 {
+        return IfRes.Ok;
+    }
+    px_wnotek(a20, k32);
+    return tp_if_sstore(a20, k32, v32);
+}
+
+@span(a20, 20, k32, 32, v32, 32, old32, 32, hk32, 32) @pre(a20 < TP_ADDR_MAX) fn px_sstore_oh(a20: u64, k32: u64, v32: u64, old32: u64, hk32: u64, old_ok: u64) -> u64 {
+    if px_rec == PxRec.Rec && px_whead(PxKind.WSlot, a20, 176) == 1 {
+        px_b(k32, 32);
+        px_b(v32, 32);
+        px_u(0);                 // hint (node/handler.tl px_hints)
+        px_b(old32, 32);
+        px_b(hk32, 32);
+        px_u(old_ok);
     }
     if px_div == 1 {
         return IfRes.Ok;
@@ -3083,16 +3107,20 @@ fn tp_bat_ent(e: u64) -> u64 {
             }
         }
     }
+    let old32 = tp_mbb();
+    let hkfb = tp_mbb() + 32;
     let k32 = tp_mbb() + 64;
     let v32 = tp_mbb() + 96;
     let hk = 0;
-    if tp_hk_off == TpHkOff.Offers && px_rec == PxRec.Off && px_div == 0 {
+    if px_rec == PxRec.Rec {
+        hk = 2;
+    } else if tp_hk_off == TpHkOff.Offers && px_rec == PxRec.Off && px_div == 0 {
         hk = 1;
     }
     q = 0;
     while q < nsto fuel SX_MAXS {
-        if hk == 1 && q % TP_HK_W == 0 {
-            tp_hk_fill(lists, nsto, el, origp, q);
+        if hk != 0 && q % TP_HK_W == 0 {
+            tp_hk_fill(lists, nsto, el, origp, q, hk - 1);
         }
         let e = q;
         if lists == 1 {
@@ -3115,13 +3143,25 @@ fn tp_bat_ent(e: u64) -> u64 {
             if ai >= SX_MAXA {
                 rt_fatal(99); return 0;
             }
-            if hk == 1 {
-                tp_hk_offer(qi);
+            if hk == 2 {
+                w_to_be(old32, 0, o);
+                let old_ok = 0;
+                if tp_miss == 1 && origp == 0 && sx_cmask[ai] == 0 && sx_new[ai] == 0 && sx_ef(e, 15) == 0 && tp_spend[e] == 0 {
+                    old_ok = 1;
+                }
+                let hk32 = tp_hk_get(qi, k32, hkfb);
+                if_shint = tp_shint_get(e);
+                px_sstore_oh(tp_addr20(acct_addr(ai), 0), k32, v32, old32, hk32, old_ok);
+                if_shint = 0;
+            } else {
+                if hk == 1 {
+                    tp_hk_offer(qi);
+                }
+                // the entry its read found, for the backend to check and reuse
+                if_shint = tp_shint_get(e);
+                px_sstore(tp_addr20(acct_addr(ai), 0), k32, v32);
+                if_shint = 0;
             }
-            // the entry its read found, for the backend to check and reuse
-            if_shint = tp_shint_get(e);
-            px_sstore(tp_addr20(acct_addr(ai), 0), k32, v32);
-            if_shint = 0;
         }
     }
     return IfRes.Ok;
@@ -3159,7 +3199,7 @@ var tp_hk_n: u64;                // stats: hashes offered
 
 // The window of tp_wb_run's entries q0 .. q0 + TP_HK_W (its arguments as it
 // got them): each new slot's key and hash.
-@pre(nsto <= SX_MAXS && origp <= TP_PTR_MAX) fn tp_hk_fill(lists: u64, nsto: u64, el: u64, origp: u64, q0: u64) -> u64 {
+@pre(nsto <= SX_MAXS && origp <= TP_PTR_MAX) fn tp_hk_fill(lists: u64, nsto: u64, el: u64, origp: u64, q0: u64, all: u64) -> u64 {
     tp_hk_q0 = q0;
     let kb = bufaddr(tp_hk_kb);
     let m = 0;
@@ -3178,7 +3218,7 @@ var tp_hk_n: u64;                // stats: hashes offered
                 if origp != 0 {
                     o = origp + 32 * e;
                 }
-                if w_eq(a + 40, o) == 0 && w_is_zero(o) == 1 {
+                if w_eq(a + 40, o) == 0 && (all == 1 || w_is_zero(o) == 1) {
                     let k = mem_sl(kb, TP_HK_BB, 64 * j, 64);
                     w_to_be(k, 0, a + 8);
                     span_st64(bufaddr(tp_hk_s), TP_HK_W, m, k);
@@ -3216,6 +3256,22 @@ fn tp_hk_offer(q: u64) -> u64 {
     }
     tp_hk_n = wadd(tp_hk_n, 1);
     return 0;
+}
+
+// Same lookup as tp_hk_offer, returning the 32-byte keccak256(k32) pointer
+// (into tp_hk_kb if pre-hashed, else hashed into fb).
+@span(k32, 32, fb, 32, return, 32) fn tp_hk_get(q: u64, k32: u64, fb: u64) -> u64 {
+    if q >= tp_hk_q0 {
+        let j = q - tp_hk_q0;
+        if j < TP_HK_W {
+            if tp_hk_f[j] == 1 {
+                let k = mem_sl(bufaddr(tp_hk_kb), TP_HK_BB, 64 * j, 64);
+                return mem_sl(k, 64, 32, 32);
+            }
+        }
+    }
+    keccak256(k32, 32, fb);
+    return fb;
 }
 
 // ---- per-block write-back (import.tl, a follower's sequential import) ----

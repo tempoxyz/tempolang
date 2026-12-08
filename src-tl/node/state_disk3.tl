@@ -999,6 +999,45 @@ var d3_n_shint_miss: u64;          // hints given that no longer held
     return v3t_sfill_h(o, a, addr20, slot32, v, hk32);
 }
 
+// d3_slot with pre-hashed trie key hk32 = keccak256(slot32) and, when
+// has_old is 1, the slot's pre-tx committed value old32 captured by a
+// parallel worker over the same parent state (exec/tempo.tl tp_wb_run ->
+// node/handler_par_tail.tl). On a record-table miss the slot has no
+// uncommitted version (eviction drops clean entries only), so old32 is its
+// committed value and both the store lookup and trie-key hash are skipped.
+@span(addr20, 20, slot32, 32, old32, 32, hk32, 32) fn d3_slot_oh(addr20: u64, slot32: u64, old32: u64, hk32: u64, has_old: u64) -> u64 {
+    let s = v3t_sfind(addr20, slot32);
+    if s != 0 {
+        return s;
+    }
+    let o = v3t_own(D3Site.Slot);
+    let a = d3_acct(addr20);
+    d3_n_fills_s = wadd(d3_n_fills_s, 1);
+    let v = bufaddr(d3_sv);
+    v3t_z32(v, 32, 0);
+    if d3_scold(a) == 1 {
+        if has_old == 1 {
+            v3t_cp32(v, 32, 0, old32, 32, 0);
+        } else if d3n_is(addr20) == 1 {
+            if ndb_mig() != 0 {
+                v2_slot(bufaddr(d3h_naddr), slot32, v);
+            } else {
+                ndb_get(hk32, v);
+            }
+        } else {
+            if d3h_answer(addr20, slot32, v) == 0 {
+                if d3pf_side_slot(addr20, slot32, v) == 0 {
+                    d3_n_store_s = wadd(d3_n_store_s, 1);
+                    let t0 = r3s_now();
+                    d3_v2_slot(addr20, slot32, v);
+                    d3_ns_store = wadd(d3_ns_store, wsub(r3s_now(), t0));
+                }
+            }
+        }
+    }
+    return v3t_sfill_h(o, a, addr20, slot32, v, hk32);
+}
+
 // The newest pending block of the current position: the open block, else
 // the sealed tip (V3T_NONE: the committed head). Every walk of the path
 // starts here (a walk from the open block alone missed the sealed path
@@ -1518,6 +1557,34 @@ fn d3_ndb_left(e: u64, ep: u64) -> u64 {
         return IfRes.Unavailable;
     }
     let s = d3_slot_zh(addr20, slot32, hk32, z);
+    let a = v3t_sacct(s);
+    let cur = bufaddr(d3_sv);
+    v3t_sget(s, cur);
+    if v3t_aexists(a) == 1 && v3t_eq32(cur, 32, 0, val32, 32, 0) == 1 {
+        return IfRes.Ok;
+    }
+    d3_wrote();
+    d3_touch(a);
+    return d3s_sput(s, val32);
+}
+
+// bk_state_sstore with pre-hashed trie key hk32 = keccak256(slot32) and
+// optional committed pre-tx value old32 (has_old 1).
+@span(addr20, 20, slot32, 32, val32, 32, old32, 32, hk32, 32) fn bk_state_sstore_oh(addr20: u64, slot32: u64, val32: u64, old32: u64, hk32: u64, has_old: u64) -> u64 {
+    d3_init();
+    if d3_rd() == 1 {
+        return d3r_sstore(addr20, slot32, val32);
+    }
+    if d3_xe_p2_on() == 1 {
+        if d3_xe_nm_own(addr20) == 1 {
+            return d3_nm_sput(d3_slot_oh(addr20, slot32, old32, hk32, has_old), val32);
+        }
+        return d3g_sstore(addr20, slot32, val32);
+    }
+    if d3_need_block() == 1 {
+        return IfRes.Unavailable;
+    }
+    let s = d3_slot_oh(addr20, slot32, old32, hk32, has_old);
     let a = v3t_sacct(s);
     let cur = bufaddr(d3_sv);
     v3t_sget(s, cur);
