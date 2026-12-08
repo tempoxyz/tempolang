@@ -706,7 +706,7 @@ var vt_ah_sn: [u64; 256];
 const VT_AHB = 256;
 @grant(decode) @span(digest, 32, bytes, len) fn vt_node_block_ahead(digest: u64, bytes: u64, len: Len) -> u64 {
     vt_init();
-    if vs_n == 0 || vt_vs_own() == 0 || len > VT_SLOTB || vt_used >= VT_N || (mp_on == MpWatch.On && mp_live == 1 && pr_ready == PrReady.Ready) {
+    if vs_n == 0 || vt_vs_own() == 0 || len > VT_SLOTB || vt_used >= VT_N || (mp_on == MpWatch.On && mp_live != 0 && pr_ready == PrReady.Ready) {
         return vt_node_block(digest, bytes, len);
     }
     if vt_find(digest) != VT_NONE {
@@ -1520,9 +1520,11 @@ fn vt_vs_block() -> u64 {
         return 0;
     }
     // without a live pool (a catch-up's replay, a validator not fed yet)
-    // every transaction is posted: nothing else knows a sender
+    // every transaction is posted: nothing else knows a sender. mp_live is
+    // the pool's live entry count (mempool.tl), so a live pool is any
+    // nonzero count: only its absent transactions are posted
     let pool = 0;
-    if mp_on == MpWatch.On && mp_live == 1 && pr_ready == PrReady.Ready {
+    if mp_on == MpWatch.On && mp_live != 0 && pr_ready == PrReady.Ready {
         pool = 1;
     }
     if vt_vs_own() == 0 {
