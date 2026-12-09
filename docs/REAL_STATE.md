@@ -20,6 +20,32 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## xe in memory (tmpfs) at 300k offered on main 6a14eddb2: 177,046 tx/s, N=3, all three chains Rust-replayed; L per stage now on every row, 2.92 µs/tx (2026-12-08)
+
+**Main 6a14eddb2 (TL_NB_XFEED, the sender workers, x3_prep5, x3_fpf, x3_bpf and the rest since 7f56acb5f) includes 177,046 tx/s at 300k offered (median of 3), against 179,280 for 7f56acb5f in the section below on the same box, a 1.2% gap inside the spread of the two sets (176,978 to 179,339). Every number in this section is with the data directory on tmpfs; fdatasync on the leader is unchanged. `xe_box.sh show` now prints L per stage for every row, read from the run's own log, so the earlier rows have it too: the leader spends 2.92 µs/tx (tmpfs) on 6a14eddb2 and 2.89 on 7f56acb5f, under the 3.3 that 300k needs, and is busy about half the run (2.92 × 177,046 = 52%). L is not what holds these runs at 177k: each of the 266 blocks with transactions in the median run holds exactly 32,260, and which cap sets that is not yet identified.**
+
+Box and method as the section below (c7i.metal-48xl, /data a tmpfs, Rust tempo 1.19.0, `xe_box.sh run` with the same arguments, GATE_MIN=3700), on a bundle packed from 6a14eddb2 (`STATE_FILES=xe xe_box.sh pack`), then `xe_box.sh verify` on each. These three ran after the six below, not interleaved with them.
+
+| Tree | tx/s (r1 / r2 / r3), tmpfs | Median, tmpfs | Block p50 / p99 ms (median run) | Node CPU µs/tx (cpu_us_tx) | Blocks replayed by Rust |
+|---|---|---|---|---|---|
+| main 6a14eddb2 | 177,046 / 176,978 / 178,395 | **177,046** | 169 / 402 | 43.9-46.0 | 426 / 459 / 439 of 426 / 459 / 439 |
+
+**L per stage, µs/tx, tmpfs (the stage's time on the leader's thread, summed over the blocks with transactions, over their transactions: src-tl/xe/xe_glue.tl's XP lines; wall time on that thread, not CPU time):**
+
+| Stage | 6a14eddb2 r1 / r2 / r3 | 7f56acb5f r1 / r2 / r3 | e99be8b8c b1 / b2 / b3 |
+|---|---|---|---|
+| Selection (sel) | 0.048 / 0.050 / 0.050 | 0.050 / 0.049 / 0.049 | 0.050 / 0.049 / 0.049 |
+| Execution with receipts and roots (exe) | 2.175 / 2.191 / 2.209 | 2.190 / 2.142 / 2.145 | 2.151 / 2.147 / 2.151 |
+| of it, state root (P lines' root_us) | 0.315 / 0.317 / 0.316 | 0.317 / 0.314 / 0.313 | 0.314 / 0.316 / 0.314 |
+| Seal | 0.677 / 0.670 / 0.673 | 0.682 / 0.684 / 0.680 | 0.676 / 0.674 / 0.667 |
+| Finalization poll (fin) | 0.015 / 0.015 / 0.015 | 0.015 / 0.015 / 0.015 | 0.015 / 0.015 / 0.015 |
+| v0 feed (feed) | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| **Total (l_us_tx)** | **2.916 / 2.926 / 2.946** | **2.938 / 2.891 / 2.888** | **2.892 / 2.885 / 2.883** |
+
+- **Verified:** each of the three: Rust tempo replayed every finalized block (all_ok), tempolang's validator replayed them to all_ok with mpt_mem roots against the producer's r3, and the chain served over RPC matched (chain_ok).
+- **Clock:** gate 3,794-3,797 MHz, scored with GATE_MIN=3700 as below; not like for like with rows gated at 3,900.
+- **Not this head:** main has since taken 30bd39d5a (finalize commits where the state is) and later commits; that head's scoreboard waits on its state_full mismatches being fixed.
+
 ## xe in memory (tmpfs) at 300k offered on a 192-vCPU box: main 7f56acb5f includes 179,280 tx/s against e99be8b8c's 180,068, N=3, all six chains Rust-replayed (2026-12-08)
 
 **329daa256 (included hashes looked up ahead) and e69a74fa6 (futex-idle vpx/rcw, spv backoff, 256 MiB rpool) cost nothing measurable at 300k offered: main 7f56acb5f, which holds both, includes 179,280 tx/s (median of 3), and e99be8b8c (the seal helper on by default, before both) 180,068, a 0.4% gap inside the run-to-run spread. Every number in this section is with the data directory on tmpfs (/data, 220G, in memory); fdatasync on the leader is unchanged.**
