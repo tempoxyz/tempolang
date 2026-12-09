@@ -713,6 +713,11 @@ fn xfw_take() -> u64 {
                     // the finalize stage's notice: the leader's view only
                     if xfs_take(mem_sl(s, XFW_SPAN, XFW_EH, len), len) == 1 {
                         xfw_n_put = wadd(xfw_n_put, 1);
+                        // general admission's process follows each head
+                        // the filer stored too (its env's timestamp was 0)
+                        if spv_gp == SpvGp.Lead {
+                            spv_ghead_post();
+                        }
                     }
                     if len == XFS_NF {
                         // a floor is no block
