@@ -167,7 +167,7 @@ fn sd2r_begin() -> u64 {
 // 1 when a read may move the view on now (store/v2.tl's shared index: the
 // owner handled the newest generation, it is off, or SD2R_SXW ns passed
 // since the first read that waited); 0 keeps the view, pinned, a while.
-const SD2R_SXW = 250000000;
+const SD2R_SXW = 5000000000;
 var sd2r_sxt0: u64;
 fn sd2r_ready() -> u64 {
     if v2sx_view_ready() == 1 {

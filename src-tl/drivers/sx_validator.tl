@@ -3289,7 +3289,7 @@ fn main() -> u64 {
     if argc() > 9 {
         vd_drop3 = na_num(9);
     }
-    vd_fetch = 300;
+    vd_fetch = 60;
     if argc() > 10 {
         vd_fetch = na_num(10);
     }

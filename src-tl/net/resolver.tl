@@ -112,8 +112,8 @@
 const RV_CH = 4;
 const RV_W = 16;
 const RV_INF = 3;
-const RV_TMO = 2000;
-const RV_RETRY = 100;
+const RV_TMO = 500;
+const RV_RETRY = 15;
 const RV_AGE = 30000;
 const RV_NS = 64;
 // block bytes: node/propose.tl PR_CAP, as net/bstore.tl BS_BMAX
@@ -2135,6 +2135,7 @@ fn rv_match(from: u64) -> u64 {
     if rv_kind == 2 {
         rv_errs = mem_inc(rv_errs);
         rv_retry(e, now);
+        rv_at[e] = now;
         return 0;
     }
     rv_resps = mem_inc(rv_resps);

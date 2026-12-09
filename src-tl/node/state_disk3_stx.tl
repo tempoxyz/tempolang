@@ -439,7 +439,7 @@ var d3x_sxt0: u64;                 // the first deferred advance's time (0: none
 var d3x_n_sxdfr: u64;              // advances deferred, and given up waiting
 var d3x_n_sxto: u64;
 var d3x_sxns: u64;                 // the stager: ns publishing
-const D3X_SXW = 250000000;
+const D3X_SXW = 5000000000;
 var d3x_sxw: [u8; 64] = "v2sx inst=| fall=| bad=| pub=| skip=| pubus=| dfr=| dto=|";
 var d3x_rb: u64;                   // the ring's bytes in use: D3X_AB, or TL_D3X_RING's
 // The ring: windows populated ahead of the head, or resident (TL_D3X_RING).
@@ -928,9 +928,8 @@ fn d3x_sync() -> u64 {
     return d3x_advance();
 }
 
-// Between blocks (state_disk3.tl d3_idle): the view moved on after an
-// adoption (its pages and index changed: a merge folded the layers it
-// holds) or every 256 commits (matching TL_D3_MERGE_K). Eviction advances
+// Between blocks (state_disk3.tl d3_idle): the view moves on after an
+// adoption once the stager's shared index is ready. Eviction advances
 // lazily whenever v3t exceeds budget (d3_evict_idle0).
 fn d3x_tick() -> u64 {
     if d3x_on != D3xRole.Leader {
@@ -938,7 +937,7 @@ fn d3x_tick() -> u64 {
     }
     d3x_check();
     d3x_reclaim();
-    if (v2e_adoptions() != d3x_vadopt && d3x_sx_ready() == 1) || (v2e_adoptions() == d3x_vadopt && wsub(v3t_epoch, d3x_v) >= 256) {
+    if v2e_adoptions() != d3x_vadopt && d3x_sx_ready() == 1 {
         return d3x_advance();
     }
     return 0;
@@ -968,14 +967,15 @@ fn d3x_pre0() -> u64 {
     return 1;
 }
 
-// A trie's depth moved since r3 started (state_disk3_r3.tl d3s_post): 1
-// when it did (r3 is not restarted: no records from now on).
+// A trie's depth moved since r3 started (state_disk3_r3.tl d3s_post):
+// v2f_take and v2f_get already filter bucket records per-trie by (owner,
+// depth), so a depth change on one storage trie keeps bucket records active
+// for unchanged tries (including the account trie).
 fn d3x_depth_moved() -> u64 {
     if d3x_on != D3xRole.Leader {
         return 0;
     }
     if d3x_cr(D3X_LOADS) != d3x_loads0 {
-        d3x_norec = D3xNoRec.NoRecords;
         return 1;
     }
     return 0;
