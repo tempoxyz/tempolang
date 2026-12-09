@@ -10,8 +10,9 @@ measured 22-48 ms.
 
 TL_NRECV=1 clones receiver processes that read and open every member's
 records as they arrive and write the opened messages into a ring each
-(shared memory); np_poll hands those out. Off by default: TL_NRECV=1 turns
-it on, beside the senders only (TL_NSEND on, the default with peers).
+(shared memory); np_poll hands those out. On by default since 2026-12-09
+(TL_NRECV=0 turns it off), beside the senders only (TL_NSEND on, the
+default with peers).
 TL_NRECV_N=<n> sets the count (default: as many as senders, at most
 NR_MAX = 4). The node logs `node: nrecv <n>` at start (0: none run).
 

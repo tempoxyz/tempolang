@@ -2807,7 +2807,8 @@ fn vt_sv_drop() -> u64 {
     return 1;
 }
 
-// TL_SV_HELD=1: a streamed block's pool entries marked with it
+// TL_SV_HELD (on by default, TL_SV_HELD=0 turns it off): a streamed
+// block's pool entries marked with it
 // (node/pr_held.tl), as vt_mp_hints marks a whole block's, so the next
 // selection skips them while it is unfinalized instead of taking them
 // again (with every pool holding the same transactions, a builder on top of
@@ -2819,7 +2820,7 @@ var vt_svh_on: u64;               // 0 until TL_SV_HELD is read, then its value 
 var vt_n_svh: u64;                 // streamed blocks whose entries were marked
 @grant(decode) @span(dg, 32) fn vt_sv_held(dg: u64) -> u64 {
     if vt_svh_on == 0 {
-        vt_svh_on = mp_env_flag_d(bufaddr(vt_svh_k), 11, 0) + 1;
+        vt_svh_on = mp_env_flag_d(bufaddr(vt_svh_k), 11, 1) + 1;
     }
     if vt_svh_on == 1 || mh_enabled() == 0 || mp_on == MpWatch.Off || mp_live == 0 {
         return 0;

@@ -673,3 +673,29 @@ offered, same commit both arms, TL_NETPROF=1:
       TL_ARGS="--tl.vxlog 1" TL_ENV=TL_NETPROF=1 SEND_ARGS="--max-pending 0 --pregen --send-shards 8" sh scripts/netbench/aws.sh
     # per-height timeline on the next block's builder
     python3 scripts/netbench/heights.py results/netbench-<utc>/r1-xe-d3
+
+## c7i.metal-48xl A/Bs at c1195c218: TL_SV_HELD and TL_NRECV on by default, 2026-12-09
+
+**Both go on by default.** Four validators on one c7i.metal-48xl over loopback
+(each pinned to 24 cores, the load on cores 96+), 4G gas limit, 280k tx/s
+offered for 30 s, N=3 interleaved, one FULL_R3=1 binary for every arm (mean
+finalized tx/s; the runs in brackets):
+
+| A/B | a | b | b/a |
+|---|---|---|---|
+| main vs TL_SV_HELD=1 | 52,866 [50,090, 56,373, 52,134] | 55,324 [54,751, 53,706, 57,514] | +4.6% |
+| main vs TL_NRECV=1 TL_SV_HELD=1 | 47,368 [47,696, 46,857, 47,551] | 78,622 [81,954, 76,789, 77,123] | +66% |
+| TL_SV_HELD=1 vs TL_NRECV=1 TL_SV_HELD=1 | 53,811 [43,468, 54,643, 63,322] | 80,831 [81,299, 80,684, 80,511] | +50% |
+
+- TL_SV_HELD=1 roughly doubles the transactions per block (~12k to ~26k): a
+  builder on a streamed parent no longer reselects the parent's entries.
+- Every TL_NRECV=1 run finalized the whole 3M-transaction run (the
+  expiring-nonce ring's cap), with no failed submissions, so 80k is a floor
+  for that arm, not its ceiling.
+- Replays (STATE_FILES=full FULL_R3=0 verifier over validator 0's store,
+  finalized heights only) matched every block hash: 295/295 (NRECV+held),
+  290/290 (NRECV+held), 242/242 (held).
+- The default-on build with no flags (receivers logged, `node: nrecv 1`):
+  78,261 tx/s, 28,665 transactions a block, replay 277/277.
+- The AWS multi-region cost of TL_NRECV (above, 2026-12-08) was measured
+  without TL_SV_HELD on smaller instances; TL_NRECV=0 restores the old path.
