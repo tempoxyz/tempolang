@@ -317,7 +317,7 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 
 @halts("unreviewed") fn vtx_imp_seal(blk: u64) -> u64 { return imp_seal(blk); }
 // Slot i's block (vt_raw / vt_len) as a span of its n bytes.
-@trusted("vt_raw[i] / vt_cap[i] are assigned together only in vt_init, to nd_mmap(VT_SLOTB) / VT_SLOTB (never unmapped), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i]") @span(return, n) fn vt_rawb(i: u64, n: u64) -> u64 {
+@trusted("vt_init maps VT_N + 1 buffers of VT_SLOTB bytes (nd_mmap, never unmapped) into vt_raw[i] and vt_tip_raw, setting vt_cap[i] and vt_tip_cap to VT_SLOTB (never assigned after); after it a buffer only moves between vt_raw[i], vt_tip_raw and vt_spare (vt_set_tip, vt_keep_slot, vt_keep_tip), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i]") @span(return, n) fn vt_rawb(i: u64, n: u64) -> u64 {
     if i >= VT_N || vt_raw[i] == 0 || n != vt_len[i] || n > vt_cap[i] {
         rt_fatal(70);
         return 0;
@@ -603,6 +603,15 @@ var vt_dc_pn: u64;
     return vt_decode(p, n);
 }
 
+// The finalized tip's bytes are a slot's own (vt_set_tip: vt_tip_raw is
+// vt_raw[vt_tip_sl1 - 1], no copy of the block) until that slot is kept
+// again; the buffer the tip had before is then the spare (vt_spare),
+// which the slot takes when it is kept again (vt_keep_slot)
+// or the tip when it copies a block in (vt_keep_tip), so the VT_N + 1
+// buffers stay VT_N + 1 (each VT_SLOTB bytes, as every cap).
+var vt_tip_sl1: u64;               // the slot the tip's bytes are (+ 1), 0: its own buffer
+var vt_spare: u64;                 // the buffer no one holds while vt_tip_sl1 != 0
+
 // Copies n bytes at p into slot s's buffer (vt_raw, vt_cap), or the
 // finalized tip's (vt_tip_raw, vt_tip_cap), which vt_init maps at
 // VT_SLOTB, a block's bytes at most; returns the buffer (nothing to copy
@@ -615,6 +624,13 @@ fn vt_keep_slot(s: u64, p: u64, n: u64) -> u64 {
         return 0;
     }
     vt_init();
+    if vt_tip_sl1 == s + 1 && vt_spare != 0 {
+        // the tip keeps the slot's buffer (its bytes), the slot takes the
+        // spare (there is one whenever vt_tip_sl1 is set: vt_set_tip)
+        vt_raw[s] = vt_spare;
+        vt_spare = 0;
+        vt_tip_sl1 = 0;
+    }
     if p != 0 && p == vt_raw[s] && n <= vt_cap[s] {
         return p;
     }
@@ -631,6 +647,12 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
         return 0;
     }
     vt_init();
+    if vt_tip_sl1 != 0 && vt_spare != 0 {
+        // the tip's bytes are a slot's: the tip takes the spare back
+        vt_tip_raw = vt_spare;
+        vt_spare = 0;
+        vt_tip_sl1 = 0;
+    }
     if vt_tip_cap < n || vt_tip_raw == 0 {
         return p;               // never: a kept block's n <= VT_SLOTB
     }
@@ -3255,7 +3277,14 @@ var vt_pd: [u8; 32];             // vt_prune: an overlay digest
         rt_fatal(70);
         return 0;
     }
-    let b = vt_keep_tip(vt_raw[s], vt_len[s]);
+    // the tip's bytes become the slot's own (vt_tip_sl1), not a copy (an
+    // 8 MiB block took ~2.2 ms of each finalize on the leader at 300k tx/s
+    // offered); a buffer the tip held of its own is the spare
+    if vt_tip_sl1 == 0 {
+        vt_spare = vt_tip_raw;
+    }
+    vt_tip_raw = vt_raw[s];
+    vt_tip_sl1 = s + 1;
     vt_tip_len = vt_len[s];
     vt_tip_num = vt_num[s];
     vt_tip_ms = vt_ms[s];
