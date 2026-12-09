@@ -1,6 +1,8 @@
 # Streamed verify on the next leader (TL_SVER) and the same-leader shortcut (TL_SLEAD)
 
-Status: built and tested, 2026-12-02; both off by default. Code: the leader's stream in
+Status: built and tested, 2026-12-02; TL_SVER off by default, TL_SLEAD on by default since
+2026-12-09 (TL_SLEAD=0 turns it off; +1.6% on the lone xe validator at 300k, tmpfs, N=3:
+[REAL_STATE.md](../REAL_STATE.md)). Code: the leader's stream in
 src-tl/xe/xe_bp_glue.tl (xbp_*, called from xe_pipe.tl xg_propose1 and xe_x3.tl x3_hot) and
 node/pr_bp.tl (pb_sver_conf); the receiver in node/val_glue.tl (vg_sv_*: the stream's state
 and its pump, under "streamed verify (TL_SVER)"), node/voter.tl (vt_sv_*: the open block on
@@ -88,7 +90,7 @@ node_verify's 1 as for any block; a streamed block's 1 needs every transaction r
 channel 3 block byte-equal to the stream, the env equal to the header's and every root
 matching, so it is the verdict the whole-block verify gives.
 
-## The same-leader shortcut (TL_SLEAD=1)
+## The same-leader shortcut (TL_SLEAD, on by default)
 
 A validator that just proposed view v's block n and is the leader of view v + 1 (its early
 seed elected it; the shortcut waits in node_idle until that leader is known) builds n + 1 on

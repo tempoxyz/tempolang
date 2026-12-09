@@ -4929,7 +4929,8 @@ fn vg_bp2_poll(now: u64) -> u64 {
 
 // ---- the same-leader shortcut (TL_SLEAD) ----
 //
-// TL_SLEAD=1 (read once; default 0: off, nothing here runs): a validator
+// TL_SLEAD (read once; default 1: on; TL_SLEAD=0 turns it off and then
+// nothing here runs): a validator
 // that just proposed view v's block n and is also the known leader of view
 // v + 1 (its early seed elected it: consensus sx_leader) builds n + 1 on
 // its own post-state of n at once, in the next node_idle (n's proposal,
@@ -4987,7 +4988,7 @@ unitless vg_sl_take.view "a View kept plain: node_propose's";
 fn vg_sl_on() -> u64 {
     if vg_sl == VgSlOn.Unread {
         vg_sl = VgSlOn.Off;
-        if imp_env(bufaddr(vg_slk), 9, 0) >= 1 {
+        if imp_env(bufaddr(vg_slk), 9, 1) >= 1 {
             vg_sl = VgSlOn.On;
         }
     }
