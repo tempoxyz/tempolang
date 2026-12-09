@@ -414,34 +414,25 @@ var d3x_kringkb: [u8; 16] = "TL_D3X_RINGKB=";
 // adoption waits, up to D3X_SXW ns, for the stager to have handled the
 // generation (d3x_sx_ready)
 var d3x_ksx: [u8; 16] = "TL_V2_SHX=";
-// TL_D3X_VSCAN (default 2 with xe's intake, TL_XE_SRC=1, else 0; 0 off, 1
-// on, 2 on until L's reads miss often: TL_D3X_VSMAX):
-// the validator's own view keeps no union
+// TL_D3X_VSCAN (default 2; 0 off, 1 on, 2 on until L's reads miss often:
+// TL_D3X_VSMAX): the validator's own view keeps no union
 // of the delta layers (store/v2_delta.tl v2l_rd_scan), as the forked
 // readers' (TL_D3R_SCAN) already do: a view advance takes the layers' ids
 // only, instead of merging every live layer back into a union at each new
-// generation (v2_rd_load empties it), and the validator's rare misses (xe's
-// intake, TL_XE_SRC=1: its arenas answer the block's reads) search the
-// layers one by one. The children forked from it inherit no union. Box A/B
-// (docs/REAL_STATE.md): the view advances' time on L 1.44-1.89 s -> 0.11 s
-// a 30 s run, included tx/s +6.9%, before a build child kept the
-// validator's view (state_disk2_rd.tl sd2r_keep: only a view with a union,
-// so with this on the child takes the newest view). Measured with that
-// child on main 44da217aa: +5.0% tx/s (docs/REAL_STATE.md). Without xe's
-// intake the validator reads the store itself, so the union stays there.
+// generation (v2_rd_load empties it), and the validator's misses search the
+// layers one by one unless misses exceed TL_D3X_VSMAX (v2l_rd_scan_auto),
+// in which case it falls back to building the union automatically. Eliminates
+// 200-420 ms synchronous v2lu_rebuild pauses on AWS/GCP multi-region runs.
 var d3x_kvscan: [u8; 16] = "TL_D3X_VSCAN=";
 // TL_D3X_VSMAX (with TL_D3X_VSCAN=2, default 2048): L's layer searches a
 // view, averaged, past which L keeps a union again (store/v2_delta.tl
 // v2l_rd_scan_auto)
 var d3x_kvsmax: [u8; 16] = "TL_D3X_VSMAX=";
 const D3X_VSMAX = 2048;
-var d3x_kxsrc: [u8; 16] = "TL_XE_SRC=";
 var d3x_vscan: u64;
-// TL_V2_RDLEAN (default 1 with xe's intake, TL_XE_SRC=1, else 0; 0 off,
-// 1 on): the validator's view advances parse each
-// generation's tries lean (store/v2.tl v2_rd_lean_on): no summaries and no
-// TT page setup, which its reads never use; the parse was L's whole advance
-// at 10 GiB once the banks served the index (TL_D3R_SXOWN).
+// TL_V2_RDLEAN (default 1; 0 off, 1 on): the validator's view advances parse
+// each generation's tries lean (store/v2.tl v2_rd_lean_on): no summaries and no
+// TT page setup, which its index-only reads never use.
 var d3x_klean: [u8; 16] = "TL_V2_RDLEAN=";
 // (box A/B at 10 GiB: parse 0.42 -> 0.011 s a 30 s run, docs/REAL_STATE.md)
 var d3x_sxt0: u64;                 // the first deferred advance's time (0: none)
@@ -939,14 +930,15 @@ fn d3x_sync() -> u64 {
 
 // Between blocks (state_disk3.tl d3_idle): the view moved on after an
 // adoption (its pages and index changed: a merge folded the layers it
-// holds) or every 64 commits.
+// holds) or every 256 commits (matching TL_D3_MERGE_K). Eviction advances
+// lazily whenever v3t exceeds budget (d3_evict_idle0).
 fn d3x_tick() -> u64 {
     if d3x_on != D3xRole.Leader {
         return 0;
     }
     d3x_check();
     d3x_reclaim();
-    if (v2e_adoptions() != d3x_vadopt && d3x_sx_ready() == 1) || (v2e_adoptions() == d3x_vadopt && wsub(v3t_epoch, d3x_v) >= 64) {
+    if (v2e_adoptions() != d3x_vadopt && d3x_sx_ready() == 1) || (v2e_adoptions() == d3x_vadopt && wsub(v3t_epoch, d3x_v) >= 256) {
         return d3x_advance();
     }
     return 0;
@@ -3258,19 +3250,15 @@ fn d3x_child(ppid: u64) -> ! {
     // the store's shared regions are the stager's to write from here on
     v2l_set_owner(pid);
     d3x_on = D3xRole.Leader;
-    let vsd = 0;
-    if d3_env_num(bufaddr(d3x_kxsrc), 10, 0, 0) == 1 {
-        vsd = 1;
-    }
-    // 2 with xe's intake: the scan until L's reads miss often
-    let vs = d3_env_num(bufaddr(d3x_kvscan), 13, 2 * vsd, 0);
+    // 2 by default: scan delta layers until L's reads miss often (v2l_rd_scan_auto)
+    let vs = d3_env_num(bufaddr(d3x_kvscan), 13, 2, 0);
     if vs == 1 {
         d3x_vscan = v2l_rd_scan();
     } else if vs == 2 {
         d3x_vscan = v2l_rd_scan_auto(d3_env_num(bufaddr(d3x_kvsmax), 13, D3X_VSMAX, 1));
     }
     sd2r_start(slot);
-    if d3_env_num(bufaddr(d3x_klean), 13, vsd, 0) == 1 {
+    if d3_env_num(bufaddr(d3x_klean), 13, 1, 0) == 1 {
         v2_rd_lean_on();
     }
     d3x_v = ep;

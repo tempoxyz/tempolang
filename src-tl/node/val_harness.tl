@@ -202,7 +202,8 @@ var vh_one: [u8; 8];
 // The benchmark harness's world seam (tl0c/det.tl): the metrics listeners, the counters pipe's write and its read in the metrics process.
 world val_harness_os { net: vh_listen, vh_drain; out: vh_fin; }
 fn vh_listen(a: u64, port: u64) -> u64 {
-    let fd = syscall6(41, 2, 1, 0, 0, 0, 0);
+    // SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC so accept() never blocks on an aborted SYN
+    let fd = syscall6(41, 2, 526337, 0, 0, 0, 0);
     if fd > 4294967295 {
         return 0;
     }
@@ -487,17 +488,27 @@ fn vh_resp() -> u64 {
 // The latest counts the pipe holds into vh_ct; 1 at its end (every writer
 // gone: the validator exited).
 fn vh_drain() -> u64 {
-    let r = syscall6(0, wsub(vh_rfd, 1), bufaddr(vh_rb), 4096, 0, 0, 0);
-    if r == 0 {
-        return 1;
-    }
-    if r >= 32 && r <= 4096 {
-        let q = (r / 32 - 1) * 4;
-        if q <= 508 {
-            vh_ct[0] = span_ld64(bufaddr(vh_rb), 512, q);
-            vh_ct[1] = span_ld64(bufaddr(vh_rb), 512, q + 1);
-            vh_ct[2] = span_ld64(bufaddr(vh_rb), 512, q + 2);
+    let it = 0;
+    while it < 64 fuel 64 {
+        let r = syscall6(0, wsub(vh_rfd, 1), bufaddr(vh_rb), 4096, 0, 0, 0);
+        if r == 0 {
+            return 1;
         }
+        if r > 4096 {
+            return 0;
+        }
+        if r >= 32 {
+            let q = (r / 32 - 1) * 4;
+            if q <= 508 {
+                vh_ct[0] = span_ld64(bufaddr(vh_rb), 512, q);
+                vh_ct[1] = span_ld64(bufaddr(vh_rb), 512, q + 1);
+                vh_ct[2] = span_ld64(bufaddr(vh_rb), 512, q + 2);
+            }
+        }
+        if r < 4096 {
+            return 0;
+        }
+        it = it + 1;
     }
     return 0;
 }
@@ -506,45 +517,37 @@ fn vh_drain() -> u64 {
 // it; exits when the pipe ends. Never returns.
 @nondeterministic("the forked metrics process's loop: polls the listeners and the counters pipe, accepts and answers Prometheus scrapes; answers depend on clients, never on block results") fn vh_serve() -> u64 {
     syscall6(3, wsub(vh_wfd, 1), 0, 0, 0, 0, 0);
+    span_st64(bufaddr(vh_tv), 2, 0, 0);
+    span_st64(bufaddr(vh_tv), 2, 1, 250000);
+    vh_one[0] = 1;
     while 1 == 1 fuel 18446744073709551615 {
         let np = 0;
-        let k = 0;
-        while k < 2 fuel 2 {
-            if vh_mfd[k] != 0 && np < 2 {
-                span_st64(bufaddr(vh_pf), 3, np, (wsub(vh_mfd[k], 1)) | (1 << 32));
-                np = np + 1;
-            }
-            k = k + 1;
-        }
-        if np < 3 {
-            span_st64(bufaddr(vh_pf), 3, np, (wsub(vh_rfd, 1)) | (1 << 32));
-            np = np + 1;
-        }
+        if vh_mfd[0] != 0 { span_st64(bufaddr(vh_pf), 3, np, wsub(vh_mfd[0], 1) | (1 << 32)); np = np + 1; }
+        if vh_mfd[1] != 0 { span_st64(bufaddr(vh_pf), 3, np, wsub(vh_mfd[1], 1) | (1 << 32)); np = np + 1; }
+        span_st64(bufaddr(vh_pf), 3, np, wsub(vh_rfd, 1) | (1 << 32));
+        np = np + 1;
         syscall6(7, bufaddr(vh_pf), np, 1000, 0, 0, 0);
         let i = 0;
         while i < np && i < 3 fuel 3 {
             let e = span_ld64(bufaddr(vh_pf), 3, i);
             if ((e >> 48) & 65535) != 0 {
                 if (e & 4294967295) == wsub(vh_rfd, 1) {
-                    if vh_drain() == 1 {
-                        return 0;    // vh_go's child block exits
-                    }
+                    if vh_drain() == 1 { return 0; }
                 } else {
-                    let c = syscall6(43, e & 4294967295, 0, 0, 0, 0, 0);
-                    if c <= 4294967295 {
-                        // SO_RCVTIMEO 1 s: a client that sends nothing
-                        span_st64(bufaddr(vh_tv), 2, 0, 1);
-                        span_st64(bufaddr(vh_tv), 2, 1, 0);
+                    let a = 0;
+                    while a < 8 fuel 8 {
+                        let c = syscall6(43, e & 4294967295, 0, 0, 0, 0, 0);
+                        if c > 4294967295 { break; }
+                        // SO_RCVTIMEO/SO_SNDTIMEO 250 ms, TCP_NODELAY, send(MSG_NOSIGNAL)
                         syscall6(54, c, 1, 20, bufaddr(vh_tv), 16, 0);
+                        syscall6(54, c, 1, 21, bufaddr(vh_tv), 16, 0);
+                        syscall6(54, c, 6, 1, bufaddr(vh_one), 4, 0);
                         syscall6(0, c, bufaddr(vh_rq), 4096, 0, 0, 0);
                         let n = vh_resp();
-                        if n > VH_RS {
-                            n = VH_RS;
-                        }
-                        // send(MSG_NOSIGNAL): a scraper gone before
-                        // its answer must not SIGPIPE this process
+                        if n > VH_RS { n = VH_RS; }
                         syscall6(44, c, bufaddr(vh_rs), n, 16384, 0, 0);
                         syscall6(3, c, 0, 0, 0, 0, 0);
+                        a = a + 1;
                     }
                 }
             }
