@@ -482,6 +482,9 @@ fn spv_apply(op: u64, pn: u64) -> u64 {
         }
         store64(c + SPV_C_MR, wadd(r, len));
         spv_apply(op, pn);
+        if op == 5 {
+            pl_sink_yield();
+        }
         store64(c + SPV_C_OPS, wadd(load64(c + SPV_C_OPS), 1));
         k = k + 1;
     }

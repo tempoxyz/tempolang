@@ -317,8 +317,8 @@ def mutate(t, m, ts, rng):
     elif m == "gas_u64max": t.gas = (1 << 64) - 1
     elif m == "calls0": t.calls = []
     elif m == "calls2": t.calls = t.calls + [[ALPHA, 0, transfer(NOTOKEN, 7)]]
-    elif m == "calls2_gas":             # the gas of the first call alone
-        t.gas = need_gas(t.calls[0][2] if t.calls else b"")
+    elif m == "calls2_gas":             # calldata of both calls, short of the second call's cold target
+        t.gas = need_gas((t.calls[0][2] if t.calls else b"") + transfer(NOTOKEN, 7))
         t.calls = t.calls + [[NOTOKEN, 0, transfer(NOTOKEN, 7)]]
     elif m == "calls2_value": t.calls = t.calls + [[ALPHA, 1, transfer(NOTOKEN, 7)]]
     elif m == "create": t.calls = [[b"", 0, bytes.fromhex("6001600055")]]

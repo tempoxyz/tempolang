@@ -2162,7 +2162,7 @@ fn node_start(gen: u64) -> u64 {
     }
     // the speculative child's mappings (node/propose.tl pr_fork, node/
     // pr_bp.tl), mapped and pre-faulted now: none on a block
-    if vg_spec == 2 && if_par_veto == IfParVeto.Off {
+    if vg_spec == 2 && (if_par_veto == IfParVeto.Off || ovl_kid_on() == 1) {
         pr_fx_init();
         if vg_bp != 0 {
             pb_xinit();
@@ -2845,21 +2845,19 @@ fn vg_iq_admit(end: u64) -> u64 {
     if spv_role == SpvRole.Consensus {
         return spv_pump(now);
     }
-    // one clock read after each stage, which the next one starts from
+    // serve local RPC first so eth_sendRawTransaction never sits behind a gossip batch
     let t0 = imp_fast_us();
     let end = wadd(t0, VG_IN_US);
-    let t1 = t0;
+    let rpc_end = end;
     if vg_iq_n > 0 {
-        vg_iq_post();
-        vg_iq_admit(wadd(t0, VG_IN_US / 2));
-        t1 = imp_fast_us();
+        rpc_end = wadd(t0, VG_IN_US / 2);
     }
-    vg_in_hot = vr_poll_until(end);
-    let t2 = imp_fast_us();
-    if wsub(t2, t1) > vg_in_rpc_max {
-        vg_in_rpc_max = wsub(t2, t1);
+    vg_in_hot = vr_poll_until(rpc_end);
+    let t1 = imp_fast_us();
+    if wsub(t1, t0) > vg_in_rpc_max {
+        vg_in_rpc_max = wsub(t1, t0);
     }
-    if vg_iq_n > 0 && t2 < end {
+    if vg_iq_n > 0 {
         vg_iq_post();
         vg_iq_admit(end);
     }
@@ -6570,6 +6568,10 @@ var vg_n_sp_again: u64;            // speculative builds tried again (vg_spec_ag
             return 0;
         }
         vg_sp_rt = 0;
+    }
+    if vd_n > 1 && sx_leader(vg_sp_view) == SX_NOLEADER {
+        vg_sp_pend = VgSpPend.On;
+        return 0;
     }
     if vg_other_leads(vg_sp_view) == 1 {
         vg_n_sp_skip = wadd(vg_n_sp_skip, 1);

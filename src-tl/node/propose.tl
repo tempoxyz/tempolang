@@ -2598,12 +2598,14 @@ fn rcw_fork(i: u64) -> RcLive {
         // not posted (pr_classify takes it)
         let ce = 0;
         let kc = 0;                      // its keychain flag
+        let fp = 0;                      // its fee-payer flag
         if mp_st[s] == MpState.New && mp_len[s] <= RCW_PAY && rcw_state(s) == 0 && sc_get(mp_hash_of(s)) != 0 {
             let e = sc_slot(mp_hash_of(s));  // the entry sc_get found
             ce = e;
             kc = load8(e + 52);
+            fp = load8(e + 54);
         }
-        if ce != 0 && (pr_cls_skip == 1 || (load8(mp_raw_of(s, 1)) == 0x76 && kc != 0)) {
+        if ce != 0 && (pr_cls_skip == 1 || (load8(mp_raw_of(s, 1)) == 0x76 && (kc != 0 || fp != 0))) {
             vt_n_rcw_cached = wadd(vt_n_rcw_cached, 1);
         } else if mp_st[s] == MpState.New && mp_len[s] <= RCW_PAY && rcw_state(s) == 0 {
             let p = rcw_post;

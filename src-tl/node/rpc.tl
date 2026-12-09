@@ -672,6 +672,7 @@ fn rs_txl_fp(t: u64) -> u64 {
         return 0;
     }
     lz_pend_finish();
+    pl_sink_yield();
     let total = rs_prep(p, n, certlen, 1);
     if total == RS_NONE {
         return 0;
@@ -694,6 +695,7 @@ fn rs_txl_fp(t: u64) -> u64 {
     if rs_fill(rec, total, p, n, cert, certlen) != 0 {
         return 0;
     }
+    pl_sink_yield();
     // its lists encoded later (node/rpc_logz.tl lz_pend_step), unless xe's
     // filer is the dictionary's one writer (lz_noenc)
     let pend = 0;
@@ -1003,6 +1005,9 @@ fn rs_drop_from(num: u64) -> u64 {
             break; // never: rs_fill wrote ntx entries
         }
         rs_tx_put(mem_sl(rec, total, RS_HDR + k * RS_TX + 32, 32), num, k);
+        if (k & 255) == 255 {
+            pl_sink_yield();
+        }
         k = k + 1;
     }
     let s = num % RS_SLOTS;
@@ -1013,12 +1018,15 @@ fn rs_drop_from(num: u64) -> u64 {
     rs_fifo_push(s, o);
     rs_ht_put(rec + 32, num);
     rsl_put(rec, total);
+    pl_sink_yield();
     rs_head = num;
     rs_have = RsHave.Stored;
     rpc_head_ts = rs_p_ts;           // rs_prep's (the follower's load balancer reads it, rh_stale)
     rpc_n_blocks = wadd(rpc_n_blocks, 1);
     rpool_on_block();
+    pl_sink_yield();
     rws_on_block(s);
+    pl_sink_yield();
     if pend == 1 {
         lz_pend_set(s, num);
     }

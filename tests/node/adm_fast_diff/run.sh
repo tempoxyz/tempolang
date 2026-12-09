@@ -207,10 +207,12 @@ EOF
   canary call_value $CF base 'if vl != 0 && hd_iszero(pool_span(vf, vl), vl) == 0 {' 'if vl > 32 {'
   canary fee_token $CF base 'af_is_path(pool_span(ft, 20)) == 0' 'af_is_path(pool_span(ft, 20)) == 2'
   canary nonce_key $CF base 'if load8(np + i) != 255 {' 'if load8(np + i) != 255 && i < 31 {'
-  canary two_calls $CF base 'if pool_l(cs) != 1 {' 'if pool_l(cs) == 0 {'
+  canary two_calls $CF base 'if af_nc > 1 || af_sp == 1 || af_kc == 1 {' 'if af_nc > 2 || af_sp == 1 || af_kc == 1 {'
   canary key_auth $CF base 'pool_p(fld(s, T_KEYAUTH)) != 0 || ' ''
-  canary fee_payer $CF base 'pool_p(fld(s, T_FEE_PAYER)) != 0 || ' ''
-  canary keychain_sig $CF base 'sg_type != SigType.Secp || sg_prim != SigType.Secp || sg_user != 0' 'sg_prim != SigType.Secp'
+  canary fee_payer $CF base 'if af_sp == 1 {
+        if af_payer(fpay, sl, v) == 0 {' 'if af_sp == 2 {
+        if af_payer(fpay, sl, v) == 0 {'
+  canary keychain_sig $CF base 'if expiry == 0 || now >= expiry {' 'if expiry != 0 && now >= expiry {'
   canary fork_t11 T11 base 'fork_before(fk, Fork.T12)' 'fork_before(fk, Fork.T11)'
   canary paused $CF paused 'hd_u64_32(sl, 12);\n    if tp_if_sload(pa, sl, v) != IfRes.Ok || hd_iszero(v, 32) == 0 {' 'hd_u64_32(sl, 12);\n    if tp_if_sload(pa, sl, v) != IfRes.Ok {'
   canary policy $CF blacklist 'if np_be(v + 24, 8) != 1 {' 'if np_be(v + 24, 8) == 0 {'

@@ -526,7 +526,7 @@ fn d3s_start() -> u64 {
     }
     ly_use(LY_R3D3, d3s_nw);
     d3s_flush = d3s_env(bufaddr(d3s_k_fl), 15, n, 256);
-    let pv = d3s_env(bufaddr(d3s_k_prov), 14, n, 3);
+    let pv = d3s_env(bufaddr(d3s_k_prov), 14, n, 4);
     d3s_pauto = D3sPauto.Off;
     if pv == 4 {
         d3s_pauto = D3sPauto.Rate;

@@ -276,6 +276,7 @@ fn pl_init() -> u64 {
     }
     pl_nfr = sn;
     pl_hw = 0;
+    pl_min_vb = 0;
     // the store and the caps in effect, one line (lib/layout.tl)
     ly_pool_report_to(2, pl_n, pl_cap_p, rp, pl_cap_q, rq, mbp, mbq);
     return 0;
@@ -1318,6 +1319,7 @@ var pl_tsn: [u64; PL_N];           // that pass's state nonce for it
 var pl_fr: [u64; PL_N];            // free slots
 @capacity(PL_N, drop, 4194304) var pl_nfr: u64;
 var pl_nexp: u64;                  // expiring-nonce entries
+var pl_min_vb: u64;                // lower bound on valid_before of expiring-nonce entries (0: unknown)
 var pl_blk: u64;                   // block passes
 var pl_bf: u64;                    // the head's base fee
 var pl_bfset: u64;                 // 1 + the base fee the subpools were last set at
@@ -1692,6 +1694,9 @@ fn pl_rawp(i: u64) -> u64 {
     pl_l64[i] = 0;
     if plf_kind == NonceKind.Expiring {
         pl_nexp = wadd(pl_nexp, 1);
+        if plf_vb != 0 && (pl_min_vb == 0 || plf_vb < pl_min_vb) {
+            pl_min_vb = plf_vb;
+        }
     } else {
         pl_k64[i] = pl_lkey(bufaddr(pl_from20), plf_kind, plf_nkp(), plf_nonce);
         pl_l64[i] = pl_lfpk(bufaddr(pl_from20), plf_kind, plf_nkp());
@@ -2625,18 +2630,27 @@ fn pl_fit(i: u64) -> u64 {
         all = 1;
         pl_bfset = wadd(pl_bf, 1);
     }
-    if all == 1 || pl_nexp > 0 {
+    if all == 1 || (pl_nexp > 0 && (pl_min_vb == 0 || pl_min_vb <= ts)) {
+        let min_vb = 0;
         let i = 0;
         while i < pl_hw && i < PL_N fuel PL_N {
             if pl_used[i] == PlSlot.Used {
                 if pl_kind[i] == NonceKind.Expiring && pl_vb[i] != 0 && pl_vb[i] <= ts {
                     pl_remove(i);
-                } else if all == 1 {
-                    pl_resub(i);
+                } else {
+                    if pl_kind[i] == NonceKind.Expiring && pl_vb[i] != 0 && (min_vb == 0 || pl_vb[i] < min_vb) {
+                        min_vb = pl_vb[i];
+                    }
+                    if all == 1 {
+                        pl_resub(i);
+                    }
                 }
             }
             i = i + 1;
         }
+        pl_min_vb = min_vb;
+    } else if pl_nexp == 0 {
+        pl_min_vb = 0;
     }
     pl_announce_new();
     // every pending entry again when the builder may have dropped one (its

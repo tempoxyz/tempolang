@@ -96,6 +96,8 @@ var af_gtx: u64;              // gp(GP_TX), gp(GP_TX_DATA_ZERO), gp(GP_TX_FLOOR_
 var af_gzero: u64;
 var af_gfloor: u64;
 var af_gcap: u64;
+var af_gcold: u64;            // gp(GP_COLD_ACCOUNT), gp(GP_WARM)
+var af_gwarm: u64;
 // The head's fork: before T14 (Pre), or T14 or later (af_facts).
 machine AfT14 {
     Pre, T14 = 1;
@@ -107,6 +109,10 @@ var af_t14: AfT14;              // 1: the head's fork is T14 or later (af_facts)
 var af_tok: u64;              // af_shape: the calldata's tokens, gas limit, valid_before
 var af_gl: u64;
 var af_vb: u64;
+var af_nc: u64;               // af_shape: call count (1..4), sponsored flag, keychain2 flag
+var af_sp: u64;
+var af_kc: u64;
+var af_ct: [u8; 80];          // up to 4 call targets (20 bytes each)
 var af_n_fast: u64;           // counts: accepted here, heads learned, heads whose facts failed
 var af_n_learn: u64;
 var af_n_nofact: u64;
@@ -124,6 +130,7 @@ var af_path: [u8; 32];        // pathUSD 0x20c0.., the fee manager 0xfeec.., the
 var af_fm: [u8; 32];          // registry 0x403c.., the nonce precompile 0x4e4f4e4345..
 var af_403: [u8; 32];
 var af_non: [u8; 32];
+var af_akc: [u8; 32];         // account keychain 0xaaaaaaaa00..
 var af_ke: [u8; 32];          // keccak("")
 var af_bal: [u8; 32];
 var af_ch: [u8; 32];
@@ -134,6 +141,13 @@ var af_mw: [u8; 32];
 var af_mf: [u8; 32];
 var af_hh: [u8; 32];
 var af_rk: [u8; 32];
+var af_fp: [u8; 32];          // recovered fee payer / keychain access key + scratch
+var af_kid: [u8; 32];
+var af_k1: [u8; 32];
+var af_k2: [u8; 32];
+var af_k3: [u8; 32];
+var af_k4: [u8; 32];
+var af_rw: [u8; 32];
 var af_mb: [u8; 64];
 var af_pb: [u8; 4096];
 // Senders at the key (state is constant under it: pl_exec drops every
@@ -144,6 +158,11 @@ const AF_SC = 16384 - TL_WASM_TF * (16384 - 1024);
 const AF_SCB = 1048576 - TL_WASM_TF * (1048576 - 65536);   // AF_SC * 64: af_sc's bytes
 const AF_SCSH = 50 + TL_WASM_TF * 4;                        // 64 - log2(AF_SC)
 var af_sc: [u8; AF_SCB];
+// Fee payers at the key (sponsored txs; payers may have code, so kept separate from af_sc).
+const AF_PC = 4096 - TL_WASM_TF * (4096 - 256);
+const AF_PCB = 262144 - TL_WASM_TF * (262144 - 16384);
+const AF_PCSH = 52 + TL_WASM_TF * 4;
+var af_pc: [u8; AF_PCB];
 var af_sgen: u64;             // bumped at every key change: older entries are stale
 
 // A front worker's ring entry (node/rpc_fw.tl rfr_ent) past the call's
@@ -208,6 +227,12 @@ const AF_PUB = 62;
     store8(n + 2, 0x4e);
     store8(n + 3, 0x43);
     store8(n + 4, 0x45);
+    let ak = bufaddr(af_akc);
+    hd_zero(ak, 32);
+    store8(ak, 0xaa);
+    store8(ak + 1, 0xaa);
+    store8(ak + 2, 0xaa);
+    store8(ak + 3, 0xaa);
     keccak256(bufaddr(af_mb), 0, bufaddr(af_ke));
     return 0;
 }
@@ -242,41 +267,55 @@ fn af_shape(t: u64) -> u64 {
         return 0;
     }
     let s = pool_v(t);
-    if pool_l(fld(s, T_AUTHS)) != 0 || pool_p(fld(s, T_KEYAUTH)) != 0 || pool_p(fld(s, T_FEE_PAYER)) != 0 || pool_l(fld(s, 5)) != 0 {
+    if pool_l(fld(s, T_AUTHS)) != 0 || pool_p(fld(s, T_KEYAUTH)) != 0 || pool_l(fld(s, 5)) != 0 {
         return 0;
+    }
+    let sp = 0;
+    if pool_p(fld(s, T_FEE_PAYER)) != 0 {
+        sp = 1;
     }
     let cs = fld(s, 4);
-    if pool_l(cs) != 1 {
+    let nc = pool_l(cs);
+    if nc == 0 || nc > 4 {
         return 0;
     }
-    let c = fld(cs, 0);
-    let tf = fld(c, 0);
-    if pool_p(tf) == 0 || pool_l(tf) != 20 {
-        return 0;                    // a create
-    }
-    let vf = fld(c, 1);
-    let vl = pool_l(vf);
-    if vl > 32 {
-        return 0;
-    }
-    if vl != 0 && hd_iszero(pool_span(vf, vl), vl) == 0 {
-        return 0;                    // value
-    }
-    let df = fld(c, 2);
-    let dl = pool_l(df);
-    if dl > AF_MAXCD {
-        return 0;
-    }
-    let dp = pool_span(df, dl);
     let tok = 0;
+    let tdl = 0;
+    let ct = bufaddr(af_ct);
+    let k = 0;
     let i = 0;
-    while i < dl fuel AF_MAXCD {
-        if load8(dp + i) == 0 {
-            tok = wadd(tok, 1);      // at most 4 * AF_MAXCD: no wrap
-        } else {
-            tok = wadd(tok, 4);
+    while k < nc fuel 4 {
+        let c = fld(cs, k);
+        let tf = fld(c, 0);
+        if pool_p(tf) == 0 || pool_l(tf) != 20 {
+            return 0;                // a create
         }
-        i = i + 1;
+        hd_copy(mem_sl(ct, 80, 20 * k, 20), pool_span(tf, 20), 20);
+        let vf = fld(c, 1);
+        let vl = pool_l(vf);
+        if vl > 32 {
+            return 0;
+        }
+        if vl != 0 && hd_iszero(pool_span(vf, vl), vl) == 0 {
+            return 0;                // value
+        }
+        let df = fld(c, 2);
+        let dl = pool_l(df);
+        if dl > AF_MAXCD || wadd(tdl, dl) > AF_MAXCD {
+            return 0;
+        }
+        tdl = wadd(tdl, dl);
+        let dp = pool_span(df, dl);
+        i = 0;
+        while i < dl fuel AF_MAXCD {
+            if load8(dp + i) == 0 {
+                tok = wadd(tok, 1);  // at most 4 * AF_MAXCD: no wrap
+            } else {
+                tok = wadd(tok, 4);
+            }
+            i = i + 1;
+        }
+        k = k + 1;
     }
     let ft = fld(s, T_FEE_TOKEN);
     if pool_p(ft) == 0 || pool_l(ft) != 20 || af_is_path(pool_span(ft, 20)) == 0 {
@@ -309,7 +348,15 @@ fn af_shape(t: u64) -> u64 {
     }
     let f = fld(s, T_SIG);
     let fl = pool_l(f);
-    if sig_parse(DEC_DEP, pool_span(f, fl), fl, SigMode.Tempo) != 0 || sg_type != SigType.Secp || sg_prim != SigType.Secp || sg_user != 0 {
+    if sig_parse(DEC_DEP, pool_span(f, fl), fl, SigMode.Tempo) != 0 {
+        return 0;
+    }
+    let kc = 0;
+    if sg_type == SigType.Secp && sg_prim == SigType.Secp && sg_user == 0 {
+        kc = 0;
+    } else if sg_type == SigType.Keychain2 && sg_prim == SigType.Secp && sg_user != 0 {
+        kc = 1;
+    } else {
         return 0;
     }
     let gl: Gas = pool_v(fld(s, 3));
@@ -323,6 +370,9 @@ fn af_shape(t: u64) -> u64 {
     af_tok = tok;
     af_gl = gl;
     af_vb = pool_v(fld(s, 8));
+    af_nc = nc;
+    af_sp = sp;
+    af_kc = kc;
     return 1;
 }
 
@@ -343,7 +393,9 @@ fn af_shape(t: u64) -> u64 {
     af_gzero = gp(GP_TX_DATA_ZERO);
     af_gfloor = gp(GP_TX_FLOOR_PER_TOKEN);
     af_gcap = gp(GP_TX_GAS_CAP);
-    if af_gtx > 1048576 || af_gzero > 1048576 || af_gfloor > 1048576 {
+    af_gcold = gp(GP_COLD_ACCOUNT);
+    af_gwarm = gp(GP_WARM);
+    if af_gtx > 1048576 || af_gzero > 1048576 || af_gfloor > 1048576 || af_gcold > 1048576 || af_gwarm > 1048576 {
         return 0;
     }
     af_addrs();
@@ -443,6 +495,211 @@ fn af_shape(t: u64) -> u64 {
     return 1;
 }
 
+@total @ensures(result <= 1)
+@span(a, 18) fn af_pre18(a: u64) -> u64 {
+    if (load64(a) | load64(a + 8) | load8(a + 16) | load8(a + 17)) == 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// Fee payer p20 at the key (sponsored txs; payers may have code): 0 when
+// from T14 its root key is retired or a read failed; else 1 with its
+// pathUSD balance in v (32 bytes BE), from the payer cache or the state.
+@ensures(result <= 1)
+@span(p20, 20, sl, 32, v, 32) fn af_payer(p20: u64, sl: u64, v: u64) -> u64 {
+    let i = wmul(load64(p20 + 12), 0x9e3779b97f4a7c15) >> AF_PCSH;
+    let e = bufaddr(af_pc) + 64 * i;
+    if load64(e) == af_sgen && hd_eq(e + 8, p20, 20) {
+        store64(v, load64(e + 32));
+        store64(v + 8, load64(e + 40));
+        store64(v + 16, load64(e + 48));
+        store64(v + 24, load64(e + 56));
+        return 1;
+    }
+    if af_t14 == AfT14.T14 && (tp_if_cc(p20, v) != IfRes.Ok || (load64(v) | load64(v + 8) | load64(v + 16) | load64(v + 24)) != 0) {
+        return 0;
+    }
+    af_map(sl, p20, 20, HD_T20_BALANCES);
+    if tp_if_sload(bufaddr(af_path), sl, v) != IfRes.Ok {
+        return 0;
+    }
+    store64(e, af_sgen);
+    store64(e + 8, load64(p20));
+    store64(e + 16, load64(p20 + 8));
+    store8(e + 24, load8(p20 + 16));
+    store8(e + 25, load8(p20 + 17));
+    store8(e + 26, load8(p20 + 18));
+    store8(e + 27, load8(p20 + 19));
+    store64(e + 32, load64(v));
+    store64(e + 40, load64(v + 8));
+    store64(e + 48, load64(v + 16));
+    store64(e + 56, load64(v + 24));
+    return 1;
+}
+
+// T14 role account access gas (fee payer + distinct keychain key_id).
+@span(a20, 20, fpay, 20, kid, 20, ct0, 20) fn af_role_gas(a20: u64, fpay: u64, kid: u64, ct0: u64) -> Gas {
+    let extra = 0;
+    if af_sp == 1 {
+        if af_pre18(fpay) != 0 {
+            return TP_MAX;
+        }
+        if hd_eq(fpay, ct0, 20) != 0 {
+            extra = wadd(extra, af_gwarm);
+        } else {
+            extra = wadd(extra, af_gcold);
+        }
+    }
+    if af_kc == 1 && hd_eq(kid, a20, 20) == 0 && (af_sp == 0 || hd_eq(kid, fpay, 20) == 0) {
+        if af_pre18(kid) != 0 {
+            return TP_MAX;
+        }
+        if hd_eq(kid, ct0, 20) != 0 {
+            extra = wadd(extra, af_gwarm);
+        } else {
+            extra = wadd(extra, af_gcold);
+        }
+    }
+    return extra;
+}
+
+// T14 access gas for call target k (1 <= k < af_nc <= 4).
+@pre(k >= 1 && k < 4)
+@span(a20, 20, fpay, 20, kid, 20) fn af_call_gas(a20: u64, fpay: u64, kid: u64, k: u64) -> Gas {
+    let ct = bufaddr(af_ct);
+    let tg = mem_sl(ct, 80, 20 * k, 20);
+    if af_pre18(tg) != 0 {
+        return TP_MAX;
+    }
+    let same = 0;
+    if hd_eq(tg, a20, 20) != 0 || (af_sp == 1 && hd_eq(tg, fpay, 20) != 0) || (af_kc == 1 && hd_eq(tg, kid, 20) != 0) {
+        same = 1;
+    }
+    let j = 0;
+    while same == 0 && j < k fuel 4 {
+        if hd_eq(tg, mem_sl(ct, 80, 20 * j, 20), 20) != 0 {
+            same = 1;
+        }
+        j = j + 1;
+    }
+    if same == 1 {
+        return af_gwarm;
+    }
+    return af_gcold;
+}
+
+// Extra intrinsic gas beyond 1-call plain secp256k1: keychain validation,
+// T14 role account accesses, and multi-call target access gas. TP_MAX to
+// bail to pl_exec (base precompiles or out-of-range parameters).
+@span(a20, 20, fpay, 20, kid, 20) fn af_extra_gas(a20: u64, fpay: u64, kid: u64) -> Gas {
+    if af_nc == 0 || af_nc > 4 || af_gcold > 1048576 || af_gwarm > 1048576 {
+        return TP_MAX;
+    }
+    let extra = 0;
+    if af_kc == 1 {
+        extra = wadd(extra, HD_KC_GAS);
+    }
+    if af_t14 == AfT14.Pre {
+        return wadd(extra, (af_nc - 1) * af_gcold);
+    }
+    let rg = af_role_gas(a20, fpay, kid, mem_sl(bufaddr(af_ct), 80, 0, 20));
+    if rg == TP_MAX {
+        return TP_MAX;
+    }
+    extra = wadd(extra, rg);
+    let k = 1;
+    while k < af_nc fuel 4 {
+        let cg = af_call_gas(a20, fpay, kid, k);
+        if cg == TP_MAX {
+            return TP_MAX;
+        }
+        extra = wadd(extra, cg);
+        k = k + 1;
+    }
+    return extra;
+}
+
+// Keychain2 spending limit check for the pathUSD fee (unsponsored): 1 ok, 0 bail/reject.
+@ensures(result <= 1)
+@span(a20, 20, kid, 20, sl, 32, kv, 32) fn af_kc_limit(a20: u64, kid: u64, now: u64, sl: u64, kv: u64) -> u64 {
+    let akc = bufaddr(af_akc);
+    let k1 = bufaddr(af_k1);
+    let k2 = bufaddr(af_k2);
+    let b = bufaddr(af_mb);
+    store64(b, load64(a20));
+    store64(b + 8, load64(a20 + 8));
+    store8(b + 16, load8(a20 + 16));
+    store8(b + 17, load8(a20 + 17));
+    store8(b + 18, load8(a20 + 18));
+    store8(b + 19, load8(a20 + 19));
+    store64(b + 20, load64(kid));
+    store64(b + 28, load64(kid + 8));
+    store8(b + 36, load8(kid + 16));
+    store8(b + 37, load8(kid + 17));
+    store8(b + 38, load8(kid + 18));
+    store8(b + 39, load8(kid + 19));
+    keccak256(b, 40, k1);
+    af_map(k2, k1, 32, HD_KC_LIMITS);
+    hd_map2(sl, bufaddr(af_path), 20, k2);
+    if tp_if_sload(akc, sl, kv) != IfRes.Ok {
+        return 0;
+    }
+    let k3 = bufaddr(af_k3);
+    hd_add32(k3, sl, 1);
+    if tp_if_sload(akc, k3, k2) != IfRes.Ok {
+        return 0;
+    }
+    let rw = bufaddr(af_rw);
+    w_from_be(rw, kv, 0, 32);
+    if load64(k2 + 8) != 0 {
+        if hd_is_max32(kv) != 0 {
+            w_zero(rw);
+        }
+        let pend = np_be(k2, 8);
+        let period = np_be(k2 + 8, 8);
+        if now >= pend && period != 0 {
+            w_zero(rw);
+            w_from_be(rw, k2, 16, 16);
+        }
+    }
+    if w_gt(bufaddr(af_mw), rw) {
+        return 0;
+    }
+    return 1;
+}
+
+// Keychain2 secp256k1 access-key validation (hd_kc_validate + hd_kc_spend
+// for the pathUSD fee when unsponsored): 1 when valid, else 0.
+@ensures(result <= 1)
+@span(a20, 20, kid, 20, sl, 32, kv, 32) fn af_keychain(a20: u64, kid: u64, now: u64, sp: u64, sl: u64, kv: u64) -> u64 {
+    let akc = bufaddr(af_akc);
+    let k1 = bufaddr(af_k1);
+    let k2 = bufaddr(af_k2);
+    af_map(k1, a20, 20, HD_KC_KEYS);
+    hd_map2(sl, kid, 20, k1);
+    if tp_if_sload(akc, sl, kv) != IfRes.Ok {
+        return 0;
+    }
+    if load8(kv + 21) != 0 {
+        return 0;
+    }
+    let expiry = np_be(kv + 23, 8);
+    if expiry == 0 || now >= expiry {
+        return 0;
+    }
+    if load8(kv + 31) != 0 {
+        return 0;
+    }
+    if af_t14 == AfT14.T14 && (tp_if_cc(kid, k2) != IfRes.Ok || (load64(k2) | load64(k2 + 8) | load64(k2 + 16) | load64(k2 + 24)) != 0) {
+        return 0;
+    }
+    if load8(kv + 22) != 0 && sp == 0 {
+        return af_kc_limit(a20, kid, now, sl, kv);
+    }
+    return 1;
+}
+
 // af_admit's checks of decoded tx t (af_shape ran: af_tok, af_gl, af_vb)
 // against a head's chain id, gas limit, timestamp and gas constants: 1
 // when they pass.
@@ -536,7 +793,7 @@ fn af_hchk(t: u64, chain: u64, glh: u64, now: u64, gtx: u64, gzero: u64, gfloor:
     let gzero = load64(h + 40);
     let gfloor = load64(h + 48);
     let gcap = load64(h + 56);
-    if load64(h) != v || af_shape(t) == 0 || af_hchk(t, chain, glh, now, gtx, gzero, gfloor, gcap) == 0 {
+    if load64(h) != v || af_shape(t) == 0 || af_nc != 1 || af_sp != 0 || af_kc != 0 || af_hchk(t, chain, glh, now, gtx, gzero, gfloor, gcap) == 0 {
         return 0;
     }
     let wn = wp;
@@ -622,6 +879,9 @@ fn af_take() -> u64 {
     } else {
         f = 1;
     }
+    af_nc = 1;
+    af_sp = 0;
+    af_kc = 0;
     af_pf = f;
     return f;
 }
@@ -672,16 +932,45 @@ sealed AfOk = af_admit;
             return 0;
         }
     }
-    // the sender has no code; its pathUSD balance (cached at the key)
+    let fpay = bufaddr(af_fp);
+    let kid = bufaddr(af_kid);
+    if af_sp == 1 {
+        let hh = bufaddr(af_hh);
+        if tx_fee_payer_hash(t, a20, hh) != 0 || sh_r == 0 || sh_s == 0 || secp256k1_recover(hh, sh_recid, sh_r, sh_s, fpay) != 0 || hd_eq(fpay, a20, 20) != 0 {
+            return 0;
+        }
+    }
+    if af_kc == 1 {
+        if tx_keyid(t, kid) == 0 {
+            return 0;
+        }
+    }
+    if af_nc > 1 || af_sp == 1 || af_kc == 1 {
+        let extra = af_extra_gas(a20, fpay, kid);
+        if extra == TP_MAX || af_gl < wadd(wadd(af_gtx, wmul(af_tok, af_gzero)), wadd(HD_EXP_GAS, extra)) {
+            return 0;
+        }
+    }
+    // the sender has no code; its (or sponsor's) pathUSD balance (cached at the key)
     let sl = bufaddr(af_sl);
     let v = bufaddr(af_v);
     if af_sender(a20, sl, v) == 0 {
         return 0;
     }
+    if af_sp == 1 {
+        if af_payer(fpay, sl, v) == 0 {
+            return 0;
+        }
+    }
     let bw = bufaddr(af_bw);
     w_from_be(bw, v, 0, 32);
     if w_lt(bw, bufaddr(af_mw)) {
         return 0;
+    }
+    if af_kc == 1 {
+        if af_keychain(a20, kid, now, af_sp, sl, bufaddr(af_k4)) == 0 {
+            return 0;
+        }
     }
     if pf == 3 && hd_eq(bufaddr(af_snd), a20, 20) {
         // the worker's replay hash, with this sender: its seen slot

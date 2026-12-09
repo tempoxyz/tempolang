@@ -530,6 +530,50 @@ var vr_fr_cur: u64;
     return k;
 }
 
+// Deterministic bounded drain (no clock read): called from block-filing yield points
+// on the mempool process so waiting RPC front-worker requests do not stall behind rs_link.
+fn vr_fr_drain_n(lim: u64) -> u64 {
+    if vr_fr_n == 0 {
+        return 0;
+    }
+    let k = 0;
+    let s = 0;
+    while s < RWP_MAX fuel RWP_MAX {
+        if rwp_pid[s] != 0 {
+            let h = rfr_hdr(s);
+            let d = load64(h + 64);
+            let d0 = d;
+            let stop = 0;
+            let it = 0;
+            while d < load64(h) && stop == 0 && it < RFR_N fuel RFR_N {
+                vr_fr_one(s, d);
+                d = wadd(d, 1);
+                store64(h + 64, d);
+                k = wadd(k, 1);
+                it = it + 1;
+                if k >= lim {
+                    stop = 1;
+                }
+            }
+            if d != d0 {
+                rfr_wake(s);
+            }
+            if stop == 1 {
+                return k;
+            }
+        }
+        s = s + 1;
+    }
+    return k;
+}
+
+fn pl_sink_yield() -> u64 {
+    if spv_role == SpvRole.Mempool {
+        vr_fr_drain_n(VR_FR_MAX);
+    }
+    return 0;
+}
+
 @run fn vr_fr_drain(end: u64) -> u64 {
     if vr_fr_n == 0 {
         return 0;
