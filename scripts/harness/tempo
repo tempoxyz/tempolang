@@ -449,10 +449,11 @@ run_node() {
   # -27%; 50k offered: the hold never engages, 34,824 / 35,379 -> 34,779 /
   # 35,121 (docs/PERF.md).
   hold=58000 pend=120000
-  if [ -n "$tpeers" ]; then hold=48000 pend=56000; fi
+  if [ -n "$tpeers" ]; then hold=54000 pend=60000; fi
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_RPC_HOLD:-}" ]; then export TL_RPC_HOLD=$hold; fi
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_POOL_PENDING:-}" ]; then export TL_POOL_PENDING=$pend; fi
   if [ -n "$tpeers" ] && [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_RPC_HOLD_PEND:-}" ]; then export TL_RPC_HOLD_PEND=$hold; fi
+  if [ -n "$tpeers" ] && [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_POOL_GOSSIP_PCT:-}" ]; then export TL_POOL_GOSSIP_PCT=90; fi
   # every validator gossips every transaction it admits (TL_GOSSIP_DEEP=0;
   # the binary's default 16,384 stops gossiping its own clients' transactions
   # past that many pending, which spares admissions when four validators
@@ -484,6 +485,20 @@ run_node() {
   # 30,341 cold and 27,849 / 27,803 -> 32,234 / 32,536 warm. The binary's
   # default stays 0, so tests are unchanged.
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_D3R_LAG:-}" ]; then export TL_D3R_LAG=1; fi
+  # disk3 v2 reader and merge defaults: advise random reads on state.v2
+  # (TL_V2_FADV=1), join adjacent sparse merge pages (TL_V2_JOIN=1), recheck
+  # dirty buckets every 64th merge instead of 16th (TL_V2_RECHECK=64), keep
+  # the split mempool process off shared index banks so the stager never skips
+  # bank installation (TL_D3R_SXOWN=1), reload only changed index chunks on
+  # view advance (TL_V2_RDCH=1), and parse reader tries lean (TL_V2_RDLEAN=1).
+  if [ -f "$H/bin/DATADIR_V2" ]; then
+    [ -n "${TL_V2_FADV:-}" ] || export TL_V2_FADV=1
+    [ -n "${TL_V2_JOIN:-}" ] || export TL_V2_JOIN=1
+    [ -n "${TL_V2_RECHECK:-}" ] || export TL_V2_RECHECK=64
+    [ -n "${TL_D3R_SXOWN:-}" ] || export TL_D3R_SXOWN=1
+    [ -n "${TL_V2_RDCH:-}" ] || export TL_V2_RDCH=1
+    [ -n "${TL_V2_RDLEAN:-}" ] || export TL_V2_RDLEAN=1
+  fi
   # a pipelined bundle (bin/PIPE, pack.sh PIPE_PROPOSE=1) proposes through
   # node/pipe.tl only when the caller set TL_PIPE=1: the front sets no
   # TL_PIPE of its own, so an A/B arm that leaves it unset runs the default

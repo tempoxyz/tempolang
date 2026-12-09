@@ -1652,13 +1652,13 @@ fn vt_vs_block() -> u64 {
     if vs_n == 0 || vt_find(bufaddr(imp_hash)) >= VT_N {
         return 0;
     }
-    // without a live pool (a catch-up's replay, a validator not fed yet)
-    // every transaction is posted: nothing else knows a sender. mp_live is
-    // the pool's live entry count (mempool.tl), so a live pool is any
-    // nonzero count: only its absent transactions are posted
-    let pool = 0;
+    // with a live pool, skip arrival pre-recovery: almost every transaction
+    // is already hinted from the mempool/sc cache by verify time, and any
+    // genuine misses are recovered on demand by vt_rw_early/vt_rw_help (with
+    // full keychain/fee-payer hints). Without a live pool (catch-up replay or
+    // an unfed validator), every transaction is posted here.
     if mp_on == MpWatch.On && mp_live != 0 && pr_ready == PrReady.Ready {
-        pool = 1;
+        return 0;
     }
     if vt_vs_own() == 0 {
         return 0;
@@ -1693,20 +1693,18 @@ fn vt_vs_block() -> u64 {
     while k < n && k < MP_HXN fuel IMP_MAX_TX {
         vt_vs_jp[o + k] = 0;
         let h = mp_hxp(k);
-        if pool == 0 || (mp_find(h) >= MP_N && sc_get(h) == 0) {
-            let t = wadd(base, k);
-            let r = dec_tx_raw(t);     // the bytes mp_txh hashed
-            let p1 = 0;
-            if r < POOL {
-                let rn = pool_l(r);
-                p1 = vs_post(h, pool_span(r, rn), rn);
-            } else if pool_k(t) == FieldKind.TxL {
-                p1 = vt_vs_post_txl(h, t);
-            }
-            vt_vs_jp[o + k] = p1;
-            if p1 != 0 {
-                np = wadd(np, 1);
-            }
+        let t = wadd(base, k);
+        let r = dec_tx_raw(t);     // the bytes mp_txh hashed
+        let p1 = 0;
+        if r < POOL {
+            let rn = pool_l(r);
+            p1 = vs_post(h, pool_span(r, rn), rn);
+        } else if pool_k(t) == FieldKind.TxL {
+            p1 = vt_vs_post_txl(h, t);
+        }
+        vt_vs_jp[o + k] = p1;
+        if p1 != 0 {
+            np = wadd(np, 1);
         }
         k = k + 1;
     }

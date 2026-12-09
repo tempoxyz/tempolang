@@ -6103,16 +6103,24 @@ const PX_KMSZ = 671158272;   // 4096 + PX_MAXW * (8 * PX_KLN + PX_KTB)
 // advice faults them as before.
 var imp_px_bpt: u64;        // record bytes per tx (the last parallel block's, with slack; 0: 8192)
 var imp_px_lastn: u64;      // txs of the last parallel block
+var imp_px_pfh: u64;        // high-water prefaulted header bytes in a persistent worker
+var imp_px_pfr: u64;        // high-water prefaulted record bytes in a persistent worker
 
 @total fn imp_px_fresh(w: u64, n: u64) -> u64 {
     if imp_px_role == 0 {
         exec_fork_fresh();           // a persistent worker's indexes are its own already (node/vpx.tl)
+        imp_px_pfh = 0;
+        imp_px_pfr = 0;
     }
     let nw = imp_px_w;
     if n > IMP_MAX_TX || nw == 0 {
         return 0;
     }
-    nd_prefault(ipx_mem(), PX_HDR * n, 0);
+    let hb = PX_HDR * n;
+    if hb > imp_px_pfh {
+        nd_prefault(ipx_mem(), hb, 0);
+        imp_px_pfh = hb;
+    }
     let bpt = imp_px_bpt;
     if bpt == 0 {
         bpt = 8192;
@@ -6122,7 +6130,10 @@ var imp_px_lastn: u64;      // txs of the last parallel block
     if est > PX_WREG {
         est = PX_WREG;
     }
-    nd_prefault(ipx_reg(w), est, 0);
+    if est > imp_px_pfr {
+        nd_prefault(ipx_reg(w), est, 0);
+        imp_px_pfr = est;
+    }
     return 0;
 }
 

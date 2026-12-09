@@ -116,6 +116,13 @@ var d3r_vev: u64;            // the epoch the store view was moved at, + 1 (0 no
 // TL_D3R_LAG=1 (with the stager): misses from a store view behind the table,
 // no wait on the stager at a pin (store/v3_rt.tl v3t_rd_lag_ok)
 var d3r_lag: u64;
+// TL_D3R_SXOWN=1 on d3_rslot: this reader never reads a shared index bank.
+machine D3rSxown {
+    Shared, Own;
+    * -> Shared;
+    * -> Own;
+}
+var d3r_sxown: D3rSxown;
 var d3r_vd: u64;             // the view holds every block up to this epoch
 var d3r_vu: u64;             // and none past this one (while no adoption moved it)
 var d3r_vad: u64;            // v2e_adoptions() when it was taken (sd2r_begin moves it after one)
@@ -381,7 +388,7 @@ fn d3r_lag_view(need: u64) -> u64 {
 // TL_D3R_SXOWN: the stager may rewrite any bank under this process, so
 // a read through one must not hold (exit 98).
 fn d3r_nobank() -> u64 {
-    if d3_sxown == 1 && v2sx_inbank() == 1 {
+    if d3r_sxown == D3rSxown.Own && v2sx_inbank() == 1 {
         exit(98);
     }
     return 0;
@@ -484,6 +491,10 @@ fn d3r_start(slot: u64) -> u64 {
     if d3x_on == D3xRole.Leader {
         d3r_lag = d3s_env(bufaddr(d3r_k_lag), 11, d3_env_read(), 0);
     }
+    d3r_sxown = D3rSxown.Shared;
+    if d3_sxown == 1 && slot == d3_rslot {
+        d3r_sxown = D3rSxown.Own;
+    }
     // A forked child with a lagging view keeps the validator's own (the
     // view v2e_reserve pinned for its slot at the arm: its index, layers
     // and union, copied by the fork), which holds every block up to the
@@ -494,26 +505,28 @@ fn d3r_start(slot: u64) -> u64 {
     // instead of every layer since the last merge. TL_D3R_KEEP=0: the
     // newest view, as the mempool process takes.
     let kept = 0;
-    // (with TL_D3R_SXOWN, not over an inherited bank: d3r_nobank)
-    if d3r_lag == 1 && d3c_kid == D3cKid.Kid && (d3_sxown == 0 || v2sx_inbank() == 0) && d3s_env(bufaddr(d3r_k_keep), 12, d3_env_read(), 1) != 0 {
+    // (with TL_D3R_SXOWN on d3_rslot, not over an inherited bank: d3r_nobank)
+    if d3r_lag == 1 && d3c_kid == D3cKid.Kid && (d3r_sxown == D3rSxown.Shared || v2sx_inbank() == 0) && d3s_env(bufaddr(d3r_k_keep), 12, d3_env_read(), 1) != 0 {
         kept = sd2r_keep(slot);
     }
     if kept == 0 {
         if d3s_env(bufaddr(d3r_k_scan), 12, d3_env_read(), 1) != 0 {
             d3r_scan = v2l_rd_scan();
         }
-        // TL_D3R_SXOWN=1: this slot reads no shared index bank, so the stager
-        // leaves its pin out of the bank rule (node/state_disk3_stx.tl
-        // d3x_sx_min) and an idle mempool process holding an old generation
-        // no longer stops the banks from filling. An index inherited from the
-        // node that is a bank's (the stager may have rewritten it since) is
-        // loaded again here, before any read: nothing in this process read the
-        // store before its first state call.
-        if d3_sxown == 1 {
+        // TL_D3R_SXOWN=1: d3_rslot (the split mempool process) reads no shared
+        // index bank, so the stager leaves its pin out of the bank rule
+        // (node/state_disk3_stx.tl d3x_sx_min) and an idle mempool process
+        // holding an old generation no longer stops the banks from filling.
+        // Build and verify children (slot != d3_rslot) stay in the bank rule
+        // and keep reading the shared banks. An index inherited from the node
+        // that is a bank's (the stager may have rewritten it since) is loaded
+        // again here, before any read: nothing in this process read the store
+        // before its first state call.
+        if d3r_sxown == D3rSxown.Own {
             v2sx_refuse();
         }
         sd2r_start(slot);
-        if d3_sxown == 1 && v2sx_inbank() == 1 && v2sx_canary != 3 {
+        if d3r_sxown == D3rSxown.Own && v2sx_inbank() == 1 && v2sx_canary != 3 {
             v2e_rgen = V2_NONE;
             sd2r_advance();
             d3r_nobank();
