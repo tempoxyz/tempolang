@@ -789,6 +789,18 @@ show)
     # last F line, node/voter.tl vt_n_rx): a bench row needs none
     awk '$1 == "F" { for (i = 4; i <= NF; i++) { if ($i ~ /^rx=/) rx = substr($i, 4); if ($i ~ /^rxhit=/) rh = substr($i, 7) } }
       END { if (rx != "") { printf " fin_rx=%s fin_rxhit=%s", rx, rh; if (rx + 0 > 0) printf " FIN-REEXEC" } }' "$(cat "$SD/results/$t.logname" 2> /dev/null)" 2> /dev/null
+    # L per stage, us/tx: the leader thread's own time by stage over every
+    # block it proposed with transactions (src-tl/xe/xe_glue.tl's XP lines:
+    # sel, exe with its receipts and roots, seal, fin, feed), each stage's
+    # sum over the blocks' transactions; l_root is the P lines' root_us, a
+    # part of l_exe, not added to l_us_tx. Read from the run's own log, so
+    # every row (an old one too) carries it.
+    awk 'function kv(k,  i) { for (i = 4; i <= NF; i++) if (index($i, k "=") == 1) return substr($i, length(k) + 2) + 0; return 0 }
+      $1 == "XP" { n = kv("n"); if (n > 0) { N += n; B++; for (j = 1; j <= 5; j++) S[j] += kv(K[j]) } }
+      $1 == "P" && kv("t") > 0 { R += kv("root_us") }
+      BEGIN { split("sel_us exe_us seal_us fin_us feed_us", K, " ") }
+      END { if (N > 0) { T = 0; for (j = 1; j <= 5; j++) T += S[j]
+        printf " l_us_tx=%.3f l_sel=%.3f l_exe=%.3f l_root=%.3f l_seal=%.3f l_fin=%.3f l_feed=%.3f l_blocks=%d", T / N, S[1] / N, S[2] / N, R / N, S[3] / N, S[4] / N, S[5] / N, B } }' "$(cat "$SD/results/$t.logname" 2> /dev/null)" 2> /dev/null
     # last on the line (tests/harness/guards.sh reads it there)
     printf ' rust_field=%s' "$(grep -ho '"metric":"rust_field","value":"[^"]*"' "$SD/results/$t.jsonl" 2> /dev/null | tail -n 1 | sed 's/.*:"//; s/"$//')"
     echo
