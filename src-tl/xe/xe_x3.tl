@@ -791,6 +791,29 @@ var x3_n_rkt: u64;                 // ring slot keys x3_keys_at took from the ce
     return mem_sl(x3_rkm(), X3_RKB, X3_RKC * i, X3_RKC);
 }
 
+// Each ring slot's keys by position, kept by x3_keys_at for the slot's
+// next turn (XE_RN positions later): cell p (X3_KSC bytes) the hash the
+// block wrote there (its XR_REPLAY) and that hash's seen key (its XR_SEEN,
+// keccak256(hash . u(HD_SEEN))), the slot key keccak256(u(p) . u(HD_RING)),
+// p + 1 once that key is set. Each cell holds only a hash with its own seen
+// key and a position with its own slot key, so x3_keys_at takes the evicted
+// hash's seen key while the cell's hash is X3_TOLD, the slot key while the
+// cell names p, and hashes them itself otherwise.
+const X3_KSC = 128;
+const X3_KSB = 384000000;          // XE_RN * X3_KSC
+var x3_ksm_p: u64;
+@span(return, X3_KSB) fn x3_ksm() -> u64 {
+    if x3_ksm_p == 0 {
+        x3_ksm_p = nd_mmap(X3_KSB);
+    }
+    if x3_ksm_p == 0 { exit(99); }
+    return x3_ksm_p;
+}
+
+@span(return, X3_KSC) @pre(p < XE_RN) fn x3_ksc(p: u64) -> u64 {
+    return mem_sl(x3_ksm(), X3_KSB, X3_KSC * p, X3_KSC);
+}
+
 // The next round's first ring position + 1 over its n entries (x3_rkf
 // then n further), 0 when that would run X3_RKW - EB_MAX or more ahead
 // of the pointer. A frontier behind the pointer (or further ahead than a
@@ -3004,7 +3027,15 @@ fn x3_keys_at(h0: u64, h: u64) -> u64 {
         let x = x3_tsp(i);
         let pi = load64(x + X3_TPOS);
         let rc = x3_rkc(pi & (X3_RKW - 1));
-        if x3_rkp[i] != wadd(pi, 1) {
+        let got = 0;
+        if x3_rkp[i] != wadd(pi, 1) && pi < XE_RN {
+            let sc = x3_ksc(pi);
+            if load64(sc + 96) == wadd(pi, 1) {
+                hd_copy(x + X3_TRK, mem_sl(sc, X3_KSC, 64, 32), 32);
+                got = 1;
+            }
+        }
+        if x3_rkp[i] != wadd(pi, 1) && got == 0 {
             if load64(rc) == wadd(pi, 1) {
                 hd_copy(x + X3_TRK, mem_sl(rc, X3_RKC, 8, 32), 32);
                 x3_n_rkt = wadd(x3_n_rkt, 1);
@@ -3027,7 +3058,19 @@ fn x3_keys_at(h0: u64, h: u64) -> u64 {
         store64(x2 + X3_TFL, 0);
         if std_bytes_is_zero32(x2 + X3_TOLD) == 0 {
             store64(x2 + X3_TFL, 1);
-            if x3_okp[i2] != wadd(load64(x2 + X3_TPOS), 1) {
+            let p2 = load64(x2 + X3_TPOS);
+            let got2 = 0;
+            if x3_okp[i2] == wadd(p2, 1) {
+                got2 = 1;
+            }
+            if got2 == 0 && p2 < XE_RN {
+                let sc2 = x3_ksc(p2);
+                if mem_eq(mem_sl(sc2, X3_KSC, 0, 32), x2 + X3_TOLD, 32) == 1 {
+                    hd_copy(x2 + X3_TOK, mem_sl(sc2, X3_KSC, 32, 32), 32);
+                    got2 = 1;
+                }
+            }
+            if got2 == 0 {
                 if j2 >= XE_KB {
                     xe_kmany(XE_KB);
                     j2 = 0;
@@ -3042,6 +3085,23 @@ fn x3_keys_at(h0: u64, h: u64) -> u64 {
     }
     if j2 <= XE_KB {
         xe_kmany(j2);
+    }
+    // each slot's keys kept for its next turn (x3_rsc)
+    let ia = h0;
+    while ia < h fuel PR_MAXTX {
+        let xa = x3_tsp(ia);
+        let pa = load64(xa + X3_TPOS);
+        if pa < XE_RN {
+            let ca = x3_ksc(pa);
+            let ra = x3_rec(ia);
+            hd_copy(mem_sl(ca, X3_KSC, 0, 32), ra + XR_REPLAY, 32);
+            hd_copy(mem_sl(ca, X3_KSC, 32, 32), ra + XR_SEEN, 32);
+            if load64(ca + 96) != wadd(pa, 1) {
+                hd_copy(mem_sl(ca, X3_KSC, 64, 32), xa + X3_TRK, 32);
+                store64(ca + 96, wadd(pa, 1));
+            }
+        }
+        ia = ia + 1;
     }
     // the trie keys of the records the writes make (xe_nb.tl xe_gnonce's:
     // each seen entry's, and the ring slot's where it was empty), offered
