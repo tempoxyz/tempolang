@@ -294,6 +294,13 @@ machine VgSpAny {
 var vg_sp_any: VgSpAny;               // 1 once a speculative build was wanted
 var vg_sp_rt: u64;                 // a speculative build tried again not before this (sk_now_ms; vg_spec_again)
 const VG_SP_RETRY_MS = 10;
+var vg_my_ep: Epoch;
+var vg_my_pv: View;
+var vg_my_pt: Millis;              // wall-clock ms when our last proposal went out (0 once notarized)
+var vg_self_notar_ms: Millis;      // EMA of our proposal-to-notarization latency (ms)
+var vg_self_build_ms: Millis;      // EMA of our non-empty proposal build time (ms)
+var vg_sp_sm_k: [u8; 24] = "TL_SP_SELF_MARGIN=";
+var vg_sp_self_margin: Millis;     // safety margin before notarization for self-parent spec builds (ms)
 var vg_m_sp: [u8; 24] = " spec built/used ";
 var vg_m_fk: [u8; 32] = " spec forks/waits/lost ";
 var vg_m_skip: [u8; 32] = " spec other leader ";
@@ -730,6 +737,7 @@ fn vg_tr_init() -> u64 {
     vg_pace_on = imp_env(bufaddr(vg_pace_k), 12, 1);
     vd_rx3_on = imp_env(bufaddr(vd_rx3_k), 7, 0);
     vg_ew_ms = imp_env(bufaddr(vg_ew_k), 14, 0);
+    vg_sp_self_margin = imp_env(bufaddr(vg_sp_sm_k), 18, 45);
     return 0;
 }
 
@@ -6389,9 +6397,36 @@ fn vg_dl_run() -> u64 {
     return 0;
 }
 
+// Measure how long our own proposal took to notarize (from broadcast in
+// node_propose until sx_view[0] advances past vg_my_pv), so a consecutive
+// self-parent speculative build can start right before notarization instead
+// of sitting ~180-230 ms idle with a stale header timestamp.
+fn vg_self_notar_tick(now: Millis) -> u64 {
+    if vg_my_pt == 0 {
+        return 0;
+    }
+    if vd_epoch != vg_my_ep || sx_view[0] > vg_my_pv {
+        if vd_epoch == vg_my_ep && vg_my_pv < 4611686018427387904 && sx_view[0] == vg_my_pv + 1 && now >= vg_my_pt {
+            let d = now - vg_my_pt;
+            if d >= 40 && d <= 1500 {
+                if vg_self_notar_ms == 0 {
+                    vg_self_notar_ms = d;
+                } else {
+                    vg_self_notar_ms = (vg_self_notar_ms * 3 + d) / 4;
+                }
+            }
+        }
+        vg_my_pt = 0;
+    }
+    return 0;
+}
+
 @run(report) fn node_idle(now: u64) -> u64 {
     vt_settle(VtSite.Idle);           // voter.tl vt_ds
     np_pf_tip = vt_tip_num;          // TL_NETPROF's stat line
+    if vg_my_pt != 0 {
+        vg_self_notar_tick(sk_now_ms());
+    }
     vg_dl_run();
     ovl_kid_early();                 // disk3: a finished speculative child's block loaded now (node/state_disk3_fx.tl)
     if vg_inrun == VgInRun.On && vg_fed() == 1 && now >= vg_idle_t && now - vg_idle_t >= VG_IDLE_MS {
@@ -6426,6 +6461,12 @@ fn vg_dl_run() -> u64 {
     }
     if (vg_gbn > 2 || pbh == 1) && vg_in_hot == 0 {
         return 1;                    // (a streaming child's records go out within 1 ms)
+    }
+    if vg_sp_pend == VgSpPend.On && vg_sp_rt != 0 && vg_in_hot == 0 {
+        let snow = sk_now_ms();
+        if snow < vg_sp_rt && wsub(vg_sp_rt, snow) <= 6 {
+            return 1;
+        }
     }
     return vg_in_hot;
 }
@@ -6537,6 +6578,7 @@ fn vg_spec_want(digest: u64, v: VgView) -> u64 {
     vg_sp_pview = v;
     vg_sp_view = v + 1;
     vg_sp_epoch = sx_hook_epoch;
+    vg_sp_rt = 0;
     vg_sp_pend = VgSpPend.On;
     return 1;
 }
@@ -6563,19 +6605,20 @@ var vg_n_sp_again: u64;            // speculative builds tried again (vg_spec_ag
     if pr_ready == PrReady.Unset {
         return 0;
     }
+    if vg_other_leads(vg_sp_view) == 1 {
+        vg_sp_rt = 0;
+        vg_n_sp_skip = wadd(vg_n_sp_skip, 1);
+        return 0;
+    }
     if vg_sp_rt != 0 {
         if sk_now_ms() < vg_sp_rt {
-            vg_sp_pend = VgSpPend.On;          // tried again (vg_spec_again) after VG_SP_RETRY_MS
+            vg_sp_pend = VgSpPend.On;          // tried again (vg_spec_again) or self-parent paced
             return 0;
         }
         vg_sp_rt = 0;
     }
     if vd_n > 1 && sx_leader(vg_sp_view) == SX_NOLEADER {
         vg_sp_pend = VgSpPend.On;
-        return 0;
-    }
-    if vg_other_leads(vg_sp_view) == 1 {
-        vg_n_sp_skip = wadd(vg_n_sp_skip, 1);
         return 0;
     }
     let par = bufaddr(vg_sp_par);
@@ -7036,6 +7079,7 @@ var vg_m_gdx: [u8; 16] = " xin_us=";
         vg_build_mode = VgBuildMode.Capped;
     }
     let pnow = sk_now_ms();
+    vg_self_notar_tick(pnow);
     mp_poll(pnow);
     spv_drain();
     if vg_pace_v != wadd(view, 1) {
@@ -7315,7 +7359,32 @@ var vg_m_gdx: [u8; 16] = " xin_us=";
     let sl2 = vt_len[s];
     rv_store(out, vt_rawb(s, sl2), sl2);
     rv_have(out);
-    vg_spec_want(out, view);
+    let pt = sk_now_ms();
+    vg_my_ep = sx_hook_epoch;
+    vg_my_pv = view;
+    vg_my_pt = pt;
+    if pr_nsel > 0 && pr_ms > 0 && pr_ms <= 2000 {
+        if vg_self_build_ms == 0 {
+            vg_self_build_ms = pr_ms;
+        } else {
+            vg_self_build_ms = (vg_self_build_ms * 3 + pr_ms) / 4;
+        }
+    }
+    let spec_armed = vg_spec_want(out, view);
+    if spec_armed == 1 && vd_n > 1 && vg_self_notar_ms > 0 && vg_sp_self_margin < 1000 {
+        let best = vg_self_build_ms;
+        if best == 0 {
+            best = vg_build_ms;
+        }
+        let need = wadd(best, vg_sp_self_margin);
+        if vg_self_notar_ms > need {
+            let d = wsub(vg_self_notar_ms, need);
+            if d > 500 {
+                d = 500;
+            }
+            vg_sp_rt = wadd(pt, d);
+        }
+    }
     let e = sb_next % VD_NB;
     sb_len[e] = 0;
     let sl3 = vt_len[s];
@@ -7327,8 +7396,8 @@ var vg_m_gdx: [u8; 16] = " xin_us=";
         let sl4 = vt_len[s];
         vd_block_epoch(e, sk_now_ms(), vt_rawb(s, sl4), sl4);
     }
-    if what == 0 {
-        vg_sl_note(out, view, sx_hook_epoch);   // TL_SLEAD: the next block due now when we lead its view too
+    if what == 0 && spec_armed == 0 {
+        vg_sl_note(out, view, sx_hook_epoch);   // TL_SLEAD: only when vg_spec did not arm a speculative build
     }
     return 1;
 }
