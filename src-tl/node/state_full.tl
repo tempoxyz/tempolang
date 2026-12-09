@@ -108,6 +108,12 @@ var sf_gen_n: u64;            // accounts loaded from it
 var sf_tb: [u8; 256];         // scratch: keys, a root, the clock
 @range(140737488355328) var sf_pool: u64;
 var sf_pn: u64;               // records used
+// The pool's generation: one more each time its front moves down (sf_compact,
+// sf_gc), and the records written in it so far (sf_pnmax, past every seal's
+// last scratch record): a history cell (sfh_file) names its overlay's records
+// in place while no write since reached them (sfh_cell_bad).
+var sf_pgen: u64;
+var sf_pnmax: u64;
 var sf_ov_live: [u8; SF_OV_MAX];
 var sf_ov_par: [u64; SF_OV_MAX];
 var sf_ov_rs: [u64; SF_OV_MAX];
@@ -935,6 +941,9 @@ fn sf_seal_pf(j: u64, jn: u64) -> u64 {
         }
         j = j + 1;
     }
+    if wadd(sf_pn, 1) > sf_pnmax {
+        sf_pnmax = wadd(sf_pn, 1);   // the loop's last scratch record
+    }
     if tsf_seal() == 1 && sf_pn > rs {
         sf_pn = sf_pn - 1;
     }
@@ -1017,7 +1026,15 @@ fn sf_under(i: u64, x: u64) -> u64 {
         }
         i = i + 1;
     }
+    // with history filed (if_nohist 0) the committed overlays' records stay
+    // where they are, the history's (sfh_file), until the pool is past the
+    // eighth sf_compact waits for (none live: it moves nothing)
+    if if_nohist == 0 && sf_pn <= SF_RECS / SF_CMP_AT {
+        return 0;
+    }
     sf_pn = 0;
+    sf_pgen = wadd(sf_pgen, 1);
+    sf_pnmax = 0;
     return 0;
 }
 
@@ -1221,6 +1238,8 @@ fn sf_compact() -> u64 {
         to = wadd(to, rn);
     }
     sf_pn = to;
+    sf_pgen = wadd(sf_pgen, 1);
+    sf_pnmax = to;
     return 0;
 }
 
@@ -1536,8 +1555,9 @@ var sfh_zrec: [u8; 240];       // sfh_rec's record if the ring is unmapped (nd_m
 var sfh_w: u64;                // records filed so far
 var sfh_num: [u64; SFH_N];      // number + 1 of the block filed in the cell, 0 none
 var sfh_from: [u64; SFH_N];     // the number below the first block its records cover
-var sfh_rs: [u64; SFH_N];       // its first record (in sfh_w's count)
+var sfh_rs: [u64; SFH_N];       // its first record (in sfh_w's count; a pool cell's: its sf_rec index)
 var sfh_rn: [u64; SFH_N];
+var sfh_pg: [u64; SFH_N];       // 0: its records in the ring; g + 1: in the record pool (sf_rec), filed in pool generation g
 var sfh_top: u64;              // number + 1 of the last block filed
 @range(SFH_N - 1) var sfh_chain: [u64; SFH_N];    // sfh_goto's cells, newest first
 @capacity(SFH_N, full, 524288) var sfh_cn: u64;
@@ -1664,6 +1684,7 @@ fn sfh_open(first: u64, n: u64) -> u64 {
     sfh_num[c] = 0;
     sfh_rs[c] = sfh_w;
     sfh_rn[c] = 0;
+    sfh_pg[c] = 0;
     sfh_from[c] = SF_NONE;
     if first > 0 {
         sfh_from[c] = first - 1;
@@ -1678,23 +1699,54 @@ fn sfh_open(first: u64, n: u64) -> u64 {
     return 0;
 }
 
-// Files blocks first..n from the k pool records from rs on (an overlay's:
-// before, after). sfh_open maps the ring (sfh_cap is SFH_CAP from then on).
+// Files blocks first..n as the k pool records from rs on (an overlay's:
+// before, after), named where they are: the committed overlay's records stay
+// in the pool until a write reaches them (sf_compact, sf_gc), so the commit
+// copies none (the copy into the ring was ~6.6 ms of each finalize on the
+// leader at 300k tx/s offered). sfh_cell_bad tells when they are gone.
 fn sfh_file(first: u64, n: u64, rs: u64, k: u64) -> u64 {
     let c = n % SFH_N;
     sfh_open(first, n);
     if k > SF_RECS {
         exit(92);
     }
-    let i = 0;
-    while i < k fuel SF_RECS {
-        sfh_pc = st_ahead(sfh_pool, SFH_POOL, SF_REC * (sfh_w % sfh_capx()) + SF_REC - 8, sfh_pc);
-        sf_rcopy(sfh_rec(sfh_w), sf_rec(wadd(rs, i)));
-        sfh_w = wadd(sfh_w, 1);
-        i = i + 1;
-    }
+    sfh_rs[c] = rs;
     sfh_rn[c] = k;
+    sfh_pg[c] = wadd(sf_pgen, 1);
     return sfh_close(c, n);
+}
+
+// 1 when cell c's records are gone: a ring cell's overwritten by the ring,
+// a pool cell's by the pool (filed before the generation before this one,
+// or in that one below a record written since).
+@pre(c < SFH_N) fn sfh_cell_bad(c: u64) -> u64 {
+    let rs = sfh_rs[c];
+    let rn = sfh_rn[c];
+    let g = sfh_pg[c];
+    if g == 0 {
+        if rn > sfh_cap || rs > sfh_w || sfh_w - rs > sfh_cap {
+            return 1;
+        }
+        return 0;
+    }
+    if rn > SF_RECS || wadd(rs, rn) > SF_RECS {
+        return 1;
+    }
+    if g - 1 == sf_pgen {
+        return 0;
+    }
+    if g == sf_pgen && sf_pnmax <= rs {
+        return 0;
+    }
+    return 1;
+}
+
+// Record j of cell c (sfh_cell_bad 0): in the pool or the ring.
+@pre(c < SFH_N) @span(return, SF_REC) fn sfh_crec(c: u64, j: u64) -> u64 {
+    if sfh_pg[c] != 0 {
+        return sf_rec(wadd(sfh_rs[c], j));
+    }
+    return sfh_rec(wadd(sfh_rs[c], j));
 }
 
 // Files the open journal (every block since the last commit) as ovl_seal
@@ -1790,8 +1842,7 @@ fn sf_store_block() -> u64 {
         }
         let c = cur % SFH_N;
         let num = sfh_num[c];
-        let rs = sfh_rs[c];
-        if num == 0 || num - 1 != cur || sfh_rn[c] > sfh_cap || rs > sfh_w || sfh_w - rs > sfh_cap {
+        if num == 0 || num - 1 != cur || sfh_cell_bad(c) == 1 {
             return 1;
         }
         sfh_chain[cn] = c;
@@ -1815,19 +1866,18 @@ fn sf_store_block() -> u64 {
 // (sfh_goto); side 1 their after values, oldest first (sfh_home).
 @pre(c < SFH_N) fn sfh_apply(c: u64, side: u64) -> u64 {
     let n = sfh_rn[c];
-    let rs = sfh_rs[c];
     let j = 0;
     if side == 1 {
-        while j < n && j < SFH_CAP fuel SFH_CAP {
-            sf_put(sfh_rec(wadd(rs, j)), 1);
+        while j < n && j < SF_RECS fuel SF_RECS {
+            sf_put(sfh_crec(c, j), 1);
             j = j + 1;
         }
         return 0;
     }
     let k = n;
-    while k > 0 && j < SFH_CAP fuel SFH_CAP {
+    while k > 0 && j < SF_RECS fuel SF_RECS {
         k = k - 1;
-        sf_put(sfh_rec(wadd(rs, k)), 0);
+        sf_put(sfh_crec(c, k), 0);
         j = j + 1;
     }
     return 0;
@@ -1862,8 +1912,7 @@ fn sfh_home() -> u64 {
         }
         let c = cur % SFH_N;
         let num = sfh_num[c];
-        let rs = sfh_rs[c];
-        if num == 0 || num - 1 != cur || sfh_rn[c] > sfh_cap || rs > sfh_w || sfh_w - rs > sfh_cap {
+        if num == 0 || num - 1 != cur || sfh_cell_bad(c) == 1 {
             return cur;
         }
         n = n + 1;
