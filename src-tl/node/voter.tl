@@ -2807,6 +2807,43 @@ fn vt_sv_drop() -> u64 {
     return 1;
 }
 
+// TL_SV_HELD=1: a streamed block's pool entries marked with it
+// (node/pr_held.tl), as vt_mp_hints marks a whole block's, so the next
+// selection skips them while it is unfinalized instead of taking them
+// again (with every pool holding the same transactions, a builder on top of
+// a streamed parent selected the parent's own transactions, executed them
+// as replays and sealed an empty block). The hashes it keys (mp_txh) are the
+// ones the finalization's mp_seen_kept then reuses.
+var vt_svh_k: [u8; 16] = "TL_SV_HELD=";
+var vt_svh_on: u64;               // 0 until TL_SV_HELD is read, then its value + 1
+var vt_n_svh: u64;                 // streamed blocks whose entries were marked
+@grant(decode) @span(dg, 32) fn vt_sv_held(dg: u64) -> u64 {
+    if vt_svh_on == 0 {
+        vt_svh_on = mp_env_flag_d(bufaddr(vt_svh_k), 11, 0) + 1;
+    }
+    if vt_svh_on == 1 || mh_enabled() == 0 || mp_on == MpWatch.Off || mp_live == 0 {
+        return 0;
+    }
+    let n = vtx_pl(fld(0, B_TXS));
+    if n == 0 || n > MP_HXN {
+        return 0;
+    }
+    mh_begin(dg, imp_u(fld(0, 0), I_NUMBER));
+    if vt_vs_hx_use(dg, n) == 0 {
+        mp_hx_for(dg);
+        if mp_txh(0) != n {
+            return 0;
+        }
+    }
+    let k = 0;
+    while k < n && k < MP_HXN fuel IMP_MAX_TX {
+        mh_mark(mp_find(mp_hxp(k)));
+        k = k + 1;
+    }
+    vt_n_svh = wadd(vt_n_svh, 1);
+    return 0;
+}
+
 // node_verify's streamed block, slot s holding its bytes, its n
 // transactions run into the open block (node/val_glue.tl vg_sv_take):
 // vt_apply's checks on the bytes, then the open block's epilogue (xe_sv_end,
@@ -2859,6 +2896,7 @@ fn vt_sv_drop() -> u64 {
     vt_sv_live = VtSvLive.Off;
     vt_code[s] = 0;
     vt_mark_ok(s);
+    vt_sv_held(dg);
     if vt_ds_want == 1 && vt_ds == VtDs.None {
         vt_ds = VtDs.Open;           // sealed after the vote (vt_settle)
         mem_copy(bufaddr(vt_ds_d), dg, 32);
