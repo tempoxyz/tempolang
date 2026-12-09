@@ -373,6 +373,10 @@ fn ev_alloc(n: u64) -> u64 {
     }
     if d < s || d >= wadd(s, n) {
         let i = 0;
+        while i < n && n - i >= 32 fuel 268435456 {
+            vcopy(d + i, s + i, 32);
+            i = i + 32;
+        }
         while i < n fuel 1073741824 {
             if n - i < 8 {
                 break;

@@ -1220,7 +1220,7 @@ fn imp_rq_put(typ: u64, cum: u64) -> u64 {
     store64(b + o8, if_success);
     store64(b + o16, cum);
     store64(b + o24, ll);
-    mem_copy(b + (n0 + 32), if_logs, ll);
+    ev_move(b + (n0 + 32), if_logs, ll);
     imp_rq_n = n0 + need;
     imp_rq_cnt = wadd(imp_rq_cnt, 1);
     return 0;
@@ -1364,7 +1364,7 @@ fn imp_keep_tx(k: u64) -> u64 {
     if u > IMP_KEPT_CAP || ll > IMP_KEPT_CAP - u {
         imp_kept_over = 1;
     } else {
-        mem_copy(imp_kept_logs_m() + u, if_logs, ll);
+        ev_move(imp_kept_logs_m() + u, if_logs, ll);
         imp_kept_used = u + ll;
     }
     imp_kept_n = k + 1;
