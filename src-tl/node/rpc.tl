@@ -939,9 +939,9 @@ fn rs_drop_from(num: u64) -> u64 {
         } else {
             mem_copy(e + 32, rs_hxp(k), 32);
         }
-        if rc != 0 && imp_kept != 0 {
+        if rc != 0 && imp_kept != 0 && imp_senders != 0 {
             // the follower recovered the senders while executing
-            let kr = mem_sl(imp_kept, IMP_MAX_TX * 32, k * 32, 32);
+            let kr = mem_sl(imp_kept_m(), IMP_MAX_TX * 32, k * 32, 32);
             mem_copy(e, imp_senders + k * 32, 20);
             store64(e + 88, load64(kr));
             store64(e + 96, load64(kr + 8));
@@ -949,7 +949,7 @@ fn rs_drop_from(num: u64) -> u64 {
             store64(e + 112, wadd(lgo, load64(kr + 24)));
             let le = logs_n;
             if k + 1 < ntx {
-                le = load64(mem_sl(imp_kept, IMP_MAX_TX * 32, (k + 1) * 32, 32) + 24);
+                le = load64(mem_sl(imp_kept_m(), IMP_MAX_TX * 32, (k + 1) * 32, 32) + 24);
             }
             store64(e + 120, wsub(le, load64(kr + 24)));
         } else {

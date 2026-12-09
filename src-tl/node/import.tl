@@ -137,7 +137,7 @@ var imp_empty_ommers: u64; // 32: keccak(0xc0)
 var imp_empty_root: u64; // 32: keccak(0x80)
 unitless imp_empty_root "the empty trie's root keccak(0x80), copied as the empty receipts root and the empty state root alike, so no one root unit";
 var imp_env: u64;        // BE_SIZE
-var imp_senders: u64;    // 32 per tx
+var imp_senders: u64;    // 32 per tx (node/voter.tl vt_rx_alias aims it at a kept entry's row while a commit files it)
 // Sender hints (a follower's N line, from drivers/node_senders.tl): per tx a
 // status byte (0: recovered there) and the 20-byte sender. imp_execute1
 // takes the next block's senders from them when it has imp_hint_n == its tx
@@ -1318,12 +1318,19 @@ var imp_kept_fpb: [u8; IMP_KEPT_REC];   // the fee payers (imp_kept_fp)
     }
     return 0;
 }
+// node/voter.tl vt_rx_alias's rows: while nonzero, the kept words and logs
+// imp_kept_m and imp_kept_logs_m give (a finalize commit filing a kept
+// entry's receipts from the entry itself, copying none); 0 otherwise.
+@span(IMP_KEPT_REC) var imp_kv: u64;
+@span(IMP_KEPT_CAP) var imp_kvl: u64;
 @span(return, IMP_KEPT_REC) fn imp_kept_m() -> u64 {
+    if imp_kv != 0 { return imp_kv; }
     imp_kept_map();
     if imp_kept == 0 { exit(95); }
     return imp_kept;
 }
 @span(return, IMP_KEPT_CAP) fn imp_kept_logs_m() -> u64 {
+    if imp_kvl != 0 { return imp_kvl; }
     imp_kept_logs_map();
     if imp_kept_logs == 0 { exit(95); }
     return imp_kept_logs;

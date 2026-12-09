@@ -3477,6 +3477,58 @@ var vt_rxh: [u8; 24];
     return e + 1;
 }
 
+// vt_rx_load without the copy, for vt_fin_ovl's commit: node/import.tl's
+// senders pointer (imp_senders) and its kept words' and logs' getters
+// (imp_kv, imp_kvl under imp_kept_m, imp_kept_logs_m) aimed at entry e's own
+// rows (vtx_rxm) until vt_rx_unalias puts them back (the fee payers, a
+// static buffer, are copied); imp_kv != 0 while they are. The copy-in was
+// ~2.2 ms of each finalize on the leader at 300k tx/s offered; nothing
+// between the two writes those rows (the next build starts after the
+// commit), and vt_rx_commit frees the entry. Its entry + 1, 0 none.
+var vt_rxv_s: u64;                 // the senders pointer vt_rx_unalias puts back
+@span(d32, 32) fn vt_rx_alias(d32: u64) -> u64 {
+    if VT_RX == 0 || imp_senders == 0 || imp_kept == 0 || imp_kept_logs == 0 {
+        return vt_rx_load(d32);
+    }
+    let e = vt_rx_find(d32);
+    if e >= VT_RXN {
+        return 0;
+    }
+    let n = vt_rx_n[e];
+    let u = vt_rx_used[e];
+    if n > IMP_MAX_TX || u > IMP_KEPT_CAP {
+        return vt_rx_load(d32);   // vt_rx_save keeps n <= IMP_MAX_TX, u <= IMP_KEPT_CAP; its checks
+    }
+    vt_rx_unalias();
+    vt_rxv_s = imp_senders;
+    imp_senders = vtx_rxm(e, 0, IMP_KEPT_REC);
+    imp_kv = vtx_rxm(e, IMP_KEPT_REC, IMP_KEPT_REC);
+    imp_kvl = vtx_rxm(e, 3 * IMP_KEPT_REC, IMP_KEPT_CAP);
+    let k = n * 32;
+    if imp_kept_fp != ImpFp.Off {
+        vt_copy(mem_sl(bufaddr(imp_kept_fpb), IMP_KEPT_REC, 0, k), vtx_rxm(e, 2 * IMP_KEPT_REC, k), k, k);
+    }
+    imp_kept_num = vt_rx_num[e];
+    imp_kept_n = n;
+    imp_kept_used = u;
+    imp_kept_over = 0;
+    imp_reach_set(vt_rx_reached[e]);
+    vt_n_rxhit = wadd(vt_n_rxhit, 1);
+    return e + 1;
+}
+
+// node/import.tl's own rows back after vt_rx_alias.
+@total fn vt_rx_unalias() -> u64 {
+    if imp_kv != 0 {
+        if vt_rxv_s != 0 {
+            imp_senders = vt_rxv_s;
+        }
+        imp_kv = 0;
+        imp_kvl = 0;
+    }
+    return 0;
+}
+
 // The RPC store's time in vt_committed since node/val_fin.tl vg_commit
 // zeroed it (us): the F line's rpc_us, taken out of its st_us.
 var vt_fus_rpc: u64;
@@ -3486,6 +3538,7 @@ var vt_fus_rpc: u64;
 @effect(final) fn vt_rx_commit(c: u64, e1: u64) -> u64 {
     let t = imp_now_us();
     let r = vt_committed(c);
+    vt_rx_unalias();
     vt_fus_rpc = wadd(vt_fus_rpc, wsub(imp_now_us(), t));
     if e1 > 0 && e1 <= VT_RXN {
         vt_rx_ok[e1 - 1] = 0;
@@ -3540,7 +3593,7 @@ var vt_n_fkeep: u64;
         // receipts from the execution that made its overlay, if kept
         let kept = 0;               // its entry + 1 (vt_rx_commit)
         if rx == 1 && ovl_has(d) == 1 {
-            kept = vt_rx_load(d);
+            kept = vt_rx_alias(d);
         }
         if kept == 0 && (rx == 1 || ovl_has(d) == 0) {
             // on the committed state: kept again when it had no overlay
@@ -3596,6 +3649,7 @@ var vt_n_fkeep: u64;
         vt_last_code = e;
         vt_n_finfail = wadd(vt_n_finfail, 1);
     }
+    vt_rx_unalias();
     vt_free_below();
     vt_prune();
     // committed where the tables were: the head lazily, the overlays

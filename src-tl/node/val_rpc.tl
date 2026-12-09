@@ -1448,11 +1448,11 @@ var spv_z32: [u8; 32];
     let off = 80 + pad;
     if kn > 0 && off <= SPV_OB && kn * 64 <= SPV_OB - off {
         mem_copy(mem_sl(q, SPV_OB, off, kn * 32), imp_senders, kn * 32);
-        mem_copy(mem_sl(q, SPV_OB, off + kn * 32, kn * 32), imp_kept, kn * 32);
+        mem_copy(mem_sl(q, SPV_OB, off + kn * 32, kn * 32), imp_kept_m(), kn * 32);
         off = off + kn * 64;
     }
     if used > 0 && off <= SPV_OB && used <= SPV_OB - off {
-        mem_copy(mem_sl(q, SPV_OB, off, used), imp_kept_logs, used);
+        mem_copy(mem_sl(q, SPV_OB, off, used), imp_kept_logs_m(), used);
         off = off + used;
     }
     if hxi < MP_HXR && kn > 0 && kn <= MP_HXN && kn * 32 <= MP_HXBYTES && off <= SPV_OB && kn * 32 <= SPV_OB - off {
