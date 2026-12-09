@@ -88,6 +88,7 @@ const SF_SET2 = SF_SETS * SF_SET;  // cells of each capture set mapping
 const SF_SET2_B = 8 * SF_SET2;  // its bytes
 const SF_SET4_B = 32 * SF_SET2;  // the interleaved mapping's bytes: 32 a cell
 const SF_RECS = SF_POOL / SF_REC;  // the records the pool holds
+const SF_CMP_AT = 8;           // ovl_commit compacts past SF_RECS / SF_CMP_AT records
 const SF_ITER = 1099511627776; // 2^40: the bound of loops over a file or a write set
 
 // sf_init has run (Ready, set once).
@@ -1161,7 +1162,13 @@ fn sf_under(i: u64, x: u64) -> u64 {
     }
     sf_tfreed();
     sf_gc();
-    sf_compact();
+    // the pool is compacted only past an eighth of it: the committed
+    // overlay's records stay a gap below the live ones until then, as the
+    // seals append at sf_pn, so a commit copies no record (the copy of the
+    // live overlays was ~3 ms of each finalize on the leader at 200k tx/s)
+    if sf_pn > SF_RECS / SF_CMP_AT {
+        sf_compact();
+    }
     if sf_ml != 0 {
         sf_ml_op(2, d32, d32, 0, bufaddr(sf_mlhb), 0);
     }
@@ -1219,11 +1226,9 @@ fn sf_compact() -> u64 {
 
 // Record s copied to record d.
 @span(d, SF_REC, s, SF_REC) fn sf_rcopy(d: u64, s: u64) -> u64 {
-    let i = 0;
-    while i < 30 fuel 30 {
-        store64(d + 8 * i, load64(s + 8 * i));
-        i = i + 1;
-    }
+    // 8 ymm loads, then 8 stores (all read before any is written), for
+    // 30 word pairs: the commit's history filing and compact are this copy
+    vcopy(d, s, SF_REC);
     return 0;
 }
 
