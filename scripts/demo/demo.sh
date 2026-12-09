@@ -63,7 +63,7 @@ tps=$(mv_ tps); p50=$(mv_ block_p50_ms); p99=$(mv_ block_p99_ms); nb=$(mv_ block
 tot=$(sed -n 's/.*total_txs=\([0-9]*\).*/\1/p' "$tmp.live" 2> /dev/null)
 [ -n "$tps" ] || { tail -n 20 "$tmp.log" >&2; die "the run gave no tx/s (xe_box.sh's log: $tmp.log)"; }
 say "${B}${G}RESULT  $(num "$tps") tx/s mean   block p50 ${p50} ms / p99 ${p99} ms   ${nb} blocks   $(num "${tot:-0}") txs${R}"
-say "${D}        tree $commit; the full row: bash $xb show $TAG${R}"
+say "${D}        tree $commit; the full row: GATE_MIN=$GATE_MIN bash $xb show $TAG${R}"
 [ "$VERIFY" = 1 ] && { say ""; say "${B}[3/3] Rust tempo 1.19.0 replays every block${R} ${D}(about an hour; progress: tail -f $tmp.log)${R}"; }
 rc=0; wait "$run" || rc=$?
 sudo cp "$tmp.log" "$SD/results/$TAG.demo.log" 2> /dev/null || :
@@ -75,7 +75,7 @@ if [ "$VERIFY" = 1 ]; then
   else
     say "${B}${Rd}NOT VERIFIED  rust_import_ok=${rok:-?} rust_blocks=${rb:-?} of ${vn:-?} (first bad: $(mv_ rust_first_bad))${R}"; rc=1
   fi
-  bash "$xb" show "$TAG" | tr ' ' '\n' | grep -E '^(tps|blocks|verify_n|rust_import_ok|rust_blocks|import_ok|gate_mhz)=' | paste -sd' ' || :
+  GATE_MIN="$GATE_MIN" bash "$xb" show "$TAG" | tr ' ' '\n' | grep -E '^(tps|blocks|verify_n|rust_import_ok|rust_blocks|import_ok|gate_mhz)=' | paste -sd' ' || :
 else
   say "${D}        not verified (VERIFY=1 adds Rust tempo's replay of every block)${R}"
 fi

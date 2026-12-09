@@ -9,6 +9,11 @@ x 7
 # block: worker 0's ring (4,096 entries) wraps, the pool and the seen and
 # mempool tables churn (5-7 s)
 b 600
+# admission's balance cells under finalization: a refusal for the balance
+# asks for the cell again, funds received mid-run admit the next
+# transaction, a finalized debit held against the cell until a fill
+# stamped past its fin ring word shows it
+f 1
 # random (tested, not exhaustive): 2,000 runs of 30 steps over E G L T F A H N (~1 s)
 r 1 2000 30
 # canaries: the facts page's gtx bumped; a staged record's intrinsic gas one

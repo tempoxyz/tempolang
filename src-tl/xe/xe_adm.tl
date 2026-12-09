@@ -1121,6 +1121,25 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
     return k;
 }
 
+// Pooled ref's debit key (xad_dkey: sender index + 1 below XAD_DKX), 0
+// when ref is not pooled.
+@total fn xe_adm_dkey(ref: u64) -> u64 {
+    if ref >= xad_pn || ref >= XAD_PMAX {
+        return 0;
+    }
+    return xad_live[ref];
+}
+
+// Pooled ref's debit: its low word, the high in xad_hi.
+@total fn xe_adm_rdebit(ref: u64) -> u64 {
+    if ref >= XAD_PMAX {
+        xad_hi = 0;
+        return 0;
+    }
+    xad_hi = xad_nhi[ref];
+    return xad_nlo[ref];
+}
+
 // Frees pool slot ref (included in a finalized block, or dropped): its
 // pending cell, its debit and the slot. 0, or 1 when ref was not pooled
 // (counted: a ref past the pool in xad_n_dbad, one in it given back while

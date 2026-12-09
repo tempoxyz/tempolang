@@ -192,7 +192,6 @@ var xin_fwv: [u64; 65536];
 var xin_lfin: u64;             // the leader: its own general refs freed (with 3)
 var xin_lstep_n: u64;          // its steps
 var xin_lhd: u64;              // the head number it last published
-var xin_rfk: [u64; 32768];     // its refreshes this step: step << 24 | account idx + 1
 var xin_tmp4: [u8; 8];
 var xin_tmp16: [u8; 16];
 var xin_fma: [u8; 24];         // the fee manager's address (0xfeec, 18 zero bytes)
@@ -1786,6 +1785,16 @@ fn xin_fins() -> u64 {
         let w = xe_ld32(xq_at(c, f, j, 4));
         let r = w & XAD_PMK;
         xe_st32(mem_sl(t, 8, 0, 4), r);
+        // a finalized transaction's debit held against its sender's cell
+        // until the leader's fill shows its block (xe_seam_node.tl
+        // xsn_fin): read before xe_adm_fin frees it
+        if (w & XIN_FINC) != 0 && xin_role == XinRole.Adm {
+            let dk = xe_adm_dkey(r);
+            if dk != 0 && dk < XAD_DKX {
+                xsn_fin(wsub(dk, 1), xsn_fk, xe_adm_rdebit(r), xad_hi);
+            }
+        }
+        xsn_fk = wadd(xsn_fk, 1);
         let k = xe_adm_fin(mem_sl(t, 8, 0, 4), 1);
         xin_n_fin = wadd(xin_n_fin, k);
         // (a freed slot's record stays as it was until this process pools
@@ -1900,6 +1909,12 @@ fn xin_ready() -> u64 {
                 }
                 pk = 1;
             }
+        }
+        if ref == XAD_NONE && pk == 0 && xsn_refused(r) == 1 && xin_park(s, wadd(pos0, j), r, raw, absz) != 0 {
+            // refused for a balance from before the head: parked until
+            // the fill xsn_refused asked for (xin_wretry decides it again)
+            xe_adm_unref(XadRej.Bal);
+            pk = 1;
         }
         if ref == XAD_NONE && pk == 0 {
             xin_dup(r);
@@ -2064,6 +2079,10 @@ fn xin_wretry() -> u64 {
                 let ref = xe_adm_one(x, raw, XIN_WXB);
                 if ref == XAD_NONE && xsn_unk == 1 {
                     xe_adm_unref(XadRej.Acct);
+                } else if ref == XAD_NONE && xsn_refused(x) == 1 {
+                    // refused on a cell from before the head: waits for
+                    // the fill xsn_refused asked for
+                    xe_adm_unref(XadRej.Bal);
                 } else {
                     left = 0;
                     if ref == XAD_NONE {
@@ -2973,7 +2992,7 @@ fn xin_lfill1(j: u64) -> u64 {
         let w = load64(e);
         let a = mem_sl(e, XSN_RQE, 8, 20);
         if (w & 255) == XsnRk.Bal {
-            xsn_bal_fill(w >> 8, a, xin_lhd, 0, 0);
+            xsn_bal_fill(w >> 8, a, xin_lhd, xsa_nsent(j), j);
         } else if (w & 255) == XsnRk.New {
             xsn_new_fill(a, xin_lhd);
         } else if (w & 255) == XsnRk.Tok {
@@ -3014,47 +3033,6 @@ fn xin_lfree(r: u64) -> u64 {
         xin_lfin = wadd(xin_lfin, 1);
     }
     return 0;
-}
-
-// The leader, before admission's ref r goes back on the fin ring: its
-// sender's balance cell read again (once a step a sender), so admission
-// never frees the pending debit of a transaction whose block the cell
-// does not show yet.
-fn xin_lref(r: u64) -> u64 {
-    if xin_role != XinRole.Lead || xin_aon != 1 || r >= xin_alo {
-        return 0;
-    }
-    // the sender's index in admission's account index (shared, its one
-    // writer admission's process): the record's own XR_IDX, which
-    // admission wrote, when xi's indexes are that index (xe_idx.tl xi_ax:
-    // TL_XE=3's x3_prep keeps it, and any index xi gives is the same
-    // one); else (xi's own indexes overwrite it) found in the index. A
-    // sender admission admitted is in the index's cells (one in its stash
-    // has no cell and goes today's path).
-    let x = xe_src_rec(r);
-    let si = XAI_NONE;
-    if xi_ax == 1 {
-        si = xr_sender_idx(x);
-    } else {
-        si = xai_find(x + XR_SENDER);
-    }
-    if si >= XAD_NOIX {
-        return 0;
-    }
-    // once a step a sender: a direct-mapped table of the step and index
-    // (an index past 24 bits is read again every time)
-    if si < 16777215 {
-        let h = si & 32767;
-        let k = (xin_lstep_n << 24) | wadd(si, 1);
-        if xin_rfk[h] == k {
-            return 0;
-        }
-        xin_rfk[h] = k;
-    }
-    // its balances key: xi's record of the account holds it (XA_BKEY)
-    // once the kernel met it; else xsn_bal_fill hashes it
-    xsn_bal_fill(si, x + XR_SENDER, xin_lhd, 1, xi_bkey(si));
-    return 1;
 }
 
 // The leader: its head's timestamp (s), 0 before it has one.

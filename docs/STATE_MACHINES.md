@@ -678,14 +678,14 @@ Today's path decodes a transaction 6-7 times and hashes it once or twice. The de
 | out -> ready (head) | `xsa_requeue` (deferred, deadline cut :755, held :626, `xpp_back_all`, `xfn_back`) | L | `xsa_st == 2` |
 | out -> ready (tail) / dropped | `xsa_retry` | L | `xsa_try < XSV_TRIES` |
 | out -> given back | `xsa_give` via `xsa_fin` (finalized, gone :607) or `xsa_drop` (+`xsa_unpool`) | L | `xsa_st == 2` |
-| given back -> fin ring / free | `xsa_flush`: L's own refs freed (`xin_lfree`), A's refreshed (`xin_lref`) and sent | L | ring room |
-| fin ring -> free | `xin_fins` -> `xe_adm_fin` -> `xad_free`; with XIN_FINC the seen value is put first (`xsn_kv_put`, :1324) | A | `xad_live != 0` |
+| given back -> fin ring / free | `xsa_flush`: L's own refs freed (`xin_lfree`), A's sent (counted per shard, `xsa_sent`) | L | ring room |
+| fin ring -> free | `xin_fins` -> `xe_adm_fin` -> `xad_free`; with XIN_FINC the seen value is put first (`xsn_kv_put`, :1324) and the debit held against the sender's cell (`xsn_fin`) | A | `xad_live != 0` |
 
 - Invariants:
   - A ref < xin_alo is pooled and freed only by A, and one ≥ xin_alo only by L (`xin_lown`). This holds only through `xe_adm_part`'s disjoint stacks; `xad_free` does not check the range.
   - Each pooled ref is given back exactly once. `xad_free` silently skips a ref that is not pooled (returns 1), so a double give is invisible.
   - A ref in a live sealed-block entry stays OUT with its record unchanged until `xfn_fin` or `xfn_back`. `xe_fin_hx` reads those records' XR_HASH (#783), and `vt_fin_ovl` calls it before `xe_fin_note` (`node/voter.tl:2301, 2310`).
-  - Before A frees a ref, L refreshes its sender's balance cell (`xin_lref`), so A never drops a pending debit the cell does not show yet.
+  - When A frees a finalized ref whose block its sender's cell may not show (the cell's fill stamp, L's count of fin words sent to that shard when it read the state, is at most the word's index), A holds the debit against the cell (`xsn_fin`, `xsn_fin_off`) until a fill stamped past the word; so A never drops a pending debit the cell does not show yet. L no longer reads senders again at the flush.
   - A finalized ref's seen value is in A's seen table before its pending cell goes (`xin_fins`: A writes both, nothing in between).
 - Typed today: `XeBlock` (`xe/xe_pipe.tl:501`) types the block (selected, executed, sealed, kept), not the refs in it. The rings are `XqBatch` with `XqP`/`XqC` units.
 - Proposed explicit form: per process, peeks over the existing state tables. The existing guards (`xsa_st[r] != XSA_OUT`, `xad_live[ref] == 0`) become the peeks, so the code stays near-identical (DwPeer cost one page):
@@ -761,7 +761,7 @@ Today's path decodes a transaction 6-7 times and hashes it once or twice. The de
 | spin -> napping -> spin | `xin_aloop` | A | `xin_astep() == 0` |
 | unknown -> asked | `xsn_ask` from `xsn_bal_get`/`xsn_tok_get` | A | not asked in the last 20 ms; ring room, else dropped (`xsn_n_askd`) |
 | asked -> filled | `xin_lfill` -> `xsn_bal_fill`/`xsn_new_fill`/`xsn_tok_add` | L | at L's next intake step |
-| filled -> refreshed | `xin_lref` (before a fin), `xsn_tok_refresh` (new head) | L | once per sender per step |
+| filled -> refreshed | `xsn_refused` after a balance refusal on a cell filled before the head: asks again, the cell not known until a fill at the head, the record parked meanwhile (A); `xsn_tok_refresh` (new head) | A / L | ask: not in the last 20 ms; a refusal on a cell filled at the head stands |
 | filled -> stale | head moved XSN_BAGE past the fill | | read-side check |
 
 - Invariants:

@@ -31,8 +31,10 @@
 // general records are the consensus process's own refs (xin_lown: the top
 // XIN_GEN slots): they skip the ready ring (xsa_lpush onto the queue) and are
 // freed here when xsa_flush meets them (xin_lfree), while admission's refs
-// take both rings as above, each one's sender's balance refreshed for
-// admission before it goes back (xin_lref). A finalized ref goes back with
+// take both rings as above (each fin ring's words counted, xsa_sent: the
+// leader stamps the balance cells it fills for that shard with the count,
+// so admission knows which finalized debits a cell shows, xe_seam_node.tl
+// xsn_fin). A finalized ref goes back with
 // XIN_FINC set in its fin ring word (a dropped one without): admission's
 // process then puts its transaction's seen value in its own seen table as
 // it frees the ref (xe_in.tl xin_fins), so the leader writes no seen value
@@ -60,6 +62,13 @@ var xsa_n_lin: u64;            // the consensus process's own refs queued, freed
 var xsa_n_lout: u64;
 var xsa_tb: [u64; XSA_N];      // a flush's fin ring words (u32: ref | XIN_FINC) | shard << 32, in queue order
 var xsa_rr: u64;               // the ready ring the next step drains first (round robin over the shards)
+var xsa_sent: [u64; 8];        // fin ring words sent to each shard so far
+
+// The fin ring words sent to shard j so far (the stamp of the balance cells
+// the leader fills on that shard's asks, xe_in.tl xin_lfill1).
+@total fn xsa_nsent(j: u64) -> u64 {
+    return xsa_sent[j & 7];
+}
 
 // A held ref onto the queue's tail (XSA_READY).
 @insns(31)
@@ -83,9 +92,9 @@ fn xsa_flush() -> u64 {
         return 0;
     }
     // admission in its own process (xe_in.tl, TL_XE_ADM_PROC=1): the
-    // consensus process's own general refs freed here, not sent; each of
-    // admission's refs' senders read again first, so admission frees a
-    // pending debit only once its balance cell shows the block (xin_lref)
+    // consensus process's own general refs freed here, not sent (no
+    // sender read again: admission holds a finalized debit against its
+    // cell until a fill shows the block, xe_seam_node.tl xsn_fin)
     let k = 0;
     let i = 0;
     while i < n && i < XSA_N fuel XSA_N {
@@ -96,7 +105,6 @@ fn xsa_flush() -> u64 {
             xin_lfree(r);
             xsa_n_lout = wadd(xsa_n_lout, 1);
         } else {
-            xin_lref(r);
             xsa_tb[k & XSA_NM] = (w & 4294967295) | (xin_rsh(r) << 32);
             k = wadd(k, 1);
         }
@@ -146,6 +154,7 @@ fn xsa_flush1(sh: u64, k: u64) -> u64 {
         i = i + 1;
     }
     xq_pub(p, f, j);
+    xsa_sent[sh & 7] = wadd(xsa_sent[sh & 7], j);
     if j < c {
         xsa_back_all(sh, k, i);
     }
