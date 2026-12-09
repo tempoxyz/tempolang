@@ -477,6 +477,7 @@ var vd_m_dial: [u8; 32] = "sx_validator: dialed peer ";
 var vd_t_e: [u8; 4] = "e";
 var vd_t_dkg: [u8; 4] = "dkg";
 var vd_t_ep: [u8; 8] = "epoch";
+var vd_k_bsp: [u8; 16] = "TL_BS_PREALLOC=";
 var vd_epochlen: [u8; 16] = "epochLength";
 var vd_cur: [u8; VD_OCAP];
 @range(VD_OCAP) var vd_curn: u64;
@@ -3478,6 +3479,7 @@ fn main() -> u64 {
     sq_init();
     rv_trace = vd_verbose;
     if jpath != 0 {
+        bs_prealloc = imp_env(bufaddr(vd_k_bsp), 15, 128);
         rv_open(bufaddr(vd_jbuf), ep_strlen(bufaddr(vd_jbuf), VD_JCAP));
     }
     dk_init(sk, bufaddr(vd_mypk));

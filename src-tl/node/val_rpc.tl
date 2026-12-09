@@ -153,7 +153,11 @@ fn vr_listen(port: u64) -> u64 {
     vrh_pn = imp_env(bufaddr(vrh_k_pend), 17, 0);
     vrh_log = imp_env(bufaddr(vrh_k_log), 12, 0);
     rfr_hold_ms = imp_env(bufaddr(vr_k_holdms), 15, VR_HOLD_MS);
-    rfr_rq_us = imp_env(bufaddr(vr_k_rqus), 12, 500);
+    let rqus_def = 0;
+    if FW_XE == 1 {
+        rqus_def = 500;
+    }
+    rfr_rq_us = imp_env(bufaddr(vr_k_rqus), 12, rqus_def);
     vr_gdeep = imp_env(bufaddr(vr_k_gdeep), 15, VR_GDEEP);
     // TL_SPLITVAL: the front workers share the fd table of the process
     // that starts them, so the mempool process starts them (node/spv.tl)
@@ -662,10 +666,21 @@ fn vr_poll_until(end: u64) -> u64 {
     if FW_XE == 1 {
         xfw_drain();
     }
+    let fe = end;
+    if vr_gd_on() == 1 {
+        let own = wadd(imp_fast_us(), VR_GD_US);
+        if own > fe {
+            fe = own;
+        }
+    }
+    // front workers' staged calls first (matching vr_poll), then direct
+    // validator HTTP requests (at least one so direct calls never starve)
+    let fr = vr_fr_drain(fe);
     let k = 0;
     let more = 0;
-    // what reached the validator first (up to 16: a hand-over never waits
-    // behind the rings' admissions), then the front workers' calls
+    if fr != 0 && imp_fast_us() >= end {
+        more = 1;
+    }
     while k < 16 fuel 16 {
         if rh_serve_ready(1) == 0 {
             break;
@@ -676,18 +691,7 @@ fn vr_poll_until(end: u64) -> u64 {
             break;
         }
     }
-    let fe = end;
-    if vr_gd_on() == 1 {
-        let own = wadd(imp_fast_us(), VR_GD_US);
-        if own > fe {
-            fe = own;
-        }
-    }
-    let fr = vr_fr_drain(fe);
     let t1 = imp_fast_us();
-    if fr != 0 && t1 >= end {
-        more = 1;
-    }
     vr_rpc_us = wadd(vr_rpc_us, wsub(t1, t0));
     if fr != 0 && k == 0 {
         k = 1;

@@ -96,6 +96,8 @@ var bs_fd: u64;
 @range(549755813888) var bs_n: u64;
 var bs_size: u64;
 var bs_trunc: u64;
+var bs_prealloc: u64;       // MiB to pre-zero ahead in forked writer (0: off; validator sets TL_BS_PREALLOC)
+var bs_alloc: u64;          // file's pre-zeroed size on disk
 var bs_puts: u64;
 var bs_dsize: u64;          // bs_size at the last bs_durable fdatasync (0 at open: what the file held is synced once)
 var bs_nsyncs: u64;         // fdatasyncs bs_durable ran
@@ -164,6 +166,42 @@ fn bs_tab(k: u64, i: u64) -> u64 {
     let i = 0;
     while i < n fuel 4294967296 {
         mem_st8(dst, n, i, mem_ld8(src, n, i) & 255);
+        i = i + 1;
+    }
+    return n;
+}
+
+@span(a, n) @pre(n <= 1048576) fn bs_is_zero(a: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 131072 {
+        if n - i < 8 {
+            break;
+        }
+        if load64(a + i) != 0 {
+            return 0;
+        }
+        i = i + 8;
+    }
+    while i < n fuel 1048576 {
+        if load8(a + i) != 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+@span(a, n) @pre(n <= 1048576) fn bs_zero(a: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 131072 {
+        if n - i < 8 {
+            break;
+        }
+        store64(a + i, 0);
+        i = i + 8;
+    }
+    while i < n fuel 1048576 {
+        store8(a + i, 0);
         i = i + 1;
     }
     return n;
@@ -611,9 +649,34 @@ world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_s
             }
         }
     }
+    bs_alloc = off;
     if off < size {
-        bs_trunc = size - off;
-        bs_sys_trunc(fd, off);
+        let keep_pa = 0;
+        if bs_prealloc != 0 {
+            let zok = 1;
+            let zp = off;
+            let zc = 0;
+            while zp < size && zc < 1024 fuel 1024 {
+                let ch = size - zp;
+                if ch > 1048576 {
+                    ch = 1048576;
+                }
+                if ch > 1048576 || bs_pread(bwb, ch, zp) == 0 || bs_is_zero(bwb, ch) == 0 {
+                    zok = 0;
+                    break;
+                }
+                zp = zp + ch;
+                zc = zc + 1;
+            }
+            if zok == 1 && zp == size {
+                keep_pa = 1;
+                bs_alloc = size;
+            }
+        }
+        if keep_pa == 0 {
+            bs_trunc = size - off;
+            bs_sys_trunc(fd, off);
+        }
     }
     bs_size = off;
     // pass 2: index
@@ -1014,6 +1077,23 @@ fn bs_wsee(end: u64) -> u64 {
 // ring drained either way. Returns its exit code.
 @run fn bs_wloop(ppid: u64) -> u64 {
     let tail = bs_wcr(BS_W_TAIL);
+    let pa = bs_alloc;
+    let pa_target = 0;
+    let pa_ahead = 0;
+    let pa_low = 0;
+    let pa_z = bs_g_wbuf();
+    if bs_prealloc != 0 {
+        let mb = bs_prealloc;
+        if mb > 512 {
+            mb = 512;
+        }
+        pa_ahead = mb * 1048576;
+        pa_low = pa_ahead / 4;
+        if pa_low < 1048576 {
+            pa_low = 1048576;
+        }
+        bs_zero(pa_z, 1048576);
+    }
     let it = 0;
     while it < 1099511627776 fuel 1099511627776 {
         it = it + 1;
@@ -1024,6 +1104,38 @@ fn bs_wsee(end: u64) -> u64 {
         if hd == tail {
             if bs_wcr(BS_W_STOP) == 1 || bs_sysc(110, 0, 0) != ppid {
                 return 0;
+            }
+            if pa_ahead != 0 {
+                let we = bs_wcr(BS_W_END);
+                if pa < we {
+                    pa = we;
+                }
+                if pa_target == 0 && pa < wadd(we, pa_low) {
+                    let tgt = wadd(we, pa_ahead);
+                    if tgt > BS_FMAX {
+                        tgt = BS_FMAX;
+                    }
+                    if tgt > pa {
+                        pa_target = tgt;
+                    }
+                }
+                if pa_target > pa {
+                    let ch = pa_target - pa;
+                    if ch > 1048576 {
+                        ch = 1048576;
+                    }
+                    if ch <= 1048576 && bs_pwrite(pa_z, ch, pa) != 0 {
+                        pa = pa + ch;
+                        if pa >= pa_target {
+                            bs_sync();
+                            pa_target = 0;
+                        }
+                    } else {
+                        pa_ahead = 0;
+                        pa_target = 0;
+                    }
+                    continue;
+                }
             }
             bs_futex(BS_W_WAKE, 0, g & 4294967295);
         } else {
@@ -1081,6 +1193,9 @@ fn bs_wstart() -> u64 {
     }
     bs_wcw(BS_W_HEAD, 0);
     bs_wcw(BS_W_TAIL, 0);
+    if bs_alloc < bs_size {
+        bs_alloc = bs_size;
+    }
     bs_wcw(BS_W_END, bs_size);
     bs_wcw(BS_W_ERR, 0);
     bs_wcw(BS_W_STOP, 0);

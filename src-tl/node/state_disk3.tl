@@ -2866,8 +2866,8 @@ fn sb_store_load(path: u64) -> u64 {
     // a fresh WAL pre-written (store/v2_wal.tl v2w_prewrite; the front sets
     // TL_V2_PREWRITE=1 for v2 bundles)
     v2w_prewrite = d3_env_num(bufaddr(d3_pwk), 15, 0, 0);
-    // tests: merge every k finalized blocks (0: v2's 32)
-    v2w_config(d3_env_num(bufaddr(d3_mkk), 14, 0, 0), 0, 0);
+    // merge every k finalized blocks (256 cuts background compaction CPU during bursts; 0: v2's 32)
+    v2w_config(d3_env_num(bufaddr(d3_mkk), 14, 256, 0), 0, 0);
     // the Nonce precompile's storage as one packed run (TL_V2_NRUN >= 1):
     // its hashed owner, before the open maps the run's buffers
     let nr = d3_env_num(bufaddr(d3_nrk), 11, 1, 0);

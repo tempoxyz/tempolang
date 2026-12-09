@@ -625,9 +625,38 @@ fn spv_child(armed: PdArmed) -> u64 {
             spv_pf_off = wadd(spv_pf_off, chunk);
         } else {
             idle = wadd(idle, 1);
-            if idle < 32 {
+            if idle < 4 {
                 nd_yield();
-            } else if idle < 64 {
+            } else if vr_fr_n > 0 && fw_ring != 0 {
+                let wh = rfr_hdr(63);
+                store64(wh + 16, 1);
+                mfence();
+                let wv = load64(wh + 8);
+                let rdy = 0;
+                if load64(sc + SPV_C_GW) != load64(sc + SPV_C_GR) || load64(sc + SPV_C_MW) != load64(sc + SPV_C_MR) {
+                    rdy = 1;
+                } else {
+                    let s = 0;
+                    while s < vr_fr_n && s < FW_MAX fuel FW_MAX {
+                        let fh = rfr_hdr(s);
+                        if load64(fh) != load64(fh + 64) {
+                            rdy = 1;
+                            break;
+                        }
+                        s = s + 1;
+                    }
+                }
+                if rdy == 0 {
+                    let fns = 5000000;
+                    if idle < 16 {
+                        fns = 500000;
+                    } else if idle < 64 {
+                        fns = 2000000;
+                    }
+                    imp_px_futex(wh + 8, 0, wv & 4294967295, fns);
+                }
+                store64(wh + 16, 0);
+            } else if idle < 32 {
                 spv_nap(100);
             } else if idle < 128 {
                 spv_nap(500);

@@ -1867,6 +1867,14 @@ fn fw_xpost() -> u64 {
     let pto = fw_post_to();
     if pto != load64(h) {
         store64(h, pto);
+        if fw_ring != 0 {
+            let wh = rfr_hdr(63);
+            store64(wh + 8, wadd(load64(wh + 8), 1));
+            mfence();
+            if load64(wh + 16) != 0 {
+                imp_px_futex(wh + 8, 1, 1, 0);
+            }
+        }
     }
     fw_out(h, fw_zw());
     store64(h + 48, fw_iter);
