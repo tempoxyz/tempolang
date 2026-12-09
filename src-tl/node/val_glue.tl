@@ -726,6 +726,7 @@ fn vg_rpc_anchor() -> u64 {
 // (proposal sent, a = its transactions), v/w (verify start/end, a = the
 // result), f (finalization seen), c (committed)).
 var vg_tr_k: [u8; 16] = "TL_TRACE=";
+var vg_rxpri_k: [u8; 16] = "TL_RXPRI=";
 fn vg_tr_init() -> u64 {
     let t = imp_env(bufaddr(vg_tr_k), 9, 0);
     if t > 8 {
@@ -734,6 +735,7 @@ fn vg_tr_init() -> u64 {
     mp_tr = t;
     vd_tr = t;
     vd_es_on = imp_env(bufaddr(vd_es_k), 6, 1);
+    np_rxpri = imp_env(bufaddr(vg_rxpri_k), 9, 1);
     vg_pace_on = imp_env(bufaddr(vg_pace_k), 12, 1);
     vd_rx3_on = imp_env(bufaddr(vd_rx3_k), 7, 0);
     vg_ew_ms = imp_env(bufaddr(vg_ew_k), 14, 0);
@@ -4994,6 +4996,34 @@ unitless vg_sl_view "a View kept plain: node_propose's view, as consensus passes
 unitless vg_sl_note.view "a View kept plain: node_propose's";
 unitless vg_sl_take.view "a View kept plain: node_propose's";
 
+// TL_VLEAD (read once; default 1: on; TL_VLEAD=0 turns it off): the
+// same shortcut for a block this validator verified. Once view v's block n
+// verifies here and this validator is known to lead view v + 1 (its early
+// seed), node_idle builds n + 1 on n at once and holds it, as above,
+// instead of waiting for n's notarization to enter v + 1 first: the
+// proposal of v + 1 on parent n answers with the held block, and one on
+// any other parent drops it.
+var vg_vlk: [u8; 16] = "TL_VLEAD=";
+machine VgVlOn {
+    Unread, Off = 1, On = 2;
+    * -> Unread;
+    * -> Off;
+    * -> On;
+}
+var vg_vl: VgVlOn;
+fn vg_vl_on() -> u64 {
+    if vg_vl == VgVlOn.Unread {
+        vg_vl = VgVlOn.Off;
+        if imp_env(bufaddr(vg_vlk), 9, 1) >= 1 {
+            vg_vl = VgVlOn.On;
+        }
+    }
+    if vg_vl == VgVlOn.On {
+        return 1;
+    }
+    return 0;
+}
+
 fn vg_sl_on() -> u64 {
     if vg_sl == VgSlOn.Unread {
         vg_sl = VgSlOn.Off;
@@ -6861,7 +6891,9 @@ fn vg_wait_noted() -> u64 {
     if r == 1 {
         vg_ver_ok = wadd(vg_ver_ok, 1);
         vd_ver_ok = wadd(vd_ver_ok, 1);
-        vg_spec_want(digest, sx_hook_view);
+        if vg_spec_want(digest, sx_hook_view) == 0 && vg_vl_on() == 1 {
+            vg_sl_note(digest, sx_hook_view, sx_hook_epoch);   // TL_VLEAD
+        }
         vg_nv(5, q);
     } else if r == 0 {
         vg_ver_bad = wadd(vg_ver_bad, 1);

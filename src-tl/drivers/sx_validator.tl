@@ -405,6 +405,12 @@ fn vd_lu_add(i: u64, d: u64) -> u64 {
     if i < VD_LU {
         vd_lu[i] = wadd(vd_lu[i], d);
     }
+    if vd_tr != 0 && d > 3000 && i != 16 && i != 20 {
+        put('T'); put('L'); put(' ');
+        put_num(i); put(' ');
+        put_num(d); put(' ');
+        put_num(sk_now_us()); put(10);
+    }
     return 0;
 }
 var vd_ch4: u64;
@@ -1272,7 +1278,7 @@ const VD_ES_TAG = 0xf8;
 const VD_ES_LEN = 66;
 var vd_es_v: u64;               // the view (+ 1) whose partial went out
 var vd_es_e: u64;               // its epoch
-var vd_es_buf: [u8; 66];
+var vd_es_buf: [u8; 96];
 var vd_es_rm: [u8; 64];
 var vd_es_out: u64;             // early partials sent
 var vd_es_got: u64;             // received from peers
@@ -1324,7 +1330,17 @@ fn vd_es_send() -> u64 {
         return 0;
     }
     let skip = U64_ALL ^ tl;
-    let c = np_bcast_skip(6, 0, b, VD_ES_LEN, skip);
+    let c = 0;
+    if vd_tr != 0 {
+        // timed (scripts/netbench/esq.py): send us at 69, the sender's
+        // seal us at 77 and queued bytes at 85
+        store64(b + 69, sk_now_us());
+        store64(b + 77, 0);
+        store64(b + 85, 0);
+        c = np_bcast_skip(6, 0, bufaddr(vd_es_buf), 93, skip);
+    } else {
+        c = np_bcast_skip(6, 0, b, VD_ES_LEN, skip);
+    }
     if vd_es_on == 5 {
         c = wadd(c, np_bcast_skip(6, 0, b, VD_ES_LEN, skip));
         store64(b + 10, wadd(v, 3 * PS_W));
@@ -1335,6 +1351,23 @@ fn vd_es_send() -> u64 {
 
 // A peer's early partial (m, mn: one channel 6 message with VD_ES_TAG).
 @span(m, mn) fn vd_es_in(now: u64, m: u64, mn: u64) -> u64 {
+    if mn == 93 {
+        let hn = sk_now_us();
+        put('T'); put('Q'); put(' ');
+        put_num(np_from); put(' ');
+        put_num(load64(m + 10)); put(' ');
+        put_num(load64(m + 69)); put(' ');
+        put_num(load64(m + 77)); put(' ');
+        put_num(load64(m + 85)); put(' ');
+        put_num(np_rxa_first); put(' ');
+        put_num(np_rxa_done); put(' ');
+        put_num(hn); put(10);
+        return vd_es_in0(now, mem_sl(m, mn, 0, VD_ES_LEN), VD_ES_LEN);
+    }
+    return vd_es_in0(now, m, mn);
+}
+
+@span(m, mn) fn vd_es_in0(now: u64, m: u64, mn: u64) -> u64 {
     if mn != VD_ES_LEN || np_from >= 16 || vd_faulty[np_from] == 1 || load64(m + 2) != vd_epoch {
         return 0;
     }
