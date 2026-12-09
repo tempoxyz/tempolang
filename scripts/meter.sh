@@ -170,7 +170,9 @@ mc_plugin() {
         k=
     fi
     if METER_DIR=$T TL0C=$tlc sh "$2" 9>&- > "$T/m.$1" 2> "$T/m.$1.err"; then echo 0 > "$T/m.$1.rc"; else echo $? > "$T/m.$1.rc"; fi
-    if [ -n "$k" ] && [ "$(cat "$T/m.$1.rc")" = 0 ] && mkdir -p "$mc_dir" 2> /dev/null; then
+    # kept only with its meter line: a run whose output was lost (rc 0, no
+    # line) is not replayed from the cache by every later run
+    if [ -n "$k" ] && [ "$(cat "$T/m.$1.rc")" = 0 ] && grep -Eq '^meter [a-z0-9_]+ [0-9]+ ' "$T/m.$1" && mkdir -p "$mc_dir" 2> /dev/null; then
         w=$(mktemp -d "$mc_dir/.w.XXXXXX") || return 0
         cp "$T/m.$1" "$w/out"; cp "$T/m.$1.err" "$w/err"; cp "$T/m.$1.rc" "$w/rc"
         mv "$w" "$mc_dir/$k" 2> /dev/null || rm -rf "$w"
