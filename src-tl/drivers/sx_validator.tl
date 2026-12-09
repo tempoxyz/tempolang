@@ -1180,6 +1180,16 @@ var vd_seed_bad: u64;
     if s1 != SX_W * SX_NI && sv_leader[s1] != 0 {
         return 0;
     }
+    // a verified certificate of the view already carries its seed (the
+    // voter's own vote makes the certificate first, vd_flush): no second
+    // recovery or pairing
+    let q0 = pq_head % PQ_N;
+    if cct_seed_of(view, mem_sl(bufaddr(pq_buf), 768, 48 * q0, 48)) == 1 {
+        pq_view[q0] = view;
+        pq_head = wadd(pq_head, 1);
+        vd_seeds = wadd(vd_seeds, 1);
+        return 1;
+    }
     let k = 0;
     let i = 0;
     while i < 16 && k < cws_t fuel 16 {
@@ -1391,8 +1401,8 @@ fn vd_flush() -> u64 {
         let k = cws_vote(bufaddr(vd_vbuf), kind, vd_epoch, sx_ob_view[o], sx_ob_parent[o], mem_sl(sx_ob_dig_m(), SX_OBN, 32 * o, 32), vd_me);
         if k != 0 && k <= 256 {
             np_bcast(0, vd_epoch, bufaddr(vd_vbuf), k);
-            ps_add(sx_now[0], sx_ob_view[o], vd_me, mem_sl(cws_m(), 256, 176, 48));
             cct_vote(bufaddr(vd_vbuf), k);
+            ps_add(sx_now[0], sx_ob_view[o], vd_me, mem_sl(cws_m(), 256, 176, 48));
             vd_sent[kind] = wadd(vd_sent[kind], 1);
             put('V');
             put(' ');

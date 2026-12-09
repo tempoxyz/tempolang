@@ -130,6 +130,18 @@ fn cct_inc(x: u64) -> u64 {
     if cct_seed == 0 { rt_fatal(70); exit(70); }
     return cct_seed;
 }
+// View v's seed signature into out (48 bytes) when a verified certificate
+// of v carried it (cwv_cert checks the seed with the vote signature); 0
+// otherwise. The seed is a threshold signature, unique, so it is the seed
+// any t valid partials recover.
+@span(out, 48) fn cct_seed_of(v: View, out: u64) -> u64 {
+    let e = v % CT_W;
+    if cct_t == 0 || cct_view[e] != v || cct_seedok[e] != 1 {
+        return 0;
+    }
+    cct_cpy(out, cw_win(cct_seedp(), CT_SEEDN, 48 * e, 48), 48);
+    return 1;
+}
 @span(return, 256) fn cct_outp() -> u64 {
     if cct_out == 0 { rt_fatal(70); exit(70); }
     return cct_out;
