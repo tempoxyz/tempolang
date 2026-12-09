@@ -344,7 +344,8 @@ fn nb_xf_start(feed: u64) -> u64 {
 }
 
 // In the loop: waits while nothing is ready and the feeder runs; then the
-// transactions left (0: all finalized or dropped).
+// transactions no block has taken yet (0: the loop ends, as the default
+// node's does with its mempool empty: xsv_xf_todo).
 fn nb_xf_wait() -> u64 {
     if nbf_feed != 0 {
         xsv_xf_lim = wadd(xsv_xf_lim, nbf_feed);
@@ -357,11 +358,11 @@ fn nb_xf_wait() -> u64 {
         }
         rcw_nap(10000);
     }
-    return xsv_xf_left();
+    return xsv_xf_todo();
 }
 
 fn nb_xf_left() -> u64 {
-    return xsv_xf_left();
+    return xsv_xf_todo();
 }
 
 // The input window's mapping: shared with TL_NB_XFEED=1 (the feeder forks

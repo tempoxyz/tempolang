@@ -1049,20 +1049,19 @@ fn xsv_xf_any() -> u64 {
     return 0;
 }
 
-// L: input transactions not yet finalized or dropped (1 at least while the
-// feeder runs).
-fn xsv_xf_left() -> u64 {
+// L: input transactions no block has taken yet (published and not taken,
+// or queued; 1 at least while the feeder runs): 0 ends the bench's loop as
+// an empty mempool ends the default node's (the last block's refs, still
+// out until a next proposal's finalization poll, need no block of their own).
+fn xsv_xf_todo() -> u64 {
     if xsv_xf != 1 {
         return 0;
     }
-    let out = wsub(xsv_xf_w(0), xsv_xfp);
-    if xsv_xf_w(16) == 0 {
-        if out == 0 {
-            return 1;
-        }
-        return out;
+    let n = wadd(wsub(xsv_xf_w(0), xsv_xlt), wsub(xsv_qt, xsv_qh));
+    if xsv_xf_w(16) == 0 && n == 0 {
+        return 1;
     }
-    return wsub(wsub(xsv_xf_w(24), xsv_xf_w(8)), xsv_xfp);
+    return n;
 }
 
 // Feeder: the ready refs written so far, published.
