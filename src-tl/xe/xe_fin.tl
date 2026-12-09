@@ -412,6 +412,7 @@ fn xfw_start() -> u64 {
 // until then.
 fn xfw_child(pp: u64) -> u64 {
     xo_pdeath(pp);
+    ly_child();          // off the pinned leader's core (lib/layout.tl)
     // its own page tables over the rings (a fork copies none of a shared
     // mapping's): no fault in its loop
     xo_populate(xfw_jrg(), XFW_RN);
