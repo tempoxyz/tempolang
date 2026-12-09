@@ -157,6 +157,10 @@ def read_store(path, checksum):
     while off + BS_HDR <= len(data):
         magic, cl, bl, _z, h = struct.unpack_from('<IIIIQ', data, off)
         if magic != BS_MAGIC:
+            if not any(data[off:off + BS_HDR]):
+                # the writer's pre-zeroed space (TL_BS_PREALLOC) past the last record
+                print('rr_blocks: store: %d pre-zeroed bytes past the last record ignored' % (len(data) - off), file=sys.stderr)
+                break
             raise ValueError('store: bad magic at offset %d' % off)
         end = off + BS_HDR + cl + bl
         if end > len(data):

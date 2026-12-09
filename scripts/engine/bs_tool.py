@@ -82,6 +82,8 @@ def records(d):
     while off + 64 <= len(d):
         magic, cl, bl, _z, h = struct.unpack_from('<IIIIQ', d, off)
         if magic != 1396855892:
+            if not any(d[off:off + 64]):
+                return  # the writer's pre-zeroed space (TL_BS_PREALLOC) past the last record
             sys.exit('bs_tool: no record at byte %d' % off)
         yield off, cl, bl, h
         off += 64 + cl + bl
