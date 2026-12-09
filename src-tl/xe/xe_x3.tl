@@ -2378,6 +2378,30 @@ fn x3_spf_old(i: u64, h: u64, nm: u64) -> u64 {
     return x3_spf_tok(i, h, nm, 1, 1);
 }
 
+// x3_put_nonce's slot hashes: each new seen entry and empty ring slot
+// hashed once, at its stage-0 prefetch (x3_spf_new), and the hash kept by
+// position mod X3_HVN for its stage-1 prefetch and its write
+// (xe_nst.tl xn_shv): the pass and position + 1 it is for (x3_hv_t, an
+// entry of another pass or position is not taken), the NonceManager's
+// record it was made under (x3_hv_a: 0 none, the write then hashes), the
+// seen entry's and the ring slot's hashes (x3_hv_s, x3_hv_r: the ring's 0
+// when its slot has a record handle, which the write takes instead).
+const X3_HVN = 64;                 // > X3_PFD: a position's entry outlives its write
+var x3_hv_g: u64;                  // the pass (x3_put_nonce_at's call)
+var x3_hv_t: [u64; 64];
+var x3_hv_a: [u64; 64];
+var x3_hv_s: [u64; 64];
+var x3_hv_r: [u64; 64];
+
+// Position p's entry index when the entry is this pass's for p, else X3_HVN.
+@total fn x3_hv_at(p: u64) -> u64 {
+    let j = p & (X3_HVN - 1);
+    if x3_hv_t[j] != wadd(wmul(x3_hv_g, 1048576), wadd(p, 1)) || x3_hv_a[j] == 0 {
+        return X3_HVN;
+    }
+    return j;
+}
+
 // x3_put_nonce's new seen entries and ring slots.
 fn x3_spf_new(i: u64, h: u64, nm: u64) -> u64 {
     let c = wadd(i, X3_PFK);
@@ -2388,18 +2412,45 @@ fn x3_spf_new(i: u64, h: u64, nm: u64) -> u64 {
     }
     let a = wadd(i, X3_PFD);
     if a < h && a < PR_MAXTX {
-        xn_spf(nm, x3_rec(a) + XR_SEEN, 0);
+        let j = a & (X3_HVN - 1);
+        let ac = xn_sha(nm);
+        x3_hv_t[j] = wadd(wmul(x3_hv_g, 1048576), wadd(a, 1));
+        x3_hv_a[j] = ac;
+        x3_hv_r[j] = 0;
+        if ac != 0 {
+            let hs = xn_shv(ac, x3_rec(a) + XR_SEEN);
+            x3_hv_s[j] = hs;
+            xn_spfh(hs, 0, 1);
+        } else {
+            x3_hv_s[j] = 0;
+            xn_spf(nm, x3_rec(a) + XR_SEEN, 0);
+        }
         let pa = load64(x3_tsp(a) + X3_TPOS);
         if pa < XE_RN {
-            x3_spf_h(x3_hdl(pa), nm, x3_tsp(a) + X3_TRK, 0, 1);
+            if ac != 0 && load64(x3_hdl(pa)) == 0 {
+                let hr = xn_shv(ac, x3_tsp(a) + X3_TRK);
+                x3_hv_r[j] = hr;
+                xn_spfh(hr, 0, 0);
+            } else {
+                x3_spf_h(x3_hdl(pa), nm, x3_tsp(a) + X3_TRK, 0, 1);
+            }
         }
     }
     let b = wadd(i, X3_PFD / 2);
     if b < h && b < PR_MAXTX {
-        xn_spf(nm, x3_rec(b) + XR_SEEN, 1);
+        let jb = x3_hv_at(b);
+        if jb < X3_HVN {
+            xn_spfh(x3_hv_s[jb], 1, 1);
+        } else {
+            xn_spf(nm, x3_rec(b) + XR_SEEN, 1);
+        }
         let pb = load64(x3_tsp(b) + X3_TPOS);
         if pb < XE_RN {
-            x3_spf_h(x3_hdl(pb), nm, x3_tsp(b) + X3_TRK, 1, 1);
+            if jb < X3_HVN && x3_hv_r[jb] != 0 && load64(x3_hdl(pb)) == 0 {
+                xn_spfh(x3_hv_r[jb], 1, 0);
+            } else {
+                x3_spf_h(x3_hdl(pb), nm, x3_tsp(b) + X3_TRK, 1, 1);
+            }
         }
     }
     return 0;
@@ -3734,6 +3785,8 @@ fn x3_r3_tick(n: u64) -> u64 {
         }
         i = i + 1;
     }
+    // a new pass: no hash kept from an earlier one is taken (x3_hv_at)
+    x3_hv_g = wadd(x3_hv_g, 1) & 0xFFFFFFFFFFF;
     let i2 = h0;
     while i2 < h fuel PR_MAXTX {
         x3_spf_new(i2, h, nm);
@@ -3746,12 +3799,16 @@ fn x3_r3_tick(n: u64) -> u64 {
         }
         let hd = x3_hdl(p2);
         hd_u64_32(v, load64(r + XR_VB));
-        let ws = 0;
-        if load64(x2 + X3_TCF) == 1 {
-            ws = xn_wr_hz(nm, r + XR_SEEN, x2 + X3_TSTR, v);
-        } else {
-            ws = xn_wr_h(nm, r + XR_SEEN, x2 + X3_TSTR, v);
+        let j2 = x3_hv_at(i2);
+        let ha = 0;
+        let hs = 0;
+        let hr = 0;
+        if j2 < X3_HVN {
+            ha = x3_hv_a[j2];
+            hs = x3_hv_s[j2];
+            hr = x3_hv_r[j2];
         }
+        let ws = xn_wr_hv(nm, r + XR_SEEN, x2 + X3_TSTR, v, load64(x2 + X3_TCF) & 1, ha, hs);
         if ws == 0 {
             rt_fatal(99);
             return 0;
@@ -3759,7 +3816,10 @@ fn x3_r3_tick(n: u64) -> u64 {
         store64(hd + 8, ws);
         let wr = 0;
         if load64(x2 + X3_TFL) == 0 {
-            wr = xn_wr_hz(nm, x2 + X3_TRK, x2 + X3_TRTR, r + XR_REPLAY);
+            if hr == 0 {
+                ha = 0;
+            }
+            wr = xn_wr_hv(nm, x2 + X3_TRK, x2 + X3_TRTR, r + XR_REPLAY, 1, ha, hr);
         } else {
             wr = xn_ring_wr(p2, nm, x2 + X3_TRK, load64(hd), r + XR_REPLAY);
         }

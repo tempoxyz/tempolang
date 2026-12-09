@@ -106,6 +106,38 @@ var xn_lrec: u64;
     return xn_wr_h(a20, k32, t32, v32);
 }
 
+// x3_put_nonce's slot hashes (xe_x3.tl x3_hv_*: each new seen entry and
+// empty ring slot hashed once, at its first prefetch, the hash kept for
+// its second prefetch and its write): xn_sha the record of account a20
+// that slots hash under (0 for none: every hash is then 0 and the write
+// hashes the slot itself), xn_shv slot k32's hash under it
+// (store/state.tl st_shv), xn_spfh xn_spf (ov 1) or xn_spfb (ov 0) of the
+// slot with hash hv, xn_wr_hv xn_wr_h (z 0) or xn_wr_hz (z 1) given the
+// hash and the record ha it was made under (checked by the state, which
+// hashes again when ha is not a20's record). Hints only: a wrong ha costs
+// a hash, never a wrong slot.
+@span(a20, 20) fn xn_sha(a20: u64) -> u64 {
+    return bk_state_sacct(a20);
+}
+
+@total @span(k32, 32) fn xn_shv(a: u64, k32: u64) -> u64 {
+    if a == 0 {
+        return 0;
+    }
+    return bk_state_shv(a, k32);
+}
+
+fn xn_spfh(hv: u64, stage: u64, ov: u64) -> u64 {
+    return bk_state_sprefetch_h(hv, stage, ov);
+}
+
+@span(a20, 20, k32, 32, t32, 32, v32, 32) fn xn_wr_hv(a20: u64, k32: u64, t32: u64, v32: u64, z: u64, ha: u64, hv: u64) -> u64 {
+    if bk_state_sstore_hv(a20, k32, v32, t32, ha, hv) != IfRes.Ok {
+        return 0;
+    }
+    return if_rec;
+}
+
 // A cache prefetch ahead of a read or write of slot k32 of a20 (stage 0
 // the slots table's cell, 1 the record it names: store/state.tl
 // bk_state_sprefetch), and of a record handle h's record (xn_hpf), for
