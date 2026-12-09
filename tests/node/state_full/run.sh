@@ -136,6 +136,17 @@ for seed in 4 5 6; do
     echo "presto_genesis inline seed $seed: exit $rc, $(grep -v '^state_full' "$OUT/dlog" | head -n 3 | tr '\n' ' ')"; fail=1
   fi
 done
+# A commit with an overlay open (the defer round reopens the parent after an
+# abort) that keeps the overlays past it applied (ovl_keeps): the head must
+# still settle, so the open ends there (seed 5 gave M H 124, 244 and 452
+# with the r3 engine on or off before ovl_commit closed it).
+for cfg in TL_FULL_R3=0 TL_FULL_R3=1; do
+  rc=0
+  env $cfg "$OUT/sf" 500 5 0 50 1 < "$OUT/presto_genesis.txt" > "$OUT/dlog" 2>&1 || rc=$?
+  if [ $rc = 0 ] && grep -q 'mismatches=0 ' "$OUT/dlog"; then :; else
+    echo "presto_genesis lazy-commit seed 5 $cfg: exit $rc, $(grep -v '^state_full' "$OUT/dlog" | head -n 3 | tr '\n' ' ')"; fail=1
+  fi
+done
 # proofs from r3's workers against the tries' walks (argument 7)
 for v in presto_genesis moderato_genesis; do
   cfgs='TL_FULL_R3=1|TL_FULL_R3=1 TL_FULL_R3_W=4|TL_FULL_R3=1 TL_FULL_R3_MAXMB=1|TL_FULL_R3=1 TL_FULL_R3_W=1 TL_FULL_R3_FLUSH=3|TL_FULL_R3=1 TL_FULL_R3_DROP=1|TL_FULL_R3=1 TL_FULL_R3_DROP=1 TL_FULL_R3_MAXMB=1'

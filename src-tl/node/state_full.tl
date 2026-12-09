@@ -1080,6 +1080,7 @@ fn sf_under(i: u64, x: u64) -> u64 {
     // (sf_lazy, as ovl_home_lazy), so the next build on them puts nothing
     // back; else the tables go to x
     let j = sf_onpath(x);
+
     if j == 0 {
         sf_position(x);
         j = sf_depth;
@@ -1142,6 +1143,11 @@ fn sf_under(i: u64, x: u64) -> u64 {
     }
     sf_depth = r;
     if r > 0 {
+        // a lazy head is one with no overlay open (ovl_settle positions
+        // only then): an ovl_open before the commit ends here, as
+        // ovl_home_lazy ends it, else the head never settles and its
+        // readers see the kept overlays' values (state_full seed 5, defer)
+        sf_open = SfOpen.Closed;
         sf_lazy_set(1);
         sf_n_lazy = wadd(sf_n_lazy, 1);
     }
