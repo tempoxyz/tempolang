@@ -1,5 +1,5 @@
 // xe_fin.tl: finalization's per-transaction work off the leader, prefix
-// xfw_ (TL_XE_FIN_W=1 in a STATE_FILES=xe validator; default off). Each
+// xfw_ (a STATE_FILES=xe validator; default on, TL_XE_FIN_W=0 off). Each
 // block the voter commits goes to the JSON-RPC's store (node/val_rpc.tl
 // vt_committed -> node/rpc.tl rpc_after_block): the block decoded, its
 // transactions' hashes copied (or hashed), its receipt fields, sender and
@@ -354,7 +354,7 @@ fn xfw_start() -> u64 {
     if xfw_on != XfwRole.Off || vr_on == 0 || spv_role != SpvRole.Off || rpc_on == RpcOn.Off {
         return 0;
     }
-    if imp_env(bufaddr(xfw_k), 12, 0) != 1 || lz_n > LZ_DCAP {
+    if imp_env(bufaddr(xfw_k), 12, 1) != 1 || lz_n > LZ_DCAP {
         return 0;
     }
     if imp_env(bufaddr(xfw_kx), 6, 0) == 4 {

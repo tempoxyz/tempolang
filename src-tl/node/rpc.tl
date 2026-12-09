@@ -241,7 +241,7 @@ const RS_CG_DIV = 16;
     if ly_mib() != 0 && ly_cg == 1 {
             cg = ly_mem;
         }
-        if FW_XE == 1 && imp_env(bufaddr(rpc_k_finw), 12, 0) == 1 {
+        if FW_XE == 1 && imp_env(bufaddr(rpc_k_finw), 12, 1) == 1 {
             // xe's finalize stage evicts a floor ahead of its writes (src-tl/
             // xe/xe_fin.tl XFS_GDIV: a ring keeps 7/8 of its bytes), so the
             // promise is sized for 8/7 of the rate, before the memory.max
@@ -280,7 +280,7 @@ const RS_CG_DIV = 16;
         // again MAP_SHARED in place from files beside the ring's, untouched
         // yet, for xe's finalize stage (src-tl/xe/xe_fin.tl xfs_shfile: the
         // filer files the store alone)
-        if imp_env(bufaddr(rpc_k_finw), 12, 0) == 1 {
+        if imp_env(bufaddr(rpc_k_finw), 12, 1) == 1 {
             xfs_lcap();
             xfs_shfile(rs_ht_key, RS_HTB, 0);
             xfs_shfile(rs_ht_num, RS_HTB, 1);
@@ -309,7 +309,7 @@ const RS_CG_DIV = 16;
     // the dictionary, its index and the staged lists are shared with the
     // encoder process when the ring is the file's (lzw_want, lzw_start).
     let fwr = 0;
-    if FW_XE == 1 && imp_env(bufaddr(rpc_k_finw), 12, 0) == 1 {
+    if FW_XE == 1 && imp_env(bufaddr(rpc_k_finw), 12, 1) == 1 {
         fwr = 1;
     }
     let lsh = 0;
