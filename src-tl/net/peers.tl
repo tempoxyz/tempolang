@@ -1735,6 +1735,20 @@ fn np_xdrain() -> u64 {
     if np_nq == 1 {
         return nq_bcast(ch, epoch, msg, n, skip);
     }
+    // no member to send to (a lone validator, or all skipped): no frame.
+    // A lone leader's own 8 MiB block was framed (copied) for nobody, on
+    // the leader's thread between its proposal and its votes.
+    let any = 0;
+    let j = 0;
+    while j < np_n && any == 0 fuel NP_MAX {
+        if j != np_me && (j >= 64 || ((skip >> j) & 1) == 0) {
+            any = 1;
+        }
+        j = j + 1;
+    }
+    if any == 0 {
+        return 0;
+    }
     let tf = 0;
     if np_pf_on == 1 {
         tf = sk_now_us();
