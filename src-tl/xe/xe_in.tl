@@ -192,8 +192,7 @@ var xin_fwv: [u64; 65536];
 var xin_lfin: u64;             // the leader: its own general refs freed (with 3)
 var xin_lstep_n: u64;          // its steps
 var xin_lhd: u64;              // the head number it last published
-var xin_rfk: [u64; 4096];      // its refreshes this step: account idx + 1, step
-var xin_rfs: [u64; 4096];
+var xin_rfk: [u64; 32768];     // its refreshes this step: step << 24 | account idx + 1
 var xin_tmp4: [u8; 8];
 var xin_tmp16: [u8; 16];
 var xin_fma: [u8; 24];         // the fee manager's address (0xfeec, 18 zero bytes)
@@ -3042,12 +3041,16 @@ fn xin_lref(r: u64) -> u64 {
     if si >= XAD_NOIX {
         return 0;
     }
-    let h = si & 4095;
-    if xin_rfk[h] == wadd(si, 1) && xin_rfs[h] == xin_lstep_n {
-        return 0;
+    // once a step a sender: a direct-mapped table of the step and index
+    // (an index past 24 bits is read again every time)
+    if si < 16777215 {
+        let h = si & 32767;
+        let k = (xin_lstep_n << 24) | wadd(si, 1);
+        if xin_rfk[h] == k {
+            return 0;
+        }
+        xin_rfk[h] = k;
     }
-    xin_rfk[h] = wadd(si, 1);
-    xin_rfs[h] = xin_lstep_n;
     // its balances key: xi's record of the account holds it (XA_BKEY)
     // once the kernel met it; else xsn_bal_fill hashes it
     xsn_bal_fill(si, x + XR_SENDER, xin_lhd, 1, xi_bkey(si));
