@@ -20,6 +20,10 @@ With `VERIFY=1` it then prints `VERIFIED Rust tempo replayed N of N blocks`, or
 
 ## What runs
 
+This is one validator with no peers: no consensus runs over a network, so the
+number is single-node execution and sealing, not network throughput. Four
+validators on one box reach about 80k tx/s today (after f2aeae6).
+
 - One xe validator (`tempolang@mem`, the same-leader shortcut TL_SLEAD on by default)
   on CPUs 0-23, MEM_CAP=64G, with /data on tmpfs.
 - txgen on the same box over loopback (CPUs 24-95,120-191, 8 pipes, 600 accounts),
