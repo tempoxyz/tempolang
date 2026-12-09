@@ -10,8 +10,11 @@
 @deterministic;
 
 const V2D_EINTR = 18446744073709551612;   // -4
+const V2D_PACE_CHUNK = 33554432;          // 32 MiB writeback window during merges
 
 var v2d_fd: u64;
+var v2d_pace_on: u64;
+var v2d_pace_dirty: u64;
 // The datadir file: closed, or open from v2d_open_fd until v2d_close or
 // v2d_drop_fd. v2d_open runs v2d_open_fd only while it is closed, but from
 // inside its path loop, whose calls store the place, so the open's store
@@ -204,6 +207,12 @@ fn v2d_grow(size: u64) -> u64 {
     return syscall6(17, v2d_fd, dst, n, off, 0, 0);
 }
 
+@total fn v2d_pace_set(on: u64) -> u64 {
+    v2d_pace_on = on;
+    v2d_pace_dirty = 0;
+    return 0;
+}
+
 @total @span(src, n) fn v2d_pwrite1(src: u64, n: u64, off: Off) -> u64 {
     return syscall6(18, v2d_fd, src, n, off, 0, 0);
 }
@@ -246,6 +255,15 @@ fn v2d_grow(size: u64) -> u64 {
     }
     if k != n {
         return 1;
+    }
+    if v2d_pace_on != 0 {
+        v2d_pace_dirty = wadd(v2d_pace_dirty, n);
+        if v2d_pace_dirty >= V2D_PACE_CHUNK {
+            v2d_pace_dirty = 0;
+            if v2d_sync() != 0 {
+                return 1;
+            }
+        }
     }
     return 0;
 }

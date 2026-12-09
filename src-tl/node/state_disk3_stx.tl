@@ -911,6 +911,7 @@ fn d3x_advance() -> u64 {
         return 0;
     }
     let d = d3x_cr(D3X_DONE);
+    d3x_sxt0 = 0;
     d3x_vadopt = v2e_adoptions();
     sd2r_advance();
     d3x_v = d;

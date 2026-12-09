@@ -55,6 +55,10 @@ fn v2d_grow(size: u64) -> u64 {
     return 0;
 }
 
+@total fn v2d_pace_set(on: u64) -> u64 {
+    return 0;
+}
+
 @total fn v2d_sync() -> u64 {
     sd_fsync();
     return 0;

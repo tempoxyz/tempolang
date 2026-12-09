@@ -141,13 +141,18 @@ fn v2m_cancel(p: Planned) -> u64 {
 // The batch as pages, TT pages, index chunks and the meta chain (not yet
 // durable).
 fn v2m_write(p: Planned) -> Written {
+    if v2w_canary != 4 && v2_canary != 1 {
+        v2d_pace_set(1);
+    }
     let rc = v2_commit_data(v2g_mk);
     if rc != 0 {
+        v2d_pace_set(0);
         v2m_rc = rc;
         return 0;
     }
     v2_meta_build();
     v2_meta_write();
+    v2d_pace_set(0);
     return 1;
 }
 

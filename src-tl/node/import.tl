@@ -5271,6 +5271,8 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
         if wmul(ns, 100) > wmul(nx, imp_px_hotp) {
             imp_px_xone = 1;
         }
+    } else {
+        imp_px_xone = 0;
     }
     return 0;
 }

@@ -66,6 +66,7 @@ var sd2r_ns_radv: u64;
 // The view moved to the node's newest: exit 98 when it cannot be.
 fn sd2r_advance() -> u64 {
     let t0 = r3s_now();
+    sd2r_sxt0 = 0;
     sd2r_adopt = v2e_adoptions();
     if v2e_advance(sd2r_slot_id) != 0 {
         exit(98);

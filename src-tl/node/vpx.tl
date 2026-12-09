@@ -465,11 +465,14 @@ fn vpx_idle() -> u64 {
     if hot == 1 {
         // the workers' state mirror costs the committer page faults on
         // every commit: stop them, and start them again only after 8
-        // blocks in a row that are not hot
-        if vpx_on == 1 {
-            vpx_stop();
+        // blocks in a row that are not hot (d3p has no state mirror, so
+        // keeping its workers warm avoids killing and re-forking them)
+        if d3p == 0 {
+            if vpx_on == 1 {
+                vpx_stop();
+            }
+            vpx_cool = 8;
         }
-        vpx_cool = 8;
         return 0;                // one chain: run serially (node/import.tl)
     }
     if vpx_cool > 0 {
