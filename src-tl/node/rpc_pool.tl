@@ -2869,6 +2869,8 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
     // transaction's only from a front worker, and only for a primitive
     // secp256k1 signature: sighash.tl tx_direct_secp), else recovered here
     // (a keychain one's key id); a sender found here goes to the cache
+    af_hkc = 0;
+    af_hfp = 0;
     let rc = 99;
     if TxType(pool_o(pl_t)) != TxType.Tempo {
         rc = pl_sc_take(h, bufaddr(pl_from20));
@@ -2878,7 +2880,7 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
             rc = pl_claim_take(h, bufaddr(pl_from20));
         }
     }
-    if rc == 99 && tx_direct_secp(pl_t) == 1 {
+    if rc == 99 {
         rc = pl_rec_take(h, bufaddr(pl_from20));
         if rc == IfRes.Ok {
             pl_sc_note(pl_t, h, bufaddr(pl_from20));
@@ -2887,22 +2889,35 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
     if rc == 99 {
         rc = recover_sender(pl_t, bufaddr(pl_from20));
         if rc == IfRes.Ok {
+            if TxType(pool_o(pl_t)) == TxType.Tempo && sg_user != 0 && sh_buf != 0 {
+                af_hkc = 1;
+                mem_copy(bufaddr(af_hkc20), mem_sl(sh_buf, 128, 64, 20), 20);
+            }
             pl_sc_note(pl_t, h, bufaddr(pl_from20));
         }
     }
     if rc != IfRes.Ok {
+        af_hkc = 0;
+        af_hfp = 0;
         return rs_refuse(32000, pm_sig, 40);
     }
     if rpc_acct_known(bufaddr(pl_from20)) == 0 {
+        af_hkc = 0;
+        af_hfp = 0;
         return rs_refuse(32000, pm_nostate, 24);
     }
     // a lane this pool dropped a nonce of: refused before its execution
     pl_fields(pl_t);
     if pl_shed_new() == 1 && pl_find_slot(bufaddr(pl_from20)) == PL_NONE {
+        af_hkc = 0;
+        af_hfp = 0;
         pl_n_shed = wadd(pl_n_shed, 1);
         return rs_refuse(32003, pm_shed, 64);
     }
-    if pl_validate(n) != 0 {
+    let vr = pl_validate(n);
+    af_hkc = 0;
+    af_hfp = 0;
+    if vr != 0 {
         rs_pool_release();
         return 1;
     }

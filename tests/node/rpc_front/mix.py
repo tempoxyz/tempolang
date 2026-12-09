@@ -10,8 +10,8 @@ validator and admission recovers every sender itself. Every answer (result or
 code, message and data), the pool afterwards (txpool_content) and every
 pooled transaction (eth_getTransactionByHash: its sender) must be the same,
 and only the front run may take workers' senders: one per call whose worker
-recovered a sender (direct secp256k1 0x76 and EIP-1559), none for keychain,
-P256 or WebAuthn signatures. With MIX_OLD=<driver> the front run of that
+recovered a valid sender (direct secp256k1, P256, WebAuthn, keychain 0x76 and
+EIP-1559), none for invalid signatures. With MIX_OLD=<driver> the front run of that
 driver (one built before the change) must answer the same too.
 usage: python3 tests/node/rpc_front/mix.py <rpc_front_check driver>
 """
@@ -35,11 +35,10 @@ for line in lines:
     if not line.startswith("J "):
         genesis_lines.append(line)
 mix = [l.split() for l in gzip.open("tests/node/rpc_front/mix.txt.gz", "rt").read().splitlines()]
-# the calls admitted with the sender a front worker recovered: a valid
-# secp256k1 signature of a direct 0x76 or an EIP-1559 transaction, whatever
-# admission says next (a duplicate EIP-1559 one's sender comes from the
-# builder's sender cache first)
-WORKER = {"aa_direct", "aa_direct_2d", "aa_dup", "aa_other_sender", "aa_v_parity", "eip1559", "eip1559_bad"}
+# the calls admitted with the sender a front worker recovered: any valid
+# signature of a 0x76 or EIP-1559 transaction, whatever admission says next
+# (a duplicate EIP-1559 one's sender comes from the builder's sender cache first)
+WORKER = {"aa_direct", "aa_direct_2d", "aa_dup", "aa_keychain_bad", "aa_keychain_v1", "aa_keychain_v2", "aa_other_sender", "aa_p256", "aa_v_parity", "eip1559", "eip1559_bad"}
 
 
 def packet(q):

@@ -604,28 +604,53 @@ var fw_lk: [u8; 128] = "fw_stats s= pid= loops= req= ep= zw= ent= clk= efd= rcv=
 // flushed when the queue fills and once per loop (fw_flush); and the
 // admission's stateless part (node/adm_fast.tl af_wpre, then af_wfin once
 // the sender is known).
+var fw_fph: [u8; 32];
+
 fn fw_sender(t: u64, i: u64) -> u64 {
     let e = rfr_ent(rwp_ms, i);
+    store64(e + 8, 0);
     store64(e + AFE_FL, 0);
-    if t >= POOL || tx_direct_secp(t) == 0 {
+    if t >= POOL {
         return 0;
     }
-    let pos = srq_arm(e + 48);
+    if tx_direct_secp(t) == 1 && (TxType(pool_o(t)) != TxType.Tempo || pool_p(fld(pool_v(t), T_FEE_PAYER)) == 0) {
+        let pos = srq_arm(e + 48);
+        let rc = recover_sender(t, e + 48);
+        srq_disarm();
+        if rc != IfRes.Ok {
+            return 0;
+        }
+        af_wpre(t, e, rc);
+        if srq_n > pos && pos < 256 {
+            fw_qi[pos] = wadd(i, 1);
+            if srq_full() == 1 {
+                fw_flush();
+            }
+        } else {
+            store64(e + 8, 1);
+            af_wfin(e);
+        }
+        return 0;
+    }
     let rc = recover_sender(t, e + 48);
-    srq_disarm();
     if rc != IfRes.Ok {
         return 0;
     }
-    af_wpre(t, e, rc);
-    if srq_n > pos && pos < 256 {
-        fw_qi[pos] = wadd(i, 1);
-        if srq_full() == 1 {
-            fw_flush();
+    let fl = 1;
+    if TxType(pool_o(t)) == TxType.Tempo {
+        if sg_user != 0 && sh_buf != 0 {
+            mem_copy(mem_sl(e, RFR_ES, 136, 20), mem_sl(sh_buf, 128, 64, 20), 20);
+            fl = fl | 2 | ((sg_prim & 255) << 8);
         }
-    } else {
-        store64(e + 8, 1);
-        af_wfin(e);
+        if pool_p(fld(pool_v(t), T_FEE_PAYER)) != 0 {
+            if tx_fee_payer_hash(t, mem_sl(e, RFR_ES, 48, 20), bufaddr(fw_fph)) == 0 && sh_r != 0 && sh_s != 0 {
+                if secp256k1_recover(bufaddr(fw_fph), sh_recid, sh_r, sh_s, mem_sl(e, RFR_ES, 160, 20)) == 0 {
+                    fl = fl | 4;
+                }
+            }
+        }
     }
+    store64(e + 8, fl);
     return 0;
 }
 

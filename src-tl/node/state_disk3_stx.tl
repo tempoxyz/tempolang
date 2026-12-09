@@ -3250,15 +3250,15 @@ fn d3x_child(ppid: u64) -> ! {
     // the store's shared regions are the stager's to write from here on
     v2l_set_owner(pid);
     d3x_on = D3xRole.Leader;
-    // 2 by default: scan delta layers until L's reads miss often (v2l_rd_scan_auto)
-    let vs = d3_env_num(bufaddr(d3x_kvscan), 13, 2, 0);
+    // 0 by default (TL_D3X_VSCAN=1/2 opts into delta-layer scan); benchmarked faster off on AWS/GCP
+    let vs = d3_env_num(bufaddr(d3x_kvscan), 13, 0, 0);
     if vs == 1 {
         d3x_vscan = v2l_rd_scan();
     } else if vs == 2 {
         d3x_vscan = v2l_rd_scan_auto(d3_env_num(bufaddr(d3x_kvsmax), 13, D3X_VSMAX, 1));
     }
     sd2r_start(slot);
-    if d3_env_num(bufaddr(d3x_klean), 13, 1, 0) == 1 {
+    if d3_env_num(bufaddr(d3x_klean), 13, 0, 0) == 1 {
         v2_rd_lean_on();
     }
     d3x_v = ep;

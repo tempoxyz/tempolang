@@ -954,17 +954,47 @@ fn pl_rec_batch() -> u64 {
     return keccak256(pl_buf, n, h32);
 }
 
+@span(src20, 20) fn pl_rec_kc(src20: u64, sp: u64) -> u64 {
+    sh_init();
+    if sh_buf == 0 {
+        return 0;
+    }
+    sg_user = 1;
+    sg_prim = SigType(sp);
+    mem_copy(mem_sl(sh_buf, 128, 64, 20), src20, 20);
+    af_hkc = 1;
+    mem_copy(bufaddr(af_hkc20), src20, 20);
+    return 1;
+}
+
+@span(h32, 32, out20, 20) fn pl_rec_fr(h32: u64, out20: u64) -> u64 {
+    let e = rfr_ent(vr_fr_s, vr_fr_d);
+    let fl = load64(e + 8);
+    if (fl & 1) == 0 || mem_eq(e + 16, h32, 32) == 0 {
+        return 99;
+    }
+    if (fl & 2) != 0 {
+        if pl_rec_kc(mem_sl(e, RFR_ES, 136, 20), (fl >> 8) & 255) == 0 {
+            return 99;
+        }
+    } else {
+        sg_user = 0;
+        sg_prim = SigType.Secp;
+    }
+    if (fl & 4) != 0 {
+        af_hfp = 1;
+        mem_copy(bufaddr(af_hfp20), mem_sl(e, RFR_ES, 160, 20), 20);
+    }
+    mem_copy(out20, e + 48, 20);
+    vr_n_fr_rec = wadd(vr_n_fr_rec, 1);
+    return IfRes.Ok;
+}
+
 @span(h32, 32, out20, 20) fn pl_rec_take(h32: u64, out20: u64) -> u64 {
     vr_rec_jp = 0;
-    // a front worker's call (vr_fr_one): the sender it recovered
+    // a front worker's call (vr_fr_one): the sender (and keychain / fee-payer hints) it recovered
     if vr_fr_e != 0 {
-        let e = rfr_ent(vr_fr_s, vr_fr_d);
-        if (load64(e + 8) & 1) == 1 && mem_eq(e + 16, h32, 32) == 1 {
-            mem_copy(out20, e + 48, 20);
-            vr_n_fr_rec = wadd(vr_n_fr_rec, 1);
-            return IfRes.Ok;
-        }
-        return 99;
+        return pl_rec_fr(h32, out20);
     }
     if vr_on == 0 || rcw_n == 0 || vr_pf_cur >= vr_pf_hi || vr_pf_hi > rcw_post || pl_t >= POOL {
         return 99;
@@ -1002,13 +1032,25 @@ fn pl_rec_batch() -> u64 {
         }
         vr_n_rec_wait = wadd(vr_n_rec_wait, 1);
     }
-    if load8(j + 56) != 0 {
-        return 99;
+    let rc = load64(j + 24);
+    if rc == IfRes.Ok {
+        if load8(j + 56) != 0 {
+            if pl_rec_kc(mem_sl(j, RCW_SZ, 64, 20), load8(j + 57)) == 0 {
+                return 99;
+            }
+        } else {
+            sg_user = 0;
+            sg_prim = SigType.Secp;
+        }
+        if load8(j + 60) != 0 {
+            af_hfp = 1;
+            mem_copy(bufaddr(af_hfp20), mem_sl(j, RCW_SZ, RCW_A_PAY, 20), 20);
+        }
     }
     mem_copy(out20, j + 32, 20);
     vr_rec_jp = p1;
     vr_n_rec = wadd(vr_n_rec, 1);
-    return load64(j + 24);
+    return rc;
 }
 
 // A peer's transaction from the intake queue with the sender its pool

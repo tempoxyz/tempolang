@@ -112,6 +112,12 @@ var af_vb: u64;
 var af_nc: u64;               // af_shape: call count (1..4), sponsored flag, keychain2 flag
 var af_sp: u64;
 var af_kc: u64;
+var af_sgp: SigType;          // af_shape: inner primitive signature type (Secp, P256, WebAuthn)
+var af_sgas: Gas;             // af_shape: primitive signature verification gas (hd_prim_sig_gas)
+var af_hkc: u64;              // 1 when pl_admit already recovered keychain kid into af_hkc20
+var af_hfp: u64;              // 1 when a worker already recovered fee payer into af_hfp20
+var af_hkc20: [u8; 20];
+var af_hfp20: [u8; 20];
 var af_ct: [u8; 80];          // up to 4 call targets (20 bytes each)
 var af_n_fast: u64;           // counts: accepted here, heads learned, heads whose facts failed
 var af_n_learn: u64;
@@ -352,9 +358,9 @@ fn af_shape(t: u64) -> u64 {
         return 0;
     }
     let kc = 0;
-    if sg_type == SigType.Secp && sg_prim == SigType.Secp && sg_user == 0 {
+    if (sg_type == SigType.Secp || sg_type == SigType.P256 || sg_type == SigType.WebAuthn) && sg_prim == sg_type && sg_user == 0 {
         kc = 0;
-    } else if sg_type == SigType.Keychain2 && sg_prim == SigType.Secp && sg_user != 0 {
+    } else if sg_type == SigType.Keychain2 && (sg_prim == SigType.Secp || sg_prim == SigType.P256 || sg_prim == SigType.WebAuthn) && sg_user != 0 {
         kc = 1;
     } else {
         return 0;
@@ -373,6 +379,8 @@ fn af_shape(t: u64) -> u64 {
     af_nc = nc;
     af_sp = sp;
     af_kc = kc;
+    af_sgp = sg_prim;
+    af_sgas = hd_prim_sig_gas();
     return 1;
 }
 
@@ -596,7 +604,7 @@ fn af_shape(t: u64) -> u64 {
     if af_nc == 0 || af_nc > 4 || af_gcold > 1048576 || af_gwarm > 1048576 {
         return TP_MAX;
     }
-    let extra = 0;
+    let extra = af_sgas;
     if af_kc == 1 {
         extra = wadd(extra, HD_KC_GAS);
     }
@@ -688,7 +696,7 @@ fn af_shape(t: u64) -> u64 {
     if expiry == 0 || now >= expiry {
         return 0;
     }
-    if load8(kv + 31) != 0 {
+    if load8(kv + 31) != af_sgp {
         return 0;
     }
     if af_t14 == AfT14.T14 && (tp_if_cc(kid, k2) != IfRes.Ok || (load64(k2) | load64(k2 + 8) | load64(k2 + 16) | load64(k2 + 24)) != 0) {
@@ -793,7 +801,7 @@ fn af_hchk(t: u64, chain: u64, glh: u64, now: u64, gtx: u64, gzero: u64, gfloor:
     let gzero = load64(h + 40);
     let gfloor = load64(h + 48);
     let gcap = load64(h + 56);
-    if load64(h) != v || af_shape(t) == 0 || af_nc != 1 || af_sp != 0 || af_kc != 0 || af_hchk(t, chain, glh, now, gtx, gzero, gfloor, gcap) == 0 {
+    if load64(h) != v || af_shape(t) == 0 || af_nc != 1 || af_sp != 0 || af_kc != 0 || af_sgas != 0 || af_hchk(t, chain, glh, now, gtx, gzero, gfloor, gcap) == 0 {
         return 0;
     }
     let wn = wp;
@@ -882,6 +890,8 @@ fn af_take() -> u64 {
     af_nc = 1;
     af_sp = 0;
     af_kc = 0;
+    af_sgp = SigType.Secp;
+    af_sgas = 0;
     af_pf = f;
     return f;
 }
@@ -897,6 +907,10 @@ sealed AfOk = af_admit;
 // replay hash and its seen slot when its sender is a20.
 @ensures(result <= 1)
 @grant(decode) @span(a20, 20, env, BE_SIZE) fn af_admit(t: u64, a20: u64, env: u64, xmode: u64, kn: u64, kh: u64) -> AfOk {
+    let hkc = af_hkc;
+    let hfp = af_hfp;
+    af_hkc = 0;
+    af_hfp = 0;
     if af_on == 0 || xmode != 0 {
         return 0;
     }
@@ -935,13 +949,27 @@ sealed AfOk = af_admit;
     let fpay = bufaddr(af_fp);
     let kid = bufaddr(af_kid);
     if af_sp == 1 {
-        let hh = bufaddr(af_hh);
-        if tx_fee_payer_hash(t, a20, hh) != 0 || sh_r == 0 || sh_s == 0 || secp256k1_recover(hh, sh_recid, sh_r, sh_s, fpay) != 0 || hd_eq(fpay, a20, 20) != 0 {
-            return 0;
+        if hfp == 1 {
+            hd_copy(fpay, bufaddr(af_hfp20), 20);
+            if hd_eq(fpay, a20, 20) != 0 {
+                return 0;
+            }
+        } else {
+            let hh = bufaddr(af_hh);
+            if tx_fee_payer_hash(t, a20, hh) != 0 || sh_r == 0 || sh_s == 0 || secp256k1_recover(hh, sh_recid, sh_r, sh_s, fpay) != 0 || hd_eq(fpay, a20, 20) != 0 {
+                return 0;
+            }
         }
     }
     if af_kc == 1 {
-        if tx_keyid(t, kid) == 0 {
+        if hkc == 1 {
+            hd_copy(kid, bufaddr(af_hkc20), 20);
+        } else if tx_keyid(t, kid) == 0 {
+            return 0;
+        }
+    }
+    if af_sgas != 0 && af_nc == 1 && af_sp == 0 && af_kc == 0 {
+        if af_gl < wadd(wadd(af_gtx, wmul(af_tok, af_gzero)), wadd(HD_EXP_GAS, af_sgas)) {
             return 0;
         }
     }
