@@ -7,7 +7,7 @@
 // vt_node_propose, as node_mc's pp_propose is), so what the glue does around
 // it (the proposal kept in JOURNAL.cand before the voter journals its vote,
 // the kept blocks restored at the first call after a start) is what is
-// checked. P3's paths there: 0 and 2 a lone validator (xe's lone path), 1 a
+// checked. P3's paths there: 0, 2 and 3 a lone validator (xe's lone path), 1 a
 // validator of several (TL_XE_MULTI on: xe's path too).
 
 @deterministic;
@@ -93,6 +93,17 @@ var xpp_rch: XppTh;                  // TL_XE_SEALH's receipts root (xe_pipe.tl)
 var xpp_n_rch: u64;
 var xpp_n_rchl: u64;
 var xpp_l_rchw: u64;
+var xpp_l_rq: u64;
+var xpp_l_rc: u64;
+var xpp_l_r2: u64;
+// xe_pipe.tl's TL_XE_SRD state, read by xe_glue.tl's XP line
+enum XppSrd {
+    Unread,
+    Off,
+    On,
+}
+var xpp_srd: XppSrd;
+var xpp_l_srw: u64;
 var xpp_n_thl: u64;
 var xpp_l_thw: u64;
 fn xpp_multi_on() -> u64 { return 1; }

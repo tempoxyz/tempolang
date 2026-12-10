@@ -865,6 +865,16 @@ fn state_root_pre() -> u64 {
     return 0;
 }
 
+// The deferred root (store/state.tl's): never deferred here, so the
+// caller roots now; the take is the root.
+fn state_root_post() -> u64 {
+    return 0;
+}
+
+@span(out32, 32) fn state_root_take(t: u64, out32: u64) -> u64 {
+    return state_root(out32);
+}
+
 @span(out32, 32) fn state_root(out32: u64) -> u64 {
     if ws_sim == WsSim.Open {
         // the kept trie gives way to the simulated block's

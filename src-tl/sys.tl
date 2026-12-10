@@ -29,13 +29,18 @@ var sys_envp: [u8; 8];
 // The determinism world (tl0c/det.tl): files, processes and arguments are
 // the OS's.
 world os {
-    disk: sys_open, sys_close, sys_read_file, sys_write_part, sys_write_all, sys_pwrite_all, sys_write_file, sys_load_src;
+    disk: sys_open, sys_close, sys_seek, sys_read_file, sys_write_part, sys_write_all, sys_pwrite_all, sys_write_file, sys_load_src;
     spawn: sys_fork_capture, sys_collect, sys_spawn_pipes, sys_wait, sys_execve, sys_run_capture;
     env: sys_argv_raw, sys_argv;
 }
 
 @total fn sys_close(fd: u64) -> u64 {
     return syscall6(SYS_CLOSE, fd, 0, 0, 0, 0, 0);
+}
+
+// lseek(fd, off, SEEK_SET): off, or the raw error.
+@total fn sys_seek(fd: u64, off: u64) -> u64 {
+    return syscall6(8, fd, off, 0, 0, 0, 0);
 }
 
 // open(2), retried while it fails with EINTR (a concurrent signal); the raw

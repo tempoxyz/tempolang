@@ -969,9 +969,15 @@ var st_hint_n: u64;   // offers taken
 // does (its one-entry cache is all it can change) and writes nothing
 // else; 0 and nothing done with a fetching store or when the account does
 // not exist. (TL_PAR's small tables, st_qmem, are not prefetched.)
+// Stages 2 and 3 are the account's alone (slot32 unread), before stage 0
+// needs it found: 2 the cell where st_aget's probe starts, 3 the record it
+// names.
 @span(addr20, 20, slot32, 32) fn bk_state_sprefetch(addr20: u64, slot32: u64, stage: u64) -> u64 {
     if st_ready == StReady.Unset || st_stab == 0 || st_fetch != 0 || st_scap == 0 {
         return 0;
+    }
+    if stage >= 2 {
+        return st_apf(addr20, stage);
     }
     let a = st_aget(addr20);
     if a == 0 {
@@ -1007,6 +1013,28 @@ fn bk_state_sprefetch_h(hv: u64, stage: u64, ov: u64) -> u64 {
         st_spf_tab(st_xmem, ST_XCAP, hv, stage);
     }
     return 1;
+}
+
+// bk_state_sprefetch's stages 2 and 3: addr20's account cell, then record.
+@span(addr20, 20) fn st_apf(addr20: u64, stage: u64) -> u64 {
+    if st_atab == 0 || st_acap == 0 || st_mem_hit(addr20) == 1 {
+        return 0;
+    }
+    let k0 = load64(addr20);
+    let k1 = load64(addr20 + 8);
+    let k2 = load64(addr20 + 12) >> 32;
+    let h = st_hfold(st_h4(k0, k1, k2, 0)) & wsub(st_acap, 1);
+    let c = st_cell(st_atab, st_acap, h);
+    if stage == 2 {
+        prefetch(c);
+        return 0;
+    }
+    let e = load64(c);
+    if e != 0 {
+        prefetch(e);
+        prefetch(wadd(e, 64));
+    }
+    return 0;
 }
 
 // bk_state_sprefetch in one slots table of cap cells, hv the key's hash
@@ -2222,6 +2250,25 @@ fn state_cow_own() -> u64 { st_x_on(); return mm_cow_mark(); }
 // The disk3 seam's early close (node/state_disk3.tl): nothing here.
 fn state_root_pre() -> u64 {
     return 0;
+}
+
+// The deferred root for a builder that seals later (node/import.tl
+// imp_b_rdefer): with r3 (st_r3 R3) the block's records streamed and its
+// close posted, no wait (store/state_r3.tl sr3_post): the ticket
+// state_root_take takes the root with. 0 otherwise: the caller roots now
+// (state_root).
+fn state_root_post() -> u64 {
+    if st_ready == StReady.Unset || st_r3 != StR3.R3 {
+        return 0;
+    }
+    return sr3_post();
+}
+
+// Ticket t's root (state_root_post's) into out32, waited for while r3's
+// workers still hash it: IfRes.Ok. A ticket not the latest halts (74).
+@span(out32, 32) fn state_root_take(t: u64, out32: u64) -> u64 {
+    sr3_take(t, out32);
+    return IfRes.Ok;
 }
 
 @run @refines(rs_root, rk_check_all) @span(out32, 32) fn state_root(out32: u64) -> u64 {

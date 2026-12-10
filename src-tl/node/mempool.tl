@@ -69,6 +69,21 @@ machine MpReady {
 }
 var mp_ready: MpReady;
 var mp_fd: u64;                   // 0: no source
+// The feed's reader moved to the mempool process (TL_SPLITVAL): there
+// (mp_out 1) each line's transaction goes on the ready ring, hashed
+// (node/val_rpc.tl spv_feed_put), and the consensus process (mp_rd_off 1)
+// only takes them (node/spv.tl spv_take) instead of hex-decoding and
+// hashing the feed on its own thread.
+machine MpOut {
+    Off, On;
+    * -> On;
+}
+var mp_out: MpOut;
+machine MpRd {
+    On, Off;
+    * -> Off;
+}
+var mp_rd_off: MpRd;
 // Off: applied blocks are not watched; On: mp_open or mp_enable watches them (node_build's selector turns it Off).
 machine MpWatch {
     Off, On;
@@ -190,6 +205,37 @@ fn mp_occ() -> u64 {
 }
 
 // 1 when the occupancy hold holds: on, and mp_live at MP_OCC_LIM.
+// The feed's hold: the ring at MP_OCC_LIM, or with the reader in the
+// mempool process the ready ring (spv_feed_full).
+fn mp_feed_full() -> u64 {
+    if mp_out == MpOut.On {
+        if mp_ob_n > MP_OB - MP_MAXTX - 16 {
+            return 1;
+        }
+        return 0;
+    }
+    return mp_occ_full();
+}
+
+// mp_out's batch: each line's transaction as its length (u64) then its
+// bytes padded to 8, MP_OB bytes at most (mp_feed_full stops the feed
+// before a line could overflow it); the mempool process empties it after
+// each mp_poll (node/spv.tl spv_feed_drain).
+const MP_OB = 4194304;
+var mp_ob: [u8; MP_OB];
+var mp_ob_n: u64;
+@span(p, n) fn mp_ob_put(p: u64, n: u64) -> u64 {
+    let b = mp_ob_n;
+    if n > MP_MAXTX || b > MP_OB - MP_MAXTX - 16 {
+        return 0;                         // never: mp_feed_full left room
+    }
+    let o = mem_sl(bufaddr(mp_ob), MP_OB, b, MP_MAXTX + 8);
+    mem_st64(o, 1, 0, n);
+    mem_copy(mem_sl(o, MP_MAXTX + 8, 8, n), p, n);
+    mp_ob_n = b + 8 + ((n + 7) & 18446744073709551608);
+    return 1;
+}
+
 fn mp_occ_full() -> u64 {
     if mp_occ() == 1 && mp_live >= mp_occ_lim {
         return 1;
@@ -909,6 +955,9 @@ fn mp_line(a: u64, b: u64) -> u64 {
         m = m + 1;
         i = i + 2;
     }
+    if mp_out == MpOut.On {
+        return mp_ob_put(tx, m);
+    }
     return mp_add(tx, m);
 }
 
@@ -1170,7 +1219,7 @@ const MP_PQ = 65536;
     // before, the return below came first and an entry no block took
     // lived until the ring needed its position
     mp_expire(now);
-    if mp_fd == 0 {
+    if mp_fd == 0 || mp_rd_off == MpRd.Off {
         return 0;
     }
     let lb = mp_lbp();
@@ -1196,7 +1245,7 @@ const MP_PQ = 65536;
             i = i + 1;
         }
         if i < ll {
-            if mp_skip == MpSkip.Keep && mp_occ_full() == 1 {
+            if mp_skip == MpSkip.Keep && mp_feed_full() == 1 {
                 mp_n_occ = wadd(mp_n_occ, 1);
                 break;                      // the ring at MP_OCC_LIM: this line and the rest wait
             }
@@ -1559,18 +1608,20 @@ const MP_PFD2 = 4;
 var mp_pfk: [u64; 16];            // position k's home (k & 15), from mp_seen_pf
 var mp_pfv: [u64; 16];            // its mp_ix cell, read ahead (the load is the prefetch)
 var mp_pfi: [u64; 16];            // its mp_incx cell, likewise
-@keyed(mp_hk) @pre(k < MP_HXN) fn mp_seen_pf(k: u64) -> u64 {
+// Position p of the pooled list (mp_seen_list) is transaction k: its
+// home and cells read ahead into ring entry p & 15.
+@keyed(mp_hk) @pre(k < MP_HXN) fn mp_seen_pf(p: u64, k: u64) -> u64 {
     let hm = nd_khome(mp_hk, mp_key(mp_hxp(k)), MP_IXN);
-    mp_pfk[k & 15] = hm;
-    mp_pfv[k & 15] = mp_ix[hm & (MP_IXN - 1)];
-    mp_pfi[k & 15] = mp_incx[hm & (MP_INCXN - 1)];
+    mp_pfk[p & 15] = hm;
+    mp_pfv[p & 15] = mp_ix[hm & (MP_IXN - 1)];
+    mp_pfi[p & 15] = mp_incx[hm & (MP_INCXN - 1)];
     return 0;
 }
 
-@pre(k < MP_HXN) fn mp_seen_pf2(k: u64) -> u64 {
-    let v = mp_pfv[k & 15];
+fn mp_seen_pf2(p: u64) -> u64 {
+    let v = mp_pfv[p & 15];
     if v != 0 && v <= MP_N {
-        mp_pfi[k & 15] = mp_pfi[k & 15] ^ (mp_h64[v - 1] & 0);
+        mp_pfi[p & 15] = mp_pfi[p & 15] ^ (mp_h64[v - 1] & 0);
         if mp_h != 0 {
             prefetch(wadd(mp_h, 32 * (v - 1)));
         }
@@ -1578,32 +1629,67 @@ var mp_pfi: [u64; 16];            // its mp_incx cell, likewise
     return 0;
 }
 
+// The current slot's pooled transactions among its first n (mp_hx_pooled),
+// in order, into mp_sq: how many. A slot whose seal marked them is scanned
+// a word at a time, so the ones that never entered the mempool (xe's
+// admission's, most of an xe block) cost no hash and no table read (they
+// were ~35% of the xe leader's finalize, ~2.3 ms a block at 300k tx/s).
+var mp_sq: [u64; MP_HXN];
+fn mp_seen_list(n: u64) -> u64 {
+    let c = mp_hx_c & 7;
+    let m = 0;
+    if mp_hx_pon[c] == MpPon.Off {
+        while m < n && m < MP_HXN fuel MP_HXN {
+            mp_sq[m] = m;
+            m = m + 1;
+        }
+        return m;
+    }
+    let w = 0;
+    while w < 1024 && w * 64 < n fuel 1024 {
+        let bits = mp_hx_pm[(c * 1024 + w) & 8191];
+        if bits != 0 {
+            let b = 0;
+            while b < 64 fuel 64 {
+                let k = w * 64 + b;
+                if (bits >> b) & 1 == 1 && k < n && m < MP_HXN {
+                    mp_sq[m] = k;
+                    m = m + 1;
+                }
+                b = b + 1;
+            }
+        }
+        w = w + 1;
+    }
+    return m;
+}
+
 @effect(final) fn mp_seen_n(n: u64) -> u64 {
+    let m = mp_seen_list(n);
+    if n > m {
+        mp_n_hxskip = wadd(mp_n_hxskip, n - m);
+    }
     let p = 0;
-    while p < MP_PFD && p < n && p < MP_HXN fuel MP_PFD {
-        mp_seen_pf(p);
+    while p < MP_PFD && p < m && p < MP_HXN fuel MP_PFD {
+        mp_seen_pf(p, mp_sq[p] & (MP_HXN - 1));
         p = p + 1;
     }
-    let k = 0;
-    while k < n && k < MP_HXN fuel MP_HXN {
-        let ka = wadd(k, MP_PFD);
-        if ka < n && ka < MP_HXN {
-            mp_seen_pf(ka);
+    let q = 0;
+    while q < m && q < MP_HXN fuel MP_HXN {
+        let qa = wadd(q, MP_PFD);
+        if qa < m && qa < MP_HXN {
+            mp_seen_pf(qa, mp_sq[qa] & (MP_HXN - 1));
         }
-        let kb = wadd(k, MP_PFD2);
-        if kb < n && kb < MP_HXN {
-            mp_seen_pf2(kb);
+        let qb = wadd(q, MP_PFD2);
+        if qb < m && qb < MP_HXN {
+            mp_seen_pf2(qb);
         }
-        if mp_hx_pooled(k) == 1 {
-            let h = mp_hxp(k);
-            if mp_tr != 0 {
-                mp_tr_tx('C', h);
-            }
-            mp_include_h(h, mp_pfk[k & 15]);
-        } else {
-            mp_n_hxskip = wadd(mp_n_hxskip, 1);
+        let h = mp_hxp(mp_sq[q] & (MP_HXN - 1));
+        if mp_tr != 0 {
+            mp_tr_tx('C', h);
         }
-        k = k + 1;
+        mp_include_h(h, mp_pfk[q & 15]);
+        q = q + 1;
     }
     return 1;
 }

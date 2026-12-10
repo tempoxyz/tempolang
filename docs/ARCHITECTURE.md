@@ -3315,11 +3315,15 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 433 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 435 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
 Raised from 432 to 433 by node/voter.tl's vt_bld_buf: the block builder's buffer (xe/xe_pipe.tl xpp_buf) is one more VT_SLOTB buffer the voter maps and swaps into the sealed block's slot (vt_keep_slot) instead of copying ~1 MB a block into it (seal 20.0 -> 18.1 ms a block at ~32k transactions); vt_raw[i]'s spans are trusted already (vt_rawb), and the swap keeps that set of buffers closed, so the builder's span carries the same reason.
 
-Trusted lines ratchet: trusted_lines <= 4158 function lines of @trusted functions under src-tl (the same).
+Raised from 433 to 435 by net/resolver.tl's rv_sb and rv_lgone: the proposer's block is lent to the resolver (rv_lend) instead of copied into rv_sbuf (~8 MiB a block at 300k tx/s offered, ~1.2 ms of each proposal). rv_sb returns the lender's buffer, one of vt_raw[i]'s VT_SLOTB buffers (trusted already: vt_rawb, vt_bld_buf), and rv_lgone reads the lender's per-slot token (node/voter.tl vt_lgen, changed by vt_keep_slot before a slot's buffer is written or replaced) at an address the resolver cannot name, since resolver.tl is also linked without the voter.
+
+Trusted lines ratchet: trusted_lines <= 4175 function lines of @trusted functions under src-tl (the same).
+
+Raised from 4158 to 4175 by rv_sb and rv_lgone (the trusted ratchet's 433 -> 435).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -4062,6 +4066,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/peers.tl` | `np_g_c` | np_c[i] is 0 or the NS_BYTES-byte mem_alloc8 block npv_init made (its only assignment); halts on 0 |
 | `src-tl/net/peers.tl` | `np_key` | np_keys is 0 or npv_init's keys, which npv_init's @span(keys, NP_KEYB) proves maps NP_KEYB bytes (its only assignment); i < np_n <= NP_MAX is checked, so its 32 bytes at 32 * i lie inside; halts otherwise |
 | `src-tl/net/resolver.tl` | `rv_msgs` | rv_m and rv_mn are set only in rv_decode, from its @span(m, n) parameters, so rv_m maps rv_mn bytes; m == rv_m and n == rv_mn are checked |
+| `src-tl/net/resolver.tl` | `rv_lgone` | rv_lgat is 0 or the lender's token array of rv_lgn u64s (node/val_glue.tl sets bufaddr(vt_lgen) and VT_N together, a global never freed); the load is at slot rv_lslot[e] < rv_lgn, checked; e >= RV_NS answers 1 (not held) |
+| `src-tl/net/resolver.tl` | `rv_sb` | rv_lend sets rv_lptr[s] to a lender's buffer of rv_slen[s] bytes that stays mapped (node/voter.tl: vt_init maps every slot buffer at VT_SLOTB, never unmapped), and rv_sfind returned s just before (rv_lgone 0: unchanged); otherwise s's own RV_BMAX bytes of rv_sbuf (entry 0's for s >= RV_NS, which no caller passes: rv_sfind's index) |
 | `src-tl/net/rlpx.tl` | `rx_ecb` | call into crypto/aes_ctr.tl: one AES block, 16 bytes in and out |
 | `src-tl/net/rlpx.tl` | `rx_kxu` | call into crypto/keccak_stream.tl: absorb n caller bytes |
 | `src-tl/net/rlpx.tl` | `rx_kxd` | call into crypto/keccak_stream.tl: the 32-byte digest |

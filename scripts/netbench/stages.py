@@ -251,7 +251,9 @@ def analyse(Vs, lo, hi, txs_total=None, link_gbit=12.5):
             r['bp2'] = dict(zip(BP2K, q))
             # ids no mempool entry resolved (a miss, or two entries sharing it)
             r['bp2']['unresolved'] = r2((q[2] + q[3]) / q[0], 5) if q[0] else None
-            sa, sb = a.get('sync'), b.get('sync')
+        # store sync time from the stat lines (none when no stat line spans the window)
+        if sp:
+            sa, sb = sp[0].get('sync'), sp[1].get('sync')
             if sa and sb and len(sa) > 1:
                 r['store_sync_us'] = sb[1] - sa[1]
         r['consensus'], r['link'] = cons, link

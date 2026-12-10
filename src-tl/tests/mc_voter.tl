@@ -7,14 +7,16 @@
 // worker w takes positions w, w + W, ... (vs_worker: the count read before
 // the job's posted word, the futex compares it), recovers each sender
 // (queued, srq_arm; one srq_flush a batch), stores the code and then the
-// done word. tests/conc/voter.files keeps the real vs_job, vs_wakew,
-// vs_worker, vs_one, vs_post, vs_wake and vs_take of that file at their own
-// lines, node/rlp.tl's mem_copy, lib/mem.tl's mem_sl and mem_eq and
-// node/import.tl's imp_px_futex; the stubs below stand for what the
-// protocol does not own (the transaction's decode, the sender's recovery
-// and its batch queue, the clock, getppid).
+// done word, after the job's keys-cache and replay-cache entries (TL_XK).
+// tests/conc/voter.files keeps the real vs_job, vs_wakew, vs_worker,
+// vs_one, vs_recip_xk, vs_rc_make, vs_post, vs_wake, vs_xic_ahead and
+// vs_take of that file at their own lines, node/rlp.tl's mem_copy,
+// lib/mem.tl's mem_sl and mem_eq and node/import.tl's imp_px_futex; the
+// stubs below stand for what the protocol does not own (the transaction's
+// decode, the sender's recovery and its batch queue, the clock, getppid, and
+// the keys-cache and replay-cache entries' contents).
 //
-//   mc_voter W B J PB RUNS TOUT SW MID WAIT EMPTY DIE NOQ
+//   mc_voter W B J PB RUNS TOUT SW MID WAIT EMPTY DIE NOQ XK
 //     the poster (participant 0) posts B blocks of J transactions (vs_post
 //     each, as vt_vs_block does: one not posted because its slot is still
 //     with its worker is left out), wakes the workers at each block's end
@@ -29,7 +31,9 @@
 //     the last worker dies in its first job's decode: the poster must not
 //     wait for it, and nobody may take a sender it did not store. NOQ 1:
 //     the recovery is not queued (TL_SIGBATCH off: vs_worker stores the
-//     code itself). SW 1: every shared word has one writer (the done word
+//     code itself). XK 1: TL_XK=1, the node's default (the keys-cache
+//     and replay-cache entries made and handed on; their stand-ins
+//     below). SW 1: every shared word has one writer (the done word
 //     only its worker's, when W divides the ring's VS_N; vs_post reset it
 //     too until that was found here: tests/conc/cases vs_done_writers).
 //
@@ -237,6 +241,56 @@ var srq_rc: [u64; 256];
     return n;
 }
 
+// The keys-cache and replay-cache entries the workers make (xe/xe_idx.tl
+// xic_make, xrc_make; TL_XK=1, the node's default, set in mch_setup) and
+// vs_take hands on (xic_put, xrc_put, xic_pf/xrc_pf through vs_xic_ahead):
+// one word of the entry written by its job's worker (data, before the done
+// word) and read by the poster (after it), so an entry read before its job
+// is done is a race. vs_rc_keep's stand-in keeps an 8-byte payload past the
+// job's item and its length at VS_RC + 88, as the node's does for a 0x76
+// transaction, so the real vs_rc_make builds the replay entry from it.
+const XIC_E = 128;              // xe/xe_idx.tl's
+const XRC_E = 160;              // xe/xe_idx.tl's
+@trusted("mc harness: xe_idx.tl's xic_make, one entry word through the hooks") fn xic_make(a20: u64, e: u64) -> u64 {
+    mc_hst(e, mc_ld(0, a20, 8));
+    return 0;
+}
+@trusted("mc harness: xe_idx.tl's xic_put, the entry's word read through the hooks") fn xic_put(e: u64) -> u64 {
+    mc_hld(e);
+    return 0;
+}
+@trusted("mc harness: xe_idx.tl's xic_pf, the entry's word read through the hooks") fn xic_pf(e: u64) -> u64 {
+    mc_hld(e);
+    return 0;
+}
+@trusted("mc harness: xe_idx.tl's xrc_make, one entry word (the payload's first) through the hooks") fn xrc_make(e: u64, p: u64, n: u64) -> u64 {
+    mc_hst(e, wadd(mc_hld(p), n));
+    return 0;
+}
+@trusted("mc harness: xe_idx.tl's xrc_put, the entry's word read through the hooks") fn xrc_put(e: u64) -> u64 {
+    mc_hld(e);
+    return 0;
+}
+@trusted("mc harness: xe_idx.tl's xrc_pf, the entry's word read through the hooks") fn xrc_pf(e: u64) -> u64 {
+    mc_hld(e);
+    return 0;
+}
+@trusted("mc harness: vs_rc_keep's stand-in: an 8-byte payload past the job's item, its length at VS_RC + 88") fn vs_rc_keep(j: u64, t: u64, len: u64) -> u64 {
+    if len > VS_ROOM - 28 {
+        return 0;
+    }
+    mc_hst(j + VS_ITEM + len, mc_mix(wadd(t, 3000)));
+    mc_hst(j + VS_RC + 88, 8);
+    return 1;
+}
+@trusted("mc harness: node/hex.tl's hd_copy, its first word through the hooks (the rest is not the protocol's)") fn hd_copy(d: u64, s: u64, n: u64) -> u64 {
+    if n >= 8 {
+        mc_hst(d, mc_hld(s));
+    }
+    return 0;
+}
+
+
 // ---- the harness ----
 
 @trusted("mc harness: the run root's setup: the ring as vt_vs_start maps it, then the regions") fn mch_setup() -> u64 {
@@ -330,6 +384,7 @@ fn main() -> u64 {
     mvs_empty = mv_argnum(10, 0);
     mvs_die = mv_argnum(11, 0);
     mvs_noq = mv_argnum(12, 0);
+    vs_xk = mv_argnum(13, 0);
     if mvs_mid == 0 {
         mvs_mid = 32;
     }

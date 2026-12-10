@@ -40,7 +40,13 @@
 // our proposal as soon as node_propose (node/pipe_glue.tl
 // vgl_vt_node_propose) returns. In every propose path (plain, pipelined
 // with peers, pipelined alone) a run proposes p1, p2 on p1, finalizes both
-// and proposes p3 on p2 (JOURNAL.cand emptied first). At every crash point
+// and proposes p3 on p2 (every kept block finalized: pipe_cand's region
+// switch carries none, p3 the other region's first record); path 3
+// (pipelined alone) proposes p1, p2, finalizes p1, proposes p3 (past the
+// region: the switch carries p2, voted and not finalized, to the second
+// region), finalizes p2 and proposes p4 (the switch carries p3 back over
+// the first region's records). pipe_cand's regions are P3_FMAX bytes here
+// (ppc_fmax: two records fit, three do not). At every crash point
 // (after each write, truncate and fdatasync, before and after each
 // journaled vote, after each finalization), for every file a power loss
 // can leave (the synced bytes, or those plus a prefix of the bytes written
@@ -52,7 +58,7 @@
 // node_mc_xe (src-tl/tests/node_mc_xe.files) is this driver built with
 // src-tl/xe/xe_glue.tl in place of node/pipe_glue.tl (drivers/node_mc_xe.tl:
 // xe's pipeline the plain build), so P3 checks a STATE_FILES=xe validator's
-// glue too: its paths 0 and 2 are xe's lone path, 1 xe's among several.
+// glue too: its paths 0, 2 and 3 are xe's lone path, 1 xe's among several.
 //
 // Two findings that main had, still counted as "nodemc: known: ..." if
 // they come back (failures with parts 4, the default run's): a write,
@@ -374,6 +380,7 @@ var nm_d: [u8; NM_FMAX];
 var nm_dn: u64;
 var nm_rpos: u64;
 var nm_wany: u64;                 // 1 when bytes were written since the last fdatasync
+var nm_nsync: u64;                // JOURNAL.cand's fdatasyncs that succeeded
 var nm_ws: u64;                   // the lowest offset of them
 var nm_we: u64;                   // and the end of the bytes written since
 var nm_x: [u8; NM_FMAX];          // a crash state's file being put together
@@ -430,16 +437,25 @@ fn sys_write_all(fd: u64, addr: u64, n: u64) -> u64 {
     nm_cp(NM_OP_WRITE);
     return 0;
 }
-// pwrite: the bytes at off (at most the file's end: no holes), the file
-// extended when they pass it. The bytes written since the last fdatasync
-// are one run [nm_ws, nm_we) (pipe_cand writes a record's header and body
-// in order, at the end of the records before it).
+// pwrite: the bytes at off, the file extended when they pass its end (a
+// hole before off reads as zeros: pipe_cand's second region, at ppc_fmax,
+// written before the first is full). The bytes written since the last
+// fdatasync are one run [nm_ws, nm_we) (pipe_cand writes a record's header
+// and body in order, at the end of the records before it).
 fn sys_pwrite_all(fd: u64, addr: u64, n: u64, off: u64) -> u64 {
-    if fd != NM_WFD || nm_fn > NM_FMAX || off > nm_fn || n > NM_FMAX - off {
+    if fd != NM_WFD || nm_fn > NM_FMAX || off > NM_FMAX || n > NM_FMAX - off {
         return 1;
     }
     if nm_failing(NM_OP_WRITE) == 1 {
         return 1;
+    }
+    if off > nm_fn {
+        let z = nm_fn;
+        while z < off && z < NM_FMAX fuel NM_FMAX {
+            nm_f[z] = 0;
+            z = z + 1;
+        }
+        nm_fn = off;
     }
     mem_copy(mem_sl(bufaddr(nm_f), NM_FMAX, off, n), addr, n);
     if wadd(off, n) > nm_fn {
@@ -466,11 +482,20 @@ fn dkx_fdatasync(fd: u64) -> u64 {
         nm_dn = nm_fn;
     }
     nm_wany = 0;
+    nm_nsync = wadd(nm_nsync, 1);
     nm_cp(NM_OP_SYNC);
     return 0;
 }
 fn bs_sys_end(fd: u64) -> u64 {
     return nm_fn;
+}
+// lseek(fd, off, SEEK_SET) on the read descriptor (pipe_cand's regions)
+fn sys_seek(fd: u64, off: u64) -> u64 {
+    if fd != NM_RFD || off > nm_fn {
+        return wsub(0, 22);
+    }
+    nm_rpos = off;
+    return off;
 }
 fn bs_sys_trunc(fd: u64, off: u64) -> u64 {
     if nm_failing(NM_OP_TRUNC) == 1 {
@@ -952,11 +977,13 @@ fn p1_worker(w: u64, nw: u64) -> u64 {
 // file's bytes, 2 votes journaled, 3 blocks finalized, 4 1 when the file
 // is gone (no directory fsync yet: the dir finding); bytes 64..192 the
 // votes' digests (a finalized block's digest at 64); then the file.
-const P3_SMAX = 1024;             // crash states per run
+const P3_SMAX = 2048;             // crash states per run
 const P3_SB = 16384;              // a state's file bytes at most
 const P3_HB = 192;
 const P3_SSZ = 16576;             // P3_HB + P3_SB
-const P3_BUFN = 16973824;         // P3_SMAX * P3_SSZ
+const P3_BUFN = 33947648;         // P3_SMAX * P3_SSZ
+const P3_FMAX = 1800;             // pipe_cand's region bytes (ppc_fmax): two records (about 733 bytes each) fit, three do not
+const P3_NP = 4;                  // propose paths
 const P3_VMAX = 4;
 var p3_buf: [u8; P3_BUFN];        // the worker's copy of the run's records
 var p3_rec: [u8; P3_SSZ];
@@ -1017,13 +1044,17 @@ fn nm_cp(op: u64) -> u64 {
     let ws = nm_ws;
     let we = nm_we;
     let wa = nm_wany;
+    let lo = ws;                  // the bytes below the run that must agree
+    if dn < lo {
+        lo = dn;
+    }
     let c = 0;
     if wa == 1 && ws < we && we <= fnn {
-        while c < ws && c < dn && nm_d[c] == nm_f[c] fuel NM_FMAX {
+        while c < lo && nm_d[c] == nm_f[c] fuel NM_FMAX {
             c = c + 1;
         }
     }
-    if wa == 1 && ws < we && we <= fnn && ws <= dn && c == ws {
+    if wa == 1 && ws < we && we <= fnn && c == lo {
         let rest = we - ws;
         let off = 1;
         let g = 0;
@@ -1031,6 +1062,10 @@ fn nm_cp(op: u64) -> u64 {
             g = g + 1;
             let k = ws + off;
             mem_copy(mem_sl(bufaddr(nm_x), NM_FMAX, 0, dn), mem_sl(bufaddr(nm_d), NM_FMAX, 0, dn), dn);
+            if ws > dn {
+                // the hole (or bytes) between the durable end and the run
+                mem_copy(mem_sl(bufaddr(nm_x), NM_FMAX, dn, ws - dn), mem_sl(bufaddr(nm_f), NM_FMAX, dn, ws - dn), ws - dn);
+            }
             mem_copy(mem_sl(bufaddr(nm_x), NM_FMAX, ws, off), mem_sl(bufaddr(nm_f), NM_FMAX, ws, off), off);
             if k > dn {
                 p3_state(op, mem_sl(bufaddr(nm_x), NM_FMAX, 0, k), k, 0);
@@ -1121,8 +1156,10 @@ fn p3_finalize(k: u64) -> u64 {
     return 1;
 }
 
-// The propose path: 0 plain, 1 pipelined with peers, 2 pipelined alone.
+// The propose path: 0 plain, 1 pipelined with peers, 2 pipelined alone,
+// 3 pipelined alone with a block voted, not finalized, at every switch.
 fn p3_setup(path: u64) -> u64 {
+    ppc_fmax = P3_FMAX;
     pp_on = 0;
     vd_n = 1;
     if path >= 1 {
@@ -1133,12 +1170,29 @@ fn p3_setup(path: u64) -> u64 {
     }
     return 0;
 }
+// Paths 0..2: p1, p2 on p1, both finalized, p3 on p2 (every kept block
+// finalized: the switch carries none). Path 3: p1, p2, p1 finalized, p3
+// (it does not fit: the switch carries p2 to the second region), p2
+// finalized, p4 (the switch carries p3 back to the first region, over p1
+// and p2's records).
 fn p3_run(path: u64) -> u64 {
     p3_setup(path);
     nm_rec = 1;
     mem_copy(bufaddr(p3_par), bufaddr(vt_tip), 32);
     if p3_propose(1) == 0 || p3_propose(2) == 0 {
         return 0;
+    }
+    if path == 3 {
+        if p3_finalize(0) == 0 || p3_propose(3) == 0 {
+            return 0;
+        }
+        if p3_finalize(1) == 0 || p3_propose(4) == 0 {
+            return 0;
+        }
+        if ppc_n_switch != 2 || ppc_n_carry != 2 {
+            return 0;
+        }
+        return 1;
     }
     if p3_finalize(0) == 0 || p3_finalize(1) == 0 {
         return 0;
@@ -1355,7 +1409,8 @@ fn p3_path(path: u64, w: u64, nw: u64) -> u64 {
     return 0;
 }
 
-// I/O failures: the run with its op-th seam operation failing (EIO); a
+// I/O failures: the run (two proposals; path 3: its four, with its
+// finalizations) with its op-th seam operation failing (EIO); a
 // known finding when a proposal reached the voter with its record not
 // durable (pipe_glue hands it over whatever ppc_keep did).
 var p3_mio: [u8; 64] = "nodemc: known: P3 io: path ";
@@ -1372,9 +1427,17 @@ fn p3_io(path: u64, op: u64) -> u64 {
         mem_copy(bufaddr(p3_par), bufaddr(vt_tip), 32);
         let unk = 0;
         let v = 0;
-        while v < 2 fuel 2 {
-            let d0 = nm_dn;
-            if p3_propose(v + 1) == 1 && nm_dn == d0 && unk == 0 {
+        let nv = 2;
+        if path == 3 {
+            nv = 4;
+        }
+        while v < nv && v < 4 fuel 4 {
+            if path == 3 && v >= 2 {
+                // p1 finalized before p3, p2 before p4 (path 3's run)
+                p3_finalize(v - 2);
+            }
+            let d0 = nm_nsync;
+            if p3_propose(v + 1) == 1 && nm_nsync == d0 && unk == 0 {
                 unk = v + 1;
             }
             v = v + 1;
@@ -1405,14 +1468,21 @@ fn p3_io(path: u64, op: u64) -> u64 {
 
 fn p3_worker(w: u64, nw: u64) -> u64 {
     let path = 0;
-    while path < 3 fuel 3 {
+    let t = 0;
+    while path < P3_NP fuel P3_NP {
         p3_path(path, w, nw);
-        // open, then each proposal's two writes and fdatasync
+        // open, then each proposal's two writes and fdatasync (path 3: and
+        // each switch's carried record's two writes and fdatasync)
+        let nop = 7;
+        if path == 3 {
+            nop = 19;
+        }
         let op = 1;
-        while op <= 7 fuel 7 {
-            if nw != 0 && (path * 7 + op) % nw == w {
+        while op <= nop && op <= 19 fuel 19 {
+            if nw != 0 && t % nw == w {
                 p3_io(path, op);
             }
+            t = wadd(t, 1);
             op = op + 1;
         }
         path = path + 1;

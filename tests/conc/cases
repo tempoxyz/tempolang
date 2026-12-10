@@ -528,7 +528,7 @@ fpx_full fpx 2 1 2 5 0 0 1 1 0 0
 # vs_worker over the ring and its eventcount: src-tl/tests/mc_voter.tl,
 # tests/conc/voter.files). Futex timeouts off but where the poster dies
 # (the workers' parent check is a timeout's by design).
-# voter W B J PB RUNS TOUT SW MID WAIT EMPTY DIE NOQ
+# voter W B J PB RUNS TOUT SW MID WAIT EMPTY DIE NOQ XK
 vs_one voter 2 1 1 2 2
 vs_blocks voter 2 1 2 2 2 0 0 0 0 3
 # 6 jobs in a ring of 4: a slot still with its worker is not posted
@@ -553,15 +553,22 @@ vs_worker_dead voter 2 2 1 2 2 0 0 0 0 3 0 2
 vs_done_writers voter 1 1 1 2 2 0 0 1
 vs_done_wrap voter 2 1 2 3 2 0 0 1 0 3
 vs_done_two voter 2 2 1 2 1 0 0 1 0 3
+# XK 1: TL_XK=1 (the node's default): the workers make each job's keys-cache
+# and replay-cache entries (vs_recip_xk, vs_rc_make) before its done word,
+# vs_take reads them after it (vs_xic_ahead, xic_put, xrc_put)
+vs_xk_one voter 2 1 1 2 2 0 0 0 0 3 0 0 0 1
+vs_xk_wrap voter 2 1 2 3 2 0 0 0 0 3 0 0 0 1
 # planted bugs: vs_wake's FUTEX_WAKE wakes nobody; vs_wake wakes without
 # bumping the count; the worker reads the count after the job's posted word
 # (lost wakes); vs_post publishes the position before the job; the worker
-# stores the done word before a queued job's code (races)
+# stores the done word before a queued job's code (races); the worker stores the
+# done word before the job's keys-cache entry (XK 1, a race)
 !deadlock vs_nowake voter_m_nowake 1 1 1 2 2
 !deadlock vs_nobump voter_m_nobump 1 1 1 1 2
 !deadlock vs_late voter_m_late 1 1 1 1 2
 !race vs_pubfirst voter_m_pubfirst 1 1 1 1 2
 !race vs_doneearly voter_m_doneearly 1 1 1 1 2 0 0 0 0 3
+!race vs_xkearly voter_m_xkearly 1 1 1 1 2 0 0 0 0 3 0 0 0 1
 
 # v2_delta / v2_merge x86-TSO Dekker fence pairs (src-tl/tests/mc_v2l.tl;
 # settle-to-0 / stale-pin coverage lives in mc_pin below):

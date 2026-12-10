@@ -412,13 +412,17 @@ fn pl_head_env() -> u64 {
         return 0;
     }
     rs_pool_mark();
-    if rpc_open(s) == 0 {
+    // the header alone (node/rpc.tl rs_decode_hdr): decoding the whole
+    // block for it was ~4.6 ms of the leader's thread a block at 32k tx
+    let n = load64(rs_rec(s) + 16);
+    let h = rs_decode_hdr(rs_raw(s, n), n);
+    if h == RS_NONE {
         rs_pool_release();
         return 1;
     }
     mem_copy(pl_envsave, imp_env, BE_SIZE);
     let hf = if_state_hf;
-    imp_block_env(fld(rpc_root, 0));
+    imp_block_env(h);
     mem_copy(pl_env, imp_env, BE_SIZE);
     mem_copy(imp_env, pl_envsave, BE_SIZE);
     if_state_hf = hf;

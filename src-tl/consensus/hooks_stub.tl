@@ -21,6 +21,12 @@ fn node_refuse() -> u64 {
     return 0;
 }
 
+// No process environment read (node/import.tl's imp_env, which
+// sx_validator's main reads TL_BS_PREALLOC through): each key's default.
+@total @span(key, klen) fn imp_env(key: u64, klen: u64, def: u64) -> u64 {
+    return def;
+}
+
 // No validator config to read peer addresses from.
 fn node_peer_addr(key: u64) -> u64 {
     return U64_ALL;

@@ -585,6 +585,7 @@ Ranked by expected gain x confidence / cost. L = landed tx/s, R = replay.
 | 13 | Sender-sharded pool with per-sender queues (Hydro partitioning): selection O(selected) | L | +10-20% | med | med | todo |
 | 14 | Sub-blocks with sender-hash routing and h+1 sub-blocks built while h's union seals | L | 2-4x build capacity (theory) | low | high | parked |
 | 15 | Bytecode analysis cache per code hash | R | <5% (TIP-20 is a precompile) | med | low | parked |
+| 16 | Write JOURNAL.cand without waiting: the proposer's and verifier's candidate record (node/pipe_cand.tl ppc_keep, via xe/xe_glue.tl xgg_keep in vgl_vt_node_propose and val_glue.tl vg_sl_build) is a pwrite then an fdatasync on the validator thread. Start the write early and wait for it just before the notarize vote; a node_mc case must crash between the write and the vote | L | ~2% on a real disk only: a block's record is pwrite + fdatasync ~2.4 ms on NVMe (4.8 MB microbenchmark, ~32k-tx blocks) of a ~120 ms block. On the bench box's tmpfs /data it is ~0.4 ms (~0.3%) and the serial sampler (loadprof/psamp.py) saw 0 samples in pwrite or fdatasync over 3 runs | med | med | parked |
 
 Already done, so not in the backlog: hot-slot conflicts. Fee-token
 debits and credits, the fee manager's collected fees, TIP-20 balances, the

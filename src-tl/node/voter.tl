@@ -95,6 +95,10 @@ var vt_dig: [u8; VT_N * 32];            // VT_N * 32
 var vt_par: [u8; VT_N * 32];            // VT_N * 32
 var vt_raw: [u64; VT_N];
 var vt_cap: [u64; VT_N];
+// Each slot's lending token (net/resolver.tl rv_lend: a block served from
+// the slot's buffer instead of a copy): changed by vt_keep_slot before the
+// slot's buffer is written or replaced, the one place either happens.
+var vt_lgen: [u8; VT_N * 8];      // VT_N u64s (mem_ld64), one per slot
 var vt_len: [Len; VT_N];
 var vt_num: [BlockNum; VT_N];
 var vt_ms: [Millis; VT_N];
@@ -639,6 +643,7 @@ fn vt_keep_slot(s: u64, p: u64, n: u64) -> u64 {
         return 0;
     }
     vt_init();
+    mem_st64(bufaddr(vt_lgen), VT_N, s, wadd(mem_ld64(bufaddr(vt_lgen), VT_N, s), 1));
     if vt_tip_sl1 == s + 1 && vt_spare != 0 {
         // the tip keeps the slot's buffer (its bytes), the slot takes the
         // spare (there is one whenever vt_tip_sl1 is set: vt_set_tip)
@@ -1293,9 +1298,13 @@ fn vs_xic_ahead(p1: u64) -> u64 {
 // refusing the block (vt_vtr_bad). Blocks of fewer than VTR_MIN transactions keep the inline
 // root. Region: 0 the request (its sequence number, the futex word), 8 the
 // answer's sequence number, 16 the block's length, 24 the answer's code
-// (0 rooted), 32 the root, from VTR_DATA the block's bytes.
+// (0 rooted), 32 the root, 64 the request's hash flag (1: the
+// transactions' hashes wanted too, vtr_post_at's hx), 72 the hashes given
+// (their count, 0 none), from VTR_DATA the block's bytes, from VTR_HX the
+// hashes (mempool.tl mp_txh's, 32 bytes each).
 const VTR_DATA = 4096;
-const VTR_SH = 134221824;          // VTR_DATA + VT_SLOTB
+const VTR_HX = 134221824;          // VTR_DATA + VT_SLOTB
+const VTR_SH = 136318976;          // VTR_HX + MP_HXBYTES
 const VTR_MIN = 64;
 var vtr_k: [u8; 8] = "TL_VTR=";
 var vtr_mode: u64;                 // TL_VTR (0: off)
@@ -1390,6 +1399,10 @@ fn vt_vtr_start() -> u64 {
                     }
                 }
             }
+            store64(vtr_w(72), 0);
+            if rc == 0 && load64(vtr_w(64)) == 1 {
+                vtr_hashes();
+            }
             store64(vtr_w(24), rc);
             store64(vtr_w(8), q);        // answered last
             imp_px_futex(vtr_w(8), 1, 2147483647, 0);
@@ -1399,6 +1412,44 @@ fn vt_vtr_start() -> u64 {
     syscall6(60, 0, 0, 0, 0, 0, 0);
     return 0;
 }
+
+// In the worker, its decoded block's transaction hashes (mempool.tl
+// mp_txh, into its own copy of the ring) copied to VTR_HX, their count at
+// 72 (left 0 when they do not fit).
+@grant(decode) fn vtr_hashes() -> u64 {
+    let n = pool_l(fld(0, B_TXS));
+    if n == 0 || n > MP_HXN {
+        return 0;
+    }
+    if mp_txh(0) != n {
+        return 0;
+    }
+    mem_copy(vtr_sl(VTR_HX, n * 32), mp_hxw(n * 32), n * 32);
+    store64(vtr_w(72), n);
+    return 0;
+}
+
+// The hashes of the block the worker answered last (vtr_hq: the request
+// that asked for them, after vtr_finish took it), as the current slot of
+// mempool.tl's ring keyed to digest d32: 1, else 0 (none, another
+// request's, or not n).
+var vtr_hq: u64;
+@span(d32, 32) fn vtr_hx_use(d32: u64, n: u64) -> u64 {
+    if vtr_sh == 0 || vtr_hq == 0 || n == 0 || n > MP_HXN {
+        return 0;
+    }
+    let q = vtr_hq;
+    vtr_hq = 0;
+    if load64(vtr_w(8)) != q || load64(vtr_w(24)) != 0 || load64(vtr_w(72)) != n {
+        return 0;
+    }
+    mp_hx_open();
+    mem_copy(mp_hxw(n * 32), vtr_sl(VTR_HX, n * 32), n * 32);
+    mp_hx_set(d32, n);
+    vt_n_vtrhx = wadd(vt_n_vtrhx, 1);
+    return 1;
+}
+var vt_n_vtrhx: u64;               // streamed blocks marked from the worker's hashes
 
 // 1 when the worker is still running (not reaped as dead), else 0 and the
 // worker forgotten.
@@ -1440,6 +1491,12 @@ fn vtr_wait(q: u64) -> u64 {
 // small block). The last request is answered first, so its bytes are not
 // overwritten under the worker.
 fn vtr_post(s: VtLink, n: u64) -> u64 {
+    return vtr_post_at(s, n, 0);
+}
+// vtr_post for any slot s holding a block's bytes (node/val_glue.tl
+// vg_sv_take's streamed block, not a VtLink of vt_path's chain); hx 1
+// asks for its transactions' hashes too (vtr_hx_use).
+fn vtr_post_at(s: u64, n: u64, hx: u64) -> u64 {
     if vtr_sh == 0 || s >= VT_N || n < VTR_MIN {
         return 0;
     }
@@ -1452,6 +1509,7 @@ fn vtr_post(s: VtLink, n: u64) -> u64 {
     }
     mem_copy(vtr_data(len), vt_bytes(vt_raw[s], len), len);
     store64(vtr_w(16), len);
+    store64(vtr_w(64), hx & 1);
     let q = wadd(vtr_q, 1);
     if q == 0 {
         q = 1;
@@ -2874,7 +2932,7 @@ var vt_n_svh: u64;                 // streamed blocks whose entries were marked
         return 0;
     }
     mh_begin(dg, imp_u(fld(0, 0), I_NUMBER));
-    if vt_vs_hx_use(dg, n) == 0 {
+    if vtr_hx_use(dg, n) == 0 && vt_vs_hx_use(dg, n) == 0 {
         mp_hx_for(dg);
         if mp_txh(0) != n {
             return 0;
@@ -2895,8 +2953,10 @@ var vt_n_svh: u64;                 // streamed blocks whose entries were marked
 // node/import.tl imp_sv_end against its header, xe_vfy_end). Verified: the
 // slot Valid, the block left open for its seal after the vote (vt_ds) as
 // vt_at leaves one, 0. Else the code, the block dropped (the glue verifies
-// it whole).
-@grant(decode) fn vt_sv_finish(s: u64, n: u64) -> u64 {
+// it whole). tq: the TL_VTR worker's request for slot s's transactions
+// root (vtr_post at the take, so it roots them while the tail runs), 0 to
+// root them here.
+@grant(decode) fn vt_sv_finish(s: u64, n: u64, tq: u64) -> u64 {
     if vt_sv_live == VtSvLive.Off || s >= VT_N {
         return ImpErr.UnavExec;
     }
@@ -2917,9 +2977,14 @@ var vt_n_svh: u64;                 // streamed blocks whose entries were marked
         e = imp_header_parent(hdr);
     }
     if e == 0 {
+        imp_txr_defer = ImpTxr.Inline;
+        if tq != 0 {
+            imp_txr_defer = ImpTxr.Defer;
+        }
         e = imp_body(0);
+        imp_txr_defer = ImpTxr.Inline;
     }
-    if e == 0 && imp_tx_root_checked != 1 {
+    if e == 0 && imp_tx_root_checked != 1 && (imp_txr_left != ImpTxl.Left || tq == 0) {
         e = ImpErr.TxRoot;
     }
     let h = xe_sv_end();
@@ -2928,6 +2993,17 @@ var vt_n_svh: u64;                 // streamed blocks whose entries were marked
     }
     if e == 0 {
         e = imp_sv_end(n);
+    }
+    // the worker's root against the header's, after imp_sv_end's roots
+    // (vtr_finish uses imp_root_m too); always taken once posted, so the
+    // next request does not overwrite bytes under the worker
+    vtr_hq = 0;
+    if tq != 0 && imp_txr_left == ImpTxl.Left && imp_tx_root_checked != 1 {
+        let te = vtr_finish(tq);
+        if e == 0 {
+            e = te;
+        }
+        vtr_hq = tq;             // its hashes for vt_sv_held (vtr_hx_use)
     }
     if e != 0 {
         // not this block's verdict: the whole-block verify gives it (its

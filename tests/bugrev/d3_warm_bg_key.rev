@@ -7,6 +7,6 @@
 class=missing-validation
 fix="d3scale, node/state_disk3_r3.tl d3s_env (never landed)"
 file=node/state_disk3_r3.tl
-edit='s/d3s_wbg = d3s_env\(bufaddr\(d3s_k_wbg\), 14, n, 0\);/d3s_wbg = d3s_env(bufaddr(d3s_k_wbg), 17, n, 0);/'
+edit='s/d3s_wbg = d3s_env\(bufaddr\(d3s_k_wbg\), 14, n, 1\);/d3s_wbg = d3s_env(bufaddr(d3s_k_wbg), 17, n, 1);/'
 test='bash tests/node/state_disk3/run.sh 1 300'
 want='FAIL '

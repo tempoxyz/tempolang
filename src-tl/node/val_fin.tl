@@ -93,6 +93,10 @@ fn node_fin_late() -> u64 {
     if vd_tr != 0 {
         vd_tr_ev('f', view, 0);
     }
+    // the blocks it finalizes go to the block store's writer now, so the
+    // writer files them while the feed below is read and vg_commit's
+    // bs_durable finds them written rather than waiting for them
+    vg_store_early(digest);
     mp_poll(sk_now_ms());
     let s = sxv_slot(view);
     let mine = 0;
@@ -191,6 +195,43 @@ var vg_ch: [u64; VT_DEPTH];
 // catching up never waits on a certificate the store could have kept.
 // Certificates the commit had but cwv_known did not (kept without one).
 var vg_n_cert_unk: u64;
+
+// vg_commit's puts, ahead of it (node_fin1): each block the finalization
+// of digest covers above the tip, put in the block store (its writer, when
+// forked, files it meanwhile). vg_commit puts them again, a no-op for each
+// one stored here (bs_by_height). Nothing is durable until its bs_durable.
+fn vg_store_early(digest: u64) -> u64 {
+    if vt_have_tip != 1 {
+        return 0;
+    }
+    let s = vt_find(digest);
+    if s == VT_NONE {
+        return 0;
+    }
+    let n = vt_path(s);
+    if n == VT_NONE || n == VT_DEPTH + VtSt.Invalid {
+        return 0;
+    }
+    let tip0 = vt_tip_num;
+    let i = 0;
+    while i < n && i < VT_DEPTH fuel VT_DEPTH {
+        let c = vt_chain[i];
+        if c >= VT_N {
+            return 0;
+        }
+        let h = vt_num[c];
+        if h > tip0 {
+            let cl = vt_len[c];
+            let z = 0;
+            if bs_by_height(h) == U64_ALL && bs_put(h, vgc_v32(c), mem_sl(bufaddr(vg_va), 32, 0, z), z, vt_rawb(c, cl), cl) == 1 {
+                vg_n_stored = wadd(vg_n_stored, 1);
+                rv_bf_stored(h);
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
 
 fn vg_commit(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> u64 {
     let n = 0;
