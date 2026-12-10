@@ -84,6 +84,9 @@ var xgg_k34: [u8; 8] = "rrh";
 var xgg_k35: [u8; 8] = "rrh_l";
 var xgg_k36: [u8; 8] = "rrh_w";
 var xgg_ksrw: [u8; 8] = "sr_w";
+var xgg_krq: [u8; 8] = "rrh_q";
+var xgg_krc: [u8; 8] = "rrh_c";
+var xgg_kr2: [u8; 8] = "rrh_2";
 var xg_n_old: u64;
 var xgg_k41: [u8; 8] = "sv_us";
 var xgg_k42: [u8; 16] = "sv_send_us";
@@ -605,6 +608,9 @@ fn xpv_init() -> u64 {
         vg_kv(bufaddr(xgg_k34), 8, xpp_n_rch);
         vg_kv(bufaddr(xgg_k35), 8, xpp_n_rchl);
         vg_kv(bufaddr(xgg_k36), 8, xpp_l_rchw);
+        vg_kv(bufaddr(xgg_krq), 8, xpp_l_rq);
+        vg_kv(bufaddr(xgg_krc), 8, xpp_l_rc);
+        vg_kv(bufaddr(xgg_kr2), 8, xpp_l_r2);
     }
     // TL_XE_SRD: the last seal's wait for its deferred state root (us)
     if xpp_srd == XppSrd.On {

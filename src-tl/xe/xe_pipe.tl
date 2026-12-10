@@ -178,11 +178,15 @@ enum XppRchArm {
 }
 var xpp_rch: XppTh;                   // Unread and Off alike: the receipts root on L
 var xpp_rch_arm: XppRchArm;
+var xpp_k_rrh2: [u8; 16] = "TL_XE_RRH2=";
 var xpp_rch_q: u64;                   // the last build's receipts post (xsl_rpost's sequence number; 0: none)
 var xpp_rchr: [u8; 32];               // the helper's receipts root
 var xpp_rr_at: u64;                  // xpp_header: the receipts root's string at xpp_p (moved by each xpp_close around it)
 var xpp_rr_off: Off;                 // xpp_block: the receipts root's 32 bytes at xpp_buf + xpp_rr_off
 var xpp_rr_ph: [u8; 32];             // the seal: the receipts root xpp_block wrote there (the placeholder)
+var xpp_l_rq: u64;                    // the last receipts post: us to the helper taking it up
+var xpp_l_rc: u64;                    // its work there
+var xpp_l_r2: u64;                    // its start to the second helper's answer
 var xpp_l_rchw: u64;                  // us the last seal waited for it
 var xpp_n_rch: u64;                   // blocks the helper rooted
 var xpp_n_rchl: u64;                  // built blocks L rooted with the helper on
@@ -1227,6 +1231,13 @@ fn xpp_th_start() -> u64 {
         xsl_init();
     }
     flush();
+    // TL_XE_RRH2 (default 1, with the receipts root on the helper): a
+    // second helper hashes the upper half of the receipts trie's deepest
+    // level (xe_seal.tl xsl_serve2) while the first hashes the rest
+    xsl_h2want = 0;
+    if rh != 0 && imp_env(bufaddr(xpp_k_rrh2), 11, 1) != 0 {
+        xsl_h2want = 1;
+    }
     x4_fork_skip(1);
     let e = xsl_start();
     x4_fork_skip(0);
@@ -1234,6 +1245,9 @@ fn xpp_th_start() -> u64 {
         return 0;
     }
     ly_child_of(xsl_hpid);
+    if xsl_h2pid != 0 {
+        ly_child_of(xsl_h2pid);
+    }
     if sh != 0 {
         xpp_th = XppTh.On;
         if m >= 2 {
@@ -1380,6 +1394,9 @@ fn xpp_rch_take(q: u64) -> u64 {
     let t0 = imp_now_us();
     let e = xsl_rwait(q, bufaddr(xpp_rchr));
     xpp_l_rchw = wsub(imp_now_us(), t0);
+    xpp_l_rq = xsl_rtime(0);
+    xpp_l_rc = xsl_rtime(1);
+    xpp_l_r2 = xsl_rtime(2);
     if e == 0 {
         xpp_n_rch = wadd(xpp_n_rch, 1);
         if xpp_rch != XppTh.Check {

@@ -246,6 +246,22 @@ var xsl_shk: u64;                 // the shared region, kept once the helper die
 var xsl_rseq: u64;                // the last receipts post
 var xsl_rn: u64;                  // its entries (0: none, or its copy overwritten)
 var xsl_hrr: [u8; 32];            // a receipts root (the helper's, or an answer waited for and dropped)
+// the second receipts helper (xsl_h2want before xsl_start): the deepest
+// level's upper part of each receipts post (xsl_r2half), its references
+// in a shared mapping of their own (xsl_sh2, at the offsets xsl_ref has)
+const XSL_S_R2REQ = 24;           // the caller's: the receipts post's sequence number for the second helper (XSL_STOP: exit); it waits on this word
+const XSL_S_R2DONE = 576;         // the second helper's answer: the sequence number it finished
+const XSL_S_R2ERR = 584;          // its result (0: its references are at xsl_sh2)
+const XSL_S_R2MID = 592;          // the first node it encoded (the end: its level's)
+const XSL_S_RT0 = 32;             // the caller's: the receipts post's time (ns, xo_now)
+const XSL_S_RTS = 600;            // the first helper's: when it took it up
+const XSL_S_RTE = 608;            // and when it answered
+const XSL_S_R2TE = 640;           // the second helper's: when it answered
+const XSL_R2MIN = 64;             // a deepest level of fewer nodes is not split
+var xsl_h2want: u64;              // 1: xsl_start forks the second helper too
+var xsl_sh2: u64;                 // its references' mapping (0: no second helper)
+var xsl_h2pid: u64;
+var xsl_h2n: u64;                 // receipts roots the first helper took the second's half for
 
 // ---- small helpers ----
 
@@ -1467,47 +1483,52 @@ fn xsl_pf(t: u64, x: u64) -> u64 {
     }
     while lv > 0 fuel XSL_NLEV {
         lv = lv - 1;
-        let x = xsl_lev[lv];
-        let e = xsl_lev[lv + 1];
-        let o = 0;
-        let h = 0;
-        while x < e && x < XSL_MAXND fuel XSL_MAXND {
-            if o > XSL_SBF || h >= XSL_HB {
-                xsl_flush(h);
-                o = 0;
-                h = 0;
-            }
-            let len = xsl_fast(t, x, o);
-            if len == 0 {
-                xsl_flush(h);
-                o = 0;
-                h = 0;
-                len = xsl_fast(t, x, 0);
-            }
-            if len == 0 || len == XSL_SBT {
-                let p = xsl_plen(t, x);
-                if p > XSL_SB - 16 {
-                    return xsl_halt();
-                }
-                len = rlp_hlen(p) + p;
-                if len > XSL_SB - o {
-                    xsl_flush(h);
-                    o = 0;
-                    h = 0;
-                }
-                if xsl_nput(t, x, o, p) != len {
-                    return xsl_halt();
-                }
-            }
-            if len > XSL_SB - o || h >= XSL_HB {
+        xsl_hlev(t, xsl_lev[lv], xsl_lev[lv + 1], out);
+    }
+    return 0;
+}
+
+// Nodes [x, e) of one level (xsl_hash's), encoded and hashed in batches.
+@span(out, 32) fn xsl_hlev(t: u64, xa: u64, e: u64, out: u64) -> u64 {
+    let x = xa;
+    let o = 0;
+    let h = 0;
+    while x < e && x < XSL_MAXND fuel XSL_MAXND {
+        if o > XSL_SBF || h >= XSL_HB {
+            xsl_flush(h);
+            o = 0;
+            h = 0;
+        }
+        let len = xsl_fast(t, x, o);
+        if len == 0 {
+            xsl_flush(h);
+            o = 0;
+            h = 0;
+            len = xsl_fast(t, x, 0);
+        }
+        if len == 0 || len == XSL_SBT {
+            let p = xsl_plen(t, x);
+            if p > XSL_SB - 16 {
                 return xsl_halt();
             }
-            h = xsl_queue(x, o, len, h, out);
-            o = o + len;
-            x = x + 1;
+            len = rlp_hlen(p) + p;
+            if len > XSL_SB - o {
+                xsl_flush(h);
+                o = 0;
+                h = 0;
+            }
+            if xsl_nput(t, x, o, p) != len {
+                return xsl_halt();
+            }
         }
-        xsl_flush(h);
+        if len > XSL_SB - o || h >= XSL_HB {
+            return xsl_halt();
+        }
+        h = xsl_queue(x, o, len, h, out);
+        o = o + len;
+        x = x + 1;
     }
+    xsl_flush(h);
     return 0;
 }
 
@@ -1714,17 +1735,175 @@ fn xsl_rserve(q: u64) -> u64 {
     let sh = xsl_shp();
     let n = load64(sh + XSL_S_RN);
     let e = XSL_E_N;
+    store64(sh + XSL_S_RTS, xo_now());
     if n <= XSL_MAXN {
         e = xsl_rvals(n);
         if e == 0 {
-            e = xsl_root(n, bufaddr(xsl_hrr));
+            e = xsl_root2(q, n, bufaddr(xsl_hrr));
         }
     }
     std_bytes_cp32(sh + XSL_S_RROOT, bufaddr(xsl_hrr));
+    store64(sh + XSL_S_RTE, xo_now());
     store64(sh + XSL_S_RERR, e);
     store64(sh + XSL_S_RDONE, q);
     xo_wake(sh + XSL_S_RDONE, 1);
     return 0;
+}
+
+// The deepest level of n's layout split for the second helper: its
+// first node, the first the second helper encodes, and its end, as
+// x0 | mid << 20 | end << 40 (n's layout laid out: xsl_shape), else 0 (a
+// level too small to split).
+fn xsl_r2cut() -> u64 {
+    let lv = xsl_nlev;
+    if lv == 0 || lv >= XSL_NLEV {
+        return 0;
+    }
+    let x0 = xsl_lev[lv - 1];
+    let x1 = xsl_lev[lv];
+    if x1 > XSL_MAXND || x0 >= x1 || x1 - x0 < XSL_R2MIN {
+        return 0;
+    }
+    let mid = x0 + (x1 - x0) / 2;
+    return x0 | (mid << 20) | (x1 << 40);
+}
+
+// The second helper's part of a receipts post of n entries: the values
+// (xsl_rvals), n's layout, the deepest level's nodes from its middle on
+// (xsl_r2cut) encoded and hashed, and their references copied into
+// xsl_sh2 at xsl_ref's offsets: 0, else an XSL_E_* code (no split: the
+// first helper does it all).
+fn xsl_r2half(n: u64) -> u64 {
+    if n < 2 || n > XSL_MAXN || xsl_sh2 == 0 {
+        return XSL_E_N;
+    }
+    let e = xsl_rvals(n);
+    if e != 0 || xsl_bad != 0 {
+        xsl_bad = 0;
+        return XSL_E_PUT;
+    }
+    e = xsl_shape(n);
+    if e != 0 {
+        return e;
+    }
+    let c = xsl_r2cut();
+    if c == 0 {
+        return XSL_E_N;
+    }
+    let mid = (c >> 20) & 0xfffff;
+    let x1 = c >> 40;
+    if mid >= x1 || x1 > XSL_MAXND {
+        return XSL_E_N;
+    }
+    xsl_hlev(0, mid, x1, bufaddr(xsl_hrr));
+    mem_copy(mpt_sl(xsl_sh2, XSL_REB, XSL_RE * mid, XSL_RE * (x1 - mid)), mpt_sl(bufaddr(xsl_ref), XSL_REB, XSL_RE * mid, XSL_RE * (x1 - mid)), XSL_RE * (x1 - mid));
+    store64(xsl_shp() + XSL_S_R2MID, mid);
+    return 0;
+}
+
+// The second helper's loop: wait on its request word, do its part of the
+// post (xsl_r2half) and answer with the sequence number. It dies with the
+// caller (xo_pdeath) and exits on XSL_STOP.
+fn xsl_serve2(ppid: u64) -> u64 {
+    xo_pdeath(ppid);
+    let sh = xsl_shp();
+    let last = 0;
+    let it = 0;
+    while it < 18446744073709551615 fuel 18446744073709551615 {
+        it = it + 1;
+        let r = load64(sh + XSL_S_R2REQ);
+        if r == last {
+            xo_wait(sh + XSL_S_R2REQ, r, 100000000);
+        } else if r == XSL_STOP {
+            xo_exit(0);
+        } else {
+            let e = xsl_r2half(load64(sh + XSL_S_RN));
+            store64(sh + XSL_S_R2TE, xo_now());
+            store64(sh + XSL_S_R2ERR, e);
+            store64(sh + XSL_S_R2DONE, r);
+            xo_wake(sh + XSL_S_R2DONE, 1);
+            last = r;
+        }
+    }
+    return 0;
+}
+
+// The first helper's receipts root for post q of n entries (values in
+// place, xsl_rvals): xsl_root, but with the second helper (xsl_sh2) the
+// deepest level's lower part here while it hashes the upper part, whose
+// references it then copies in (waiting at most about 200 ms for them,
+// else encoding that part itself).
+@span(out, 32) fn xsl_root2(q: u64, n: u64, out: u64) -> u64 {
+    if xsl_sh2 == 0 || xsl_ready == XslReady.Unset || xsl_bad != 0 || n < 2 {
+        return xsl_root(n, out);
+    }
+    let e = xsl_shape(n);
+    if e != 0 {
+        return e;
+    }
+    let c = xsl_r2cut();
+    if c == 0 {
+        return xsl_hash(0, out);
+    }
+    let x0 = c & 0xfffff;
+    let mid = (c >> 20) & 0xfffff;
+    let x1 = c >> 40;
+    if x0 >= mid || mid >= x1 || x1 > XSL_MAXND {
+        return xsl_hash(0, out);
+    }
+    xsl_hlev(0, x0, mid, out);
+    let sh = xsl_shp();
+    let got = 0;
+    let it = 0;
+    while it < 40 fuel 40 {
+        let d = load64(sh + XSL_S_R2DONE);
+        if d == q {
+            if load64(sh + XSL_S_R2ERR) == 0 && load64(sh + XSL_S_R2MID) == mid {
+                got = 1;
+            }
+            break;
+        }
+        xo_wait(sh + XSL_S_R2DONE, d, 5000000);
+        it = it + 1;
+    }
+    if got == 1 {
+        mem_copy(mpt_sl(bufaddr(xsl_ref), XSL_REB, XSL_RE * mid, XSL_RE * (x1 - mid)), mpt_sl(xsl_sh2, XSL_REB, XSL_RE * mid, XSL_RE * (x1 - mid)), XSL_RE * (x1 - mid));
+        xsl_h2n = wadd(xsl_h2n, 1);
+    } else {
+        xsl_hlev(0, mid, x1, out);
+    }
+    let lv = xsl_nlev;
+    if lv == 0 || lv >= XSL_NLEV {
+        return xsl_halt();
+    }
+    lv = lv - 1;
+    while lv > 0 fuel XSL_NLEV {
+        lv = lv - 1;
+        xsl_hlev(0, xsl_lev[lv], xsl_lev[lv + 1], out);
+    }
+    return 0;
+}
+
+// The last receipts post's times (us): k 0 from the post to the first
+// helper taking it up, 1 its work, 2 from its start to the second
+// helper's answer (0 without one). 0 without a helper.
+fn xsl_rtime(k: u64) -> u64 {
+    if xsl_sh == 0 {
+        return 0;
+    }
+    let sh = xsl_shp();
+    let t0 = load64(sh + XSL_S_RT0);
+    let ts = load64(sh + XSL_S_RTS);
+    if k == 0 {
+        return wsub(ts, t0) / 1000;
+    }
+    if k == 1 {
+        return wsub(load64(sh + XSL_S_RTE), ts) / 1000;
+    }
+    if xsl_h2pid == 0 {
+        return 0;
+    }
+    return wsub(load64(sh + XSL_S_R2TE), ts) / 1000;
 }
 
 // Fork the helper (after xsl_init, and after every mapping the raw
@@ -1756,6 +1935,21 @@ fn xsl_start() -> u64 {
         return 1;
     }
     xsl_hpid = pid;
+    if xsl_h2want == 1 {
+        xsl_sh2 = xo_map(XSL_REB, 0);
+        store64(sh + XSL_S_R2REQ, 0);
+        store64(sh + XSL_S_R2DONE, 0);
+        let p2 = xo_fork();
+        if p2 == 0 {
+            xsl_serve2(me);
+            xo_exit(0);
+        }
+        if sk_bad(p2) == 1 {
+            xsl_sh2 = 0;
+        } else {
+            xsl_h2pid = p2;
+        }
+    }
     return 0;
 }
 
@@ -1769,6 +1963,13 @@ fn xsl_stop() -> u64 {
     store64(sh + XSL_S_BELL, wadd(load64(sh + XSL_S_BELL), 1));
     xo_wake(sh + XSL_S_BELL, 1);
     xo_reap(xsl_hpid);
+    if xsl_h2pid != 0 {
+        store64(sh + XSL_S_R2REQ, XSL_STOP);
+        xo_wake(sh + XSL_S_R2REQ, 1);
+        xo_reap(xsl_h2pid);
+        xsl_h2pid = 0;
+        xsl_sh2 = 0;
+    }
     xsl_sh = 0;
     xsl_hpid = 0;
     return 0;
@@ -1900,6 +2101,11 @@ fn xsl_rpost(m: u64) -> u64 {
     }
     // the values, lengths and n before the sequence number, and it before
     // the doorbell (x86 keeps stores in order)
+    if xsl_h2pid != 0 {
+        store64(sh + XSL_S_R2REQ, xsl_rseq);
+        xo_wake(sh + XSL_S_R2REQ, 1);
+    }
+    store64(sh + XSL_S_RT0, xo_now());
     store64(sh + XSL_S_RREQ, xsl_rseq);
     store64(sh + XSL_S_BELL, wadd(load64(sh + XSL_S_BELL), 1));
     xo_wake(sh + XSL_S_BELL, 1);
