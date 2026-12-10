@@ -16,7 +16,9 @@
 //                            union_unique(ns || suffix_k, msg) (k as in
 //                            cwv_init: 0 notarize, 1 nullify, 2 finalize,
 //                            3 seed), deterministic, as commonware's
-//                            partial_sign_message
+//                            partial_sign_message; kept for
+//                            verify.tl's cwv_cert_own (cwv_own_put, called
+//                            only here)
 //   cws_vote(out, kind, epoch, view, parent, dig, me)
 //                            a signed Vote (vote and seed signatures) in
 //                            commonware's encoding into out; its length
@@ -158,6 +160,8 @@ fn cws_coef_load(j: u64) -> u64 {
 @span(sk, 32) fn cws_set_share(sk: u64) -> u64 {
     cwv_load(CWS_SK, sk, 32);
     cws_have_sk = CwsSk.Have;
+    // partials of the previous key are not ours any more
+    cwv_own_new();
     return 0;
 }
 
@@ -187,6 +191,7 @@ fn cws_coef_load(j: u64) -> u64 {
     let inf = cwx_ct_g1_to_affine(CWS_G1A, CWS_G1B);
     cwx_g1_compress(CWS_G1R, CWS_G1A, inf);
     cws_raw_bytes(CWS_G1R, out, 48);
+    cwv_own_put(k, msg, mlen, out);
     return 1;
 }
 

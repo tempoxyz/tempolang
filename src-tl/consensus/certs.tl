@@ -4,8 +4,10 @@
 // signature (threshold_recover_bytes: Lagrange at 0 over any t valid
 // partials gives the one threshold signature, so the bytes equal every
 // other honest validator's certificate). The certificate is checked with
-// cwv_cert against the identity before it leaves, so a bad partial (votes
-// are BLS-checked later, when the loop is idle) never yields a bad
+// cwv_cert_own against the identity before it leaves (cwv_cert, but no
+// pairing check for a threshold-1 certificate that is exactly our own
+// partials once our key is checked against the identity), so a bad partial
+// (votes are BLS-checked later, when the loop is idle) never yields a bad
 // certificate: the failing signer set is remembered and cct_drop of a signer
 // found faulty tries again without it. A queued vote whose partials built a
 // verified certificate (the same bytes, both the vote's and the seed's) is
@@ -296,7 +298,7 @@ fn cct_entry(v: u64, near: u64) -> u64 {
     let co = cct_outp();
     let len = cw_encode_cert(cw_win(co, 256, 0, CW_VMAX), kind, cct_epoch, v, par, rc, cw_win(cct_sigp(), 96, 0, 48), sig2);
     if cw_decode_cert(cw_win(co, 256, 0, len), len) == 1 {
-        let ok = cwv_cert(cct_identp());
+        let ok = cwv_cert_own(cct_identp());
         if ok == 1 {
             return cct_keep(ok, i, e, m, fresh, kind, v, par, len);
         }
@@ -307,7 +309,7 @@ fn cct_entry(v: u64, near: u64) -> u64 {
 }
 
 // Certificate i (made from signers m, the round's entry e, its seed new
-// when fresh) verified (a CertOk comes only from cwv_cert, tl0c/units.tl):
+// when fresh) verified (a CertOk comes only from verify.tl, tl0c/units.tl):
 // record it and send it, so no path sends an unverified certificate.
 @pre(i < CT_E && e < CT_W && kind <= 2) fn cct_keep(ok: CertOk, i: u64, e: u64, m: u64, fresh: u64, kind: u64, v: View, par: View, len: Len) -> u64 {
     cct_seedok[e] = 1;

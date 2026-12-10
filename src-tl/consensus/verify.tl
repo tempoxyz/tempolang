@@ -11,6 +11,9 @@
 //   cwv_init(ns, nslen)      once: crypto tables and the four namespaces
 //   cwv_vote(pk)             the last cw_decode_vote'd vote, both signatures
 //   cwv_cert(identity)       the last cw_decode_cert'd certificate
+//   cwv_cert_own(identity)   cwv_cert for a certificate we assembled: no
+//                            pairing check when it is our own partials and
+//                            our key was checked against identity
 //   cwv_known(m, n)          1 for the bytes of one cwv_cert verified lately
 //   cwv_seed(identity, epoch, view, seed)   a 48-byte seed signature alone
 // Each returns 1 when both signatures verify. cwv_n counts pairings checks.
@@ -341,8 +344,10 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
         cwv_ns = mem_alloc8(256);
         cwv_ready = 1;
     }
-    // the cached hashes are under the namespaces being replaced
+    // the cached hashes and our partials are under the namespaces being
+    // replaced
     cwv_hcache_clear();
+    cwv_own_new();
     // nslen <= 48 (halted above)
     if nslen <= 48 {
         cwv_ns_set(ns, nslen);
@@ -780,7 +785,8 @@ fn cwv_both_pts() -> u64 {
 }
 
 // A CertOk is made only in this file: by cwv_cert when the decoded
-// certificate verifies, or by cwv_known for bytes cwv_cert verified before.
+// certificate verifies, by cwv_cert_own for our own partials (below), or by
+// cwv_known for bytes cwv_cert verified before.
 sealed CertOk;
 
 // The last CWV_KN certificates cwv_cert verified, as their bytes (at most
@@ -853,6 +859,183 @@ var cwv_knext: u64;
         k = k + 1;
     }
     return 0;
+}
+
+// --- our own partials ------------------------------------------------------------
+
+// The last CWV_ON partial signatures cws_sign (sign.tl, the only caller of
+// cwv_own_put) made with the share key loaded now, as (k, msg, sig), msg at
+// most CWV_OML bytes. cwv_kgen is the key's generation: cws_set_share and
+// cwv_init (new namespaces) start a new one (cwv_own_new), and only entries
+// of the current one count.
+const CWV_ON = 8;
+const CWV_OML = 64;
+var cwv_okey: [u64; 8];
+var cwv_ogen: [u64; 8];
+var cwv_om: [u8; 512];
+var cwv_os: [u8; 384];
+var cwv_onext: u64;
+var cwv_kgen: u64;
+// Checked: a certificate whose two signatures are both entries of
+// generation cwv_ownkg verified against the cwv_ownid identity (a pairing
+// check), so our share key times G2 is that identity.
+machine CwvOwn {
+    None, Checked;
+    * -> None;
+    * -> Checked;
+}
+var cwv_ownok: CwvOwn;
+var cwv_ownkg: u64;
+var cwv_ownid: [u8; 96];
+// Certificates cwv_cert_own let through without a pairing check.
+var cwv_oskip: u64;
+
+fn cwv_own_new() -> u64 {
+    cwv_kgen = mem_inc(cwv_kgen);
+    cwv_ownok = CwvOwn.None;
+    return 0;
+}
+
+// The entry of the current generation holding (k, msg), or CWV_ON.
+@span(msg, mlen) @pre(k <= 3 && mlen <= CWV_OML) fn cwv_own_find(k: u64, msg: u64, mlen: u64) -> u64 {
+    let key = (1 << 40) | (k << 32) | mlen;
+    let e = 0;
+    while e < CWV_ON fuel 8 {
+        if cwv_okey[e] == key && cwv_ogen[e] == cwv_kgen {
+            let i = 0;
+            let same = 1;
+            while i < mlen && same == 1 fuel 64 {
+                let j = CWV_OML * e + i;
+                if j >= 512 || cwv_om[j] != mem_ld8(msg, mlen, i) {
+                    same = 0;
+                }
+                i = i + 1;
+            }
+            if same == 1 {
+                return e;
+            }
+        }
+        e = e + 1;
+    }
+    return CWV_ON;
+}
+
+// Our partial signature sig (48 bytes) over (k, msg), as cws_sign made it.
+@span(msg, mlen, sig, 48) @pre(k <= 3) fn cwv_own_put(k: u64, msg: u64, mlen: u64, sig: u64) -> u64 {
+    if mlen > CWV_OML {
+        return 0;
+    }
+    // a message signed again (a round's seed, once per vote) is one entry
+    let e = cwv_own_find(k, msg, mlen);
+    if e >= CWV_ON {
+        e = cwv_onext % CWV_ON;
+        cwv_onext = (e + 1) % CWV_ON;
+    }
+    // e < CWV_ON (both branches): the guard is for the checker
+    if e >= CWV_ON {
+        return 0;
+    }
+    cwv_okey[e] = 0;
+    let i = 0;
+    while i < mlen fuel 64 {
+        let j = CWV_OML * e + i;
+        if j < 512 {
+            cwv_om[j] = mem_ld8(msg, mlen, i) & 255;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < 48 fuel 48 {
+        let j = 48 * e + i;
+        if j < 384 {
+            cwv_os[j] = mem_ld8(sig, 48, i) & 255;
+        }
+        i = i + 1;
+    }
+    cwv_ogen[e] = cwv_kgen;
+    cwv_okey[e] = (1 << 40) | (k << 32) | mlen;
+    return 1;
+}
+
+// 1 when sig (48 bytes) is our partial over (k, msg) of the current key.
+@span(msg, mlen, sig, 48) @pre(k <= 3) fn cwv_own_has(k: u64, msg: u64, mlen: u64, sig: u64) -> u64 {
+    if mlen > CWV_OML {
+        return 0;
+    }
+    let e = cwv_own_find(k, msg, mlen);
+    if e >= CWV_ON {
+        return 0;
+    }
+    let i = 0;
+    while i < 48 fuel 48 {
+        let j = 48 * e + i;
+        if j >= 384 || cwv_os[j] != mem_ld8(sig, 48, i) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// 1 when both signatures of the decoded certificate are our partials.
+fn cwv_own_cert() -> u64 {
+    let kind = cw_kind;
+    // a decoded kind is at most Finalize (not ours otherwise)
+    if kind > VoteKind.Finalize {
+        return 0;
+    }
+    let ml = cw_msglen;
+    if cwv_own_has(kind, cw_msg_of(ml), ml, cw_vsig_s()) != 1 {
+        return 0;
+    }
+    let rl = cw_roundlen;
+    return cwv_own_has(3, cw_round_of(rl), rl, cw_ssig_s());
+}
+
+// 1 when identity (96 bytes) is cwv_ownid.
+@span(identity, 96) fn cwv_own_id(identity: u64) -> u64 {
+    let i = 0;
+    while i < 96 fuel 96 {
+        if cwv_ownid[i] != mem_ld8(identity, 96, i) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// cwv_cert for a certificate we assembled (consensus/certs.tl). When both
+// its signatures are our own partials (threshold 1: Lagrange at 0 over our
+// one partial is that partial) and a certificate of our partials already
+// verified against this identity under the current key, it is valid
+// without a pairing check: s = sk H(m) for both messages (the bytes
+// cws_sign made, under the current key and namespaces) and sk G2 = identity
+// (that check: e(sk (H1 + r H2), G2) = e(H1 + r H2, identity) with H1 + r
+// H2 != 0), so e(s, G2) = e(H(m), identity). Otherwise it is cwv_cert, and
+// a certificate of our partials that passes records the identity. With a
+// threshold above 1 our share key is not the identity, so that check never
+// passes and every certificate gets the pairing check.
+@span(identity, 96) fn cwv_cert_own(identity: u64) -> CertOk {
+    let mine = cwv_own_cert();
+    if mine == 1 && cwv_ownok == CwvOwn.Checked && cwv_ownkg == cwv_kgen && cwv_own_id(identity) == 1 {
+        let cl = cw_clen;
+        // cwv_kkeep keeps any decoded certificate (at most CWV_KCAP bytes)
+        if cwv_kkeep(cw_cbuf_of(cl), cl) == 1 {
+            cwv_oskip = mem_inc(cwv_oskip);
+            return 1;
+        }
+    }
+    let ok = cwv_cert(identity);
+    if ok == 1 && mine == 1 {
+        let i = 0;
+        while i < 96 fuel 96 {
+            cwv_ownid[i] = mem_ld8(identity, 96, i) & 255;
+            i = i + 1;
+        }
+        cwv_ownkg = cwv_kgen;
+        cwv_ownok = CwvOwn.Checked;
+    }
+    return ok;
 }
 
 // A seed signature (48 bytes at seed) of round (epoch, view) against the

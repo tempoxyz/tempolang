@@ -4954,6 +4954,14 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   certificate; ct_drop of a faulty signer retries without it), then
   broadcast on channel 1 and handed to the voter between handlers; each
   (view, kind) goes out once, assembled or forwarded as first received.
+  At threshold 1 (one validator) the check is cwv_cert_own: a certificate
+  whose two signatures are exactly partials cws_sign made under the
+  current key (verify.tl keeps the last 8) needs no pairing check once one
+  such certificate passed cwv_cert against the same identity under that
+  key (that check proves sk G2 = identity, so s = sk H(m) verifies); each
+  cws_set_share or cwv_init starts over. A threshold above 1 never skips
+  (a share key is not the identity). One validator saves the two pairing
+  checks per block (notarization and finalization).
   simplex_certs rebuilds commonware's 14 recorded certificates byte for
   byte from their votes, and every t-subset of each group gives the same
   bytes. Live on the devnet (110 s): 65 notarizations, 18 nullifications

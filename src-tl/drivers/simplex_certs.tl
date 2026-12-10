@@ -13,6 +13,13 @@
 //   seeds    every certificate's seed signature verifies alone for its
 //            round (cwv_seed) and fails for the next view
 //   far      a vote 6400 views ahead, then a group: still its certificate
+//   own      threshold 1, our own share key (cwv_cert_own): the first
+//            certificate of our partials gets the pairing check, later ones
+//            none (each still verifies alone); a wrong partial (a valid
+//            point, another view's) and a partial of an older key get the
+//            pairing check (rejected / accepted); a new key is checked
+//            again; a key that is not the identity is never let through;
+//            the fixture's threshold-3 certificates are never let through
 // Prints counts and "ok"; exits 1 on failure.
 
 
@@ -44,6 +51,18 @@ var tc_em: [u8; 16384];
 var tc_eml: [u64; 64];
 var tc_emn: u64;
 var tc_tmp: [u8; 512];
+// own: share keys, the identity (our key), a digest, vote scratch, and the
+// counters before a step (tc_osnap)
+var tc_osk: [u8; 32];
+var tc_osk2: [u8; 32];
+var tc_oid: [u8; 96];
+var tc_odig: [u8; 32];
+var tc_ov: [u8; 512];
+var tc_ovs: [u8; 48];
+var tc_on: u64;
+var tc_os: u64;
+var tc_ob: u64;
+var tc_oe: u64;
 
 @span(return, 5) fn tc_nsp() -> u64 {
     return bufaddr(tc_tempo);
@@ -198,6 +217,69 @@ fn tc_emitted(l: u64) -> u64 {
         k = k + 1;
     }
     return 0;
+}
+
+@span(return, 32) fn tc_oskp() -> u64 {
+    return bufaddr(tc_osk);
+}
+
+@span(return, 32) fn tc_osk2p() -> u64 {
+    return bufaddr(tc_osk2);
+}
+
+@span(return, 96) fn tc_oidp() -> u64 {
+    return bufaddr(tc_oid);
+}
+
+@span(return, 32) fn tc_odigp() -> u64 {
+    return bufaddr(tc_odig);
+}
+
+@span(return, 512) fn tc_ovp() -> u64 {
+    return bufaddr(tc_ov);
+}
+
+@span(return, 48) fn tc_ovsp() -> u64 {
+    return bufaddr(tc_ovs);
+}
+
+// Our signed vote (kind, view, parent view - 1) as signer me into tc_ov;
+// its length (halts unless it has both signatures).
+fn tc_ovote(kind: VoteKind, view: u64, me: u64) -> u64 {
+    let n = cws_vote(mem_sl(tc_ovp(), 512, 0, CW_VMAX), kind, 1, view, mem_sub(view, 1), tc_odigp(), me);
+    if n < 96 || n > CW_VMAX {
+        mem_bad();
+        return 0;
+    }
+    return n;
+}
+
+fn tc_ofeed(n: u64) -> u64 {
+    if n > 512 {
+        mem_bad();
+        return 0;
+    }
+    cct_vote(mem_sl(tc_ovp(), 512, 0, n), n);
+    cct_qn = 0;
+    return 0;
+}
+
+fn tc_osnap() -> u64 {
+    tc_on = cwv_n;
+    tc_os = cwv_oskip;
+    tc_ob = cct_vbad;
+    tc_oe = tc_emn;
+    return 0;
+}
+
+// Since tc_osnap: de certificates emitted, dn pairing checks, ds let
+// through, db rejected; else failure code.
+fn tc_oexp(code: u64, de: u64, dn: u64, ds: u64, db: u64) -> u64 {
+    if tc_emn != mem_add(tc_oe, de) || cwv_n != mem_add(tc_on, dn) || cwv_oskip != mem_add(tc_os, ds) || cct_vbad != mem_add(tc_ob, db) {
+        tc_bad(code, 0);
+        return 0;
+    }
+    return 1;
 }
 
 fn tc_bad(code: u64, l: u64) -> u64 {
@@ -471,6 +553,109 @@ fn main() -> u64 {
         }
         l = l + 1;
     }
+    // own: threshold 1 with our share key as the identity
+    let fixskip = cwv_oskip;
+    if fixskip != 0 {
+        tc_bad(10, fixskip);
+    }
+    let ownok = 0;
+    let i = 0;
+    while i < 32 fuel 32 {
+        tc_osk[i] = i + 1;
+        tc_osk2[i] = i + 2;
+        tc_odig[i] = 7 * i + 3;
+        i = i + 1;
+    }
+    cws_set_share(tc_oskp());
+    cws_my_pk(tc_oidp());
+    cws_poly(tc_oidp(), 96, 1);
+    cct_init(tc_oidp(), 1, 1);
+    tc_emn = 0;
+    let s0 = cwv_oskip;
+    // first certificate: checked; then none
+    tc_osnap();
+    tc_ofeed(tc_ovote(VoteKind.Notarize, 1, 0));
+    ownok = mem_add(ownok, tc_oexp(11, 1, 1, 0, 0));
+    tc_osnap();
+    tc_ofeed(tc_ovote(VoteKind.Finalize, 1, 0));
+    ownok = mem_add(ownok, tc_oexp(12, 1, 0, 1, 0));
+    tc_osnap();
+    tc_ofeed(tc_ovote(VoteKind.Notarize, 2, 0));
+    ownok = mem_add(ownok, tc_oexp(13, 1, 0, 1, 0));
+    // each emitted certificate verifies alone
+    let k = 0;
+    while k < tc_emn && k < 64 fuel 64 {
+        let cl = tc_eml[k];
+        if cl > 256 {
+            mem_bad();
+            return 1;
+        }
+        if cw_decode_cert(mem_sl(tc_emp(), TC_EMN, 256 * k, cl), cl) == 1 && cwv_both(tc_oidp()) == 1 {
+            ownok = mem_inc(ownok);
+        } else {
+            tc_bad(14, k);
+        }
+        k = k + 1;
+    }
+    // a wrong partial (view 2's vote signature on view 3, signer 1): the
+    // pairing check rejects it; ours for view 3 then goes through
+    let n2 = tc_ovote(VoteKind.Notarize, 2, 1);
+    let j = 0;
+    while j < 48 fuel 48 {
+        let p = mem_add(mem_sub(n2, 96), j);
+        if p < 512 {
+            mem_st8(tc_ovsp(), 48, j, mem_ld8(tc_ovp(), 512, p));
+        }
+        j = j + 1;
+    }
+    let n3 = tc_ovote(VoteKind.Notarize, 3, 1);
+    j = 0;
+    while j < 48 fuel 48 {
+        let p = mem_add(mem_sub(n3, 96), j);
+        if p < 512 {
+            mem_st8(tc_ovp(), 512, p, mem_ld8(tc_ovsp(), 48, j));
+        }
+        j = j + 1;
+    }
+    tc_osnap();
+    tc_ofeed(n3);
+    ownok = mem_add(ownok, tc_oexp(15, 0, 1, 0, 1));
+    tc_osnap();
+    tc_ofeed(tc_ovote(VoteKind.Notarize, 3, 0));
+    ownok = mem_add(ownok, tc_oexp(16, 1, 0, 1, 0));
+    // the key loaded again: checked again, then none
+    cws_set_share(tc_oskp());
+    tc_osnap();
+    tc_ofeed(tc_ovote(VoteKind.Notarize, 4, 0));
+    ownok = mem_add(ownok, tc_oexp(17, 1, 1, 0, 0));
+    tc_osnap();
+    tc_ofeed(tc_ovote(VoteKind.Finalize, 4, 0));
+    ownok = mem_add(ownok, tc_oexp(18, 1, 0, 1, 0));
+    // a valid partial of the previous key: checked, accepted, and it does
+    // not count as a key check (the next one of ours is checked)
+    let n5 = tc_ovote(VoteKind.Notarize, 5, 0);
+    cws_set_share(tc_oskp());
+    tc_osnap();
+    tc_ofeed(n5);
+    ownok = mem_add(ownok, tc_oexp(19, 1, 1, 0, 0));
+    tc_osnap();
+    tc_ofeed(tc_ovote(VoteKind.Finalize, 5, 0));
+    ownok = mem_add(ownok, tc_oexp(20, 1, 1, 0, 0));
+    tc_osnap();
+    tc_ofeed(tc_ovote(VoteKind.Notarize, 6, 0));
+    ownok = mem_add(ownok, tc_oexp(21, 1, 0, 1, 0));
+    // a key that is not the identity: every certificate checked, rejected
+    cws_set_share(tc_osk2p());
+    tc_osnap();
+    tc_ofeed(tc_ovote(VoteKind.Notarize, 7, 0));
+    ownok = mem_add(ownok, tc_oexp(22, 0, 1, 0, 1));
+    tc_osnap();
+    tc_ofeed(tc_ovote(VoteKind.Finalize, 7, 0));
+    ownok = mem_add(ownok, tc_oexp(23, 0, 1, 0, 1));
+    tc_osnap();
+    tc_ofeed(tc_ovote(VoteKind.Notarize, 8, 0));
+    ownok = mem_add(ownok, tc_oexp(24, 0, 1, 0, 1));
+    let oskip = mem_sub(cwv_oskip, s0);
     put('c'); put('e'); put('r'); put('t'); put('s'); put(' ');
     put_num(streamed); put('/'); put_num(certs);
     put(' '); put('n'); put('/'); put('z'); put('/'); put('f'); put(' ');
@@ -491,6 +676,8 @@ fn main() -> u64 {
     } else {
         put('n'); put('o');
     }
+    put(' '); put('o'); put('w'); put('n'); put(' ');
+    put_num(ownok); put('/'); put_num(oskip);
     put(' '); put('v'); put('e'); put('r'); put('i'); put('f'); put('y'); put(' ');
     put_num(cct_vok); put('/'); put_num(mem_add(cct_vok, cct_vbad));
     if tc_fail == 0 {
