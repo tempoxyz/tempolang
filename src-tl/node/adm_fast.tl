@@ -384,6 +384,20 @@ fn af_shape(t: u64) -> u64 {
     return 1;
 }
 
+// The committed head's value of a20's slot sl into v (every state read
+// here): while the head is lazy (a sealed block left
+// applied, node/state_full.tl ovl_home_lazy) from the applied overlay that
+// wrote the slot (bk_state_head_sload, as xe/xe_seam_node.tl's balance
+// read), rather than putting the whole head back (state_sload's
+// bk_state_home_s), which cost L ~12 ms for a general record pl_admit took
+// before a proposal at 32k-transaction blocks.
+@span(a20, 20, sl, 32, v, 32) fn af_sload(a20: u64, sl: u64, v: u64) -> u64 {
+    if bk_home_due != 0 && bk_state_head_sload(a20, sl, v) == 1 {
+        return IfRes.Ok;
+    }
+    return tp_if_sload(a20, sl, v);
+}
+
 // The per-head facts for env (header above): 1 when they all hold.
 @ensures(result <= 1)
 @span(env, BE_SIZE) fn af_facts(env: u64) -> u64 {
@@ -412,19 +426,19 @@ fn af_shape(t: u64) -> u64 {
     let v = bufaddr(af_v);
     // currency (slot 4): "USD", short form (length 3: last byte 6)
     hd_u64_32(sl, HD_T20_CURRENCY);
-    if tp_if_sload(pa, sl, v) != IfRes.Ok || load8(v + 31) != 6 || load8(v) != 0x55 || load8(v + 1) != 0x53 || load8(v + 2) != 0x44 {
+    if af_sload(pa, sl, v) != IfRes.Ok || load8(v + 31) != 6 || load8(v) != 0x55 || load8(v + 1) != 0x53 || load8(v + 2) != 0x44 {
         return 0;
     }
     // not paused (slot 12)
     hd_u64_32(sl, 12);
-    if tp_if_sload(pa, sl, v) != IfRes.Ok || hd_iszero(v, 32) == 0 {
+    if af_sload(pa, sl, v) != IfRes.Ok || hd_iszero(v, 32) == 0 {
         return 0;
     }
     // transfer policy ALLOW_ALL (1): the registry's binding (slot 4,
     // is_set byte 23, id bytes 24..31) when set, else the token's slot 7,
     // bytes 4..11
     af_map(sl, pa, 20, 4);
-    if tp_if_sload(bufaddr(af_403), sl, v) != IfRes.Ok {
+    if af_sload(bufaddr(af_403), sl, v) != IfRes.Ok {
         return 0;
     }
     if load8(v + 23) != 0 {
@@ -433,13 +447,13 @@ fn af_shape(t: u64) -> u64 {
         }
     } else {
         hd_u64_32(sl, 7);
-        if tp_if_sload(pa, sl, v) != IfRes.Ok || np_be(v + 4, 8) != 1 {
+        if af_sload(pa, sl, v) != IfRes.Ok || np_be(v + 4, 8) != 1 {
             return 0;
         }
     }
     // the beneficiary's validator token (fee manager slot 0): pathUSD
     af_map(sl, env + BE_COINBASE, 20, 0);
-    if tp_if_sload(bufaddr(af_fm), sl, v) != IfRes.Ok {
+    if af_sload(bufaddr(af_fm), sl, v) != IfRes.Ok {
         return 0;
     }
     if hd_iszero(v, 32) == 0 && af_is_path(v + 12) == 0 {
@@ -453,7 +467,7 @@ fn af_shape(t: u64) -> u64 {
     // the expiring-nonce ring slot at the pointer: empty, or its hash expired
     let an = bufaddr(af_non);
     hd_u64_32(sl, 3);
-    if tp_if_sload(an, sl, v) != IfRes.Ok || hd_iszero(v, 28) == 0 {
+    if af_sload(an, sl, v) != IfRes.Ok || hd_iszero(v, 28) == 0 {
         return 0;
     }
     let ptr = hd_be64(v);
@@ -463,12 +477,12 @@ fn af_shape(t: u64) -> u64 {
     let rk = bufaddr(af_rk);
     hd_u64_32(rk, ptr);
     af_map(sl, rk, 32, 2);
-    if tp_if_sload(an, sl, rk) != IfRes.Ok {
+    if af_sload(an, sl, rk) != IfRes.Ok {
         return 0;
     }
     if hd_iszero(rk, 32) == 0 {
         af_map(sl, rk, 32, 1);
-        if tp_if_sload(an, sl, v) != IfRes.Ok || hd_iszero(v, 24) == 0 || hd_be64(v) > load64(env + BE_TIMESTAMP) {
+        if af_sload(an, sl, v) != IfRes.Ok || hd_iszero(v, 24) == 0 || hd_be64(v) > load64(env + BE_TIMESTAMP) {
             return 0;
         }
     }
@@ -494,7 +508,7 @@ fn af_shape(t: u64) -> u64 {
         return 0;
     }
     af_map(sl, a20, 20, HD_T20_BALANCES);
-    if tp_if_sload(bufaddr(af_path), sl, v) != IfRes.Ok {
+    if af_sload(bufaddr(af_path), sl, v) != IfRes.Ok {
         return 0;
     }
     store64(e, af_sgen);
@@ -529,7 +543,7 @@ fn af_shape(t: u64) -> u64 {
         return 0;
     }
     af_map(sl, p20, 20, HD_T20_BALANCES);
-    if tp_if_sload(bufaddr(af_path), sl, v) != IfRes.Ok {
+    if af_sload(bufaddr(af_path), sl, v) != IfRes.Ok {
         return 0;
     }
     store64(e, af_sgen);
@@ -650,12 +664,12 @@ fn af_shape(t: u64) -> u64 {
     keccak256(b, 40, k1);
     af_map(k2, k1, 32, HD_KC_LIMITS);
     hd_map2(sl, bufaddr(af_path), 20, k2);
-    if tp_if_sload(akc, sl, kv) != IfRes.Ok {
+    if af_sload(akc, sl, kv) != IfRes.Ok {
         return 0;
     }
     let k3 = bufaddr(af_k3);
     hd_add32(k3, sl, 1);
-    if tp_if_sload(akc, k3, k2) != IfRes.Ok {
+    if af_sload(akc, k3, k2) != IfRes.Ok {
         return 0;
     }
     let rw = bufaddr(af_rw);
@@ -686,7 +700,7 @@ fn af_shape(t: u64) -> u64 {
     let k2 = bufaddr(af_k2);
     af_map(k1, a20, 20, HD_KC_KEYS);
     hd_map2(sl, kid, 20, k1);
-    if tp_if_sload(akc, sl, kv) != IfRes.Ok {
+    if af_sload(akc, sl, kv) != IfRes.Ok {
         return 0;
     }
     if load8(kv + 21) != 0 {
@@ -1024,7 +1038,7 @@ sealed AfOk = af_admit;
     // (node/handler.tl hd_seen_note: disk3's mempool answers it from the
     // owner's seen set, node/state_disk3_rds.tl)
     hd_seen_note(sl);
-    if tp_if_sload(bufaddr(af_non), sl, v) != IfRes.Ok || hd_iszero(v, 24) == 0 || hd_be64(v) > now {
+    if af_sload(bufaddr(af_non), sl, v) != IfRes.Ok || hd_iszero(v, 24) == 0 || hd_be64(v) > now {
         return 0;
     }
     af_n_fast = wadd(af_n_fast, 1);
