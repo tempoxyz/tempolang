@@ -363,6 +363,39 @@ var xad_hi: u64;               // the high word of the last xad_mul / xad_fee
     return xad_at(XR_SZ * (ref & XAD_PMK), XR_SZ);
 }
 
+// The seen key's trie key, made here rather than on the leader: a slot
+// whose raw bytes are at most XAD_TKT keeps, from XAD_TKT of its raw cell,
+// a word 1 when the rest holds its record's seen key (XR_SEEN) at XAD_TKO
+// and that key's trie key (keccak256 of it) right after, written by every
+// fill of the cell after the raw bytes (xad_tkput, the general tier's
+// xad_tkoff the word 0); x3_keys_at (xe_x3.tl, through xe_src.tl
+// xe_src_tk) takes the trie key while the word is 1 and the kept key is
+// the record's XR_SEEN.
+const XAD_TKT = 440;           // XAD_RAWC - 72
+const XAD_TKO = 448;
+
+// Slot ref's seen key and its trie key into its raw cell (d its record,
+// len its raw bytes), when the bytes leave room.
+@span(d, XR_SZ) fn xad_tkput(ref: u64, d: u64, len: u64) -> u64 {
+    if len > XAD_TKT {
+        return 0;
+    }
+    let c = xad_raw(ref);
+    hd_copy(mem_sl(c, XAD_RAWC, XAD_TKO, 32), mem_sl(d, XR_SZ, XR_SEEN, 32), 32);
+    keccak256(mem_sl(c, XAD_RAWC, XAD_TKO, 32), 32, mem_sl(c, XAD_RAWC, XAD_TKO + 32, 32));
+    store64(c + XAD_TKT, 1);
+    return 1;
+}
+
+// Slot ref's raw cell without them (len its raw bytes).
+@insns(60) fn xad_tkoff(ref: u64, len: u64) -> u64 {
+    if len > XAD_TKT {
+        return 0;
+    }
+    store64(xad_raw(ref) + XAD_TKT, 0);
+    return 1;
+}
+
 // Its raw bytes (XAD_RAWC).
 @insns(37)
 @span(return, XAD_RAWC) fn xad_raw(ref: u64) -> u64 {
@@ -1021,6 +1054,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
     xad_copyr(d, r);
     xad_copy(xad_raw(ref), raw + off, rawn - off, len);
     store64(d + XR_RAW, wadd(xad_rawb, XAD_RAWC * ref));
+    xad_tkput(ref, d, len);
     xr_set_idx(d, si, ri);
     xr_set_colf(d, tc, fc, nf);
     if (nf & XR_F_HOT) == 0 {
@@ -1060,6 +1094,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
     xad_copyr(d, r);
     xad_copy(xad_raw(ref), raw, len, len);
     store64(d + XR_RAW, wadd(xad_rawb, XAD_RAWC * ref));
+    xad_tkoff(ref, len);
     xr_set_idx(d, XR_NOIDX, XR_NOIDX);
     xr_set_colf(d, XR_NOCOL, XR_NOCOL, nf);
     xr_set_fp_slot(d, XR_FP_NONE);

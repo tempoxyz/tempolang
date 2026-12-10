@@ -3013,6 +3013,8 @@ fn x3_keys(h: u64) -> u64 {
 }
 
 // x3_keys over positions h0 .. h (a streamed block's chunk).
+const X3_TKPF = 12;                // x3_keys_at's prefetch distance for admission's trie keys (xe_src_tkpf)
+var x3_n_atk: u64;                 // seen trie keys x3_keys_at took from admission (xe_src_tk)
 fn x3_keys_at(h0: u64, h: u64) -> u64 {
     if h > PR_MAXTX || h0 > h {
         return 0;
@@ -3117,6 +3119,10 @@ fn x3_keys_at(h0: u64, h: u64) -> u64 {
             xe_kmany(j3);
             j3 = 0;
         }
+        let ip3 = wadd(i3, X3_TKPF);
+        if ip3 < h && ip3 < PR_MAXTX && x3_vm == 0 {
+            xe_src_tkpf(x3_ref(ip3));
+        }
         let x3 = x3_tsp(i3);
         let r3 = x3_rec(i3);
         let si = x3_mki(r3);
@@ -3126,6 +3132,12 @@ fn x3_keys_at(h0: u64, h: u64) -> u64 {
             if mem_eq(mem_sl(st, 64, 0, 32), r3 + XR_SEEN, 32) == 1 {
                 hd_copy(x3 + X3_TSTR, mem_sl(st, 64, 32, 32), 32);
                 x3_n_stk = wadd(x3_n_stk, 1);
+                hit = 1;
+            }
+        }
+        if hit == 0 && x3_vm == 0 {
+            if xe_src_tk(x3_ref(i3), r3, x3 + X3_TSTR) == 1 {
+                x3_n_atk = wadd(x3_n_atk, 1);
                 hit = 1;
             }
         }
@@ -4395,7 +4407,7 @@ fn x3_done(exe: u64) -> u64 {
 
 // ---- counters ----------------------------------------------------------------------
 
-var x3_w: [u8; 384] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_rest_us x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n x3_asm_us x3_imp_us x3_aft_us x3_r3s_us x3_r3w_us x3_root_us x3_gn x3_gh x3_cov x3_esk x3_gclean x3_gexp x3_gxc x3_gxp x3_gxn x3_keep x3_hk x3_hkt x3_sp x3_spl x3_stk x3_rkt ";
+var x3_w: [u8; 384] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_rest_us x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n x3_asm_us x3_imp_us x3_aft_us x3_r3s_us x3_r3w_us x3_root_us x3_gn x3_gh x3_cov x3_esk x3_gclean x3_gexp x3_gxc x3_gxp x3_gxn x3_keep x3_hk x3_hkt x3_sp x3_spl x3_stk x3_rkt x3_atk ";
 
 // Word k of x3_w, then "=" v.
 fn x3_kv(k: u64, v: u64) -> u64 {
@@ -4570,6 +4582,7 @@ fn x3_result() -> u64 {
     x3_kv(40, xn_sp_late());
     x3_kv(41, x3_n_stk);
     x3_kv(42, x3_n_rkt);
+    x3_kv(43, x3_n_atk);
     x3_wprint(1);
     x4_print(1);
     x3r_print(1);

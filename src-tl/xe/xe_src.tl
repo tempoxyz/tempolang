@@ -480,6 +480,34 @@ fn xsv_sh_def() -> u64 {
     return xsv_rawa + r * XSV_RAWC;
 }
 
+// Ref r's seen trie key (keccak256 of its record x's XR_SEEN) into out
+// while admission's raw cell keeps it beside that key, marked (xe_adm.tl
+// xad_tkput): 1, else 0 (out untouched).
+@span(x, XR_SZ, out, 32) fn xe_src_tk(r: u64, x: u64, out: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 && xr_raw_len(x) <= XAD_TKT {
+            let c = xe_src_rawc(r, XAD_RAWC);
+            if load64(c + XAD_TKT) == 1 && mem_eq(mem_sl(c, XAD_RAWC, XAD_TKO, 32), mem_sl(x, XR_SZ, XR_SEEN, 32), 32) == 1 {
+                hd_copy(out, mem_sl(c, XAD_RAWC, XAD_TKO + 32, 32), 32);
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+// Prefetches the lines of ref r's raw cell xe_src_tk reads.
+fn xe_src_tkpf(r: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            let c = xe_src_rawc(r, XAD_RAWC);
+            prefetch(c + XAD_TKT);
+            prefetch(c + XAD_TKO);
+        }
+    }
+    return 0;
+}
+
 // Ref r's raw cell, its first n bytes, as xe_src_raw, with r's record x
 // (xe_src_rec(r)) at hand: a big raw's cell from x's raw_ref, the record
 // not looked up again (xe_pipe.tl xpp_item_len's budget).
