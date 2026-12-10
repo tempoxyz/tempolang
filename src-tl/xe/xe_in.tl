@@ -3021,6 +3021,18 @@ fn xin_lfree(r: u64) -> u64 {
 // never frees the pending debit of a transaction whose block the cell
 // does not show yet.
 fn xin_lref(r: u64) -> u64 {
+    let p = xin_lpick(r);
+    if p == 0 {
+        return 0;
+    }
+    xin_lread(wsub(p, 1), r);
+    return 1;
+}
+
+// xin_lref's first half: the sender of admission's ref r to read again, as
+// its index + 1, once a step a sender; 0 none (xsa_flush picks a step's
+// senders first, then reads them with their state prefetched ahead).
+fn xin_lpick(r: u64) -> u64 {
     if xin_role != XinRole.Lead || xin_aon != 1 || r >= xin_alo {
         return 0;
     }
@@ -3051,10 +3063,43 @@ fn xin_lref(r: u64) -> u64 {
         }
         xin_rfk[h] = k;
     }
-    // its balances key: xi's record of the account holds it (XA_BKEY)
-    // once the kernel met it; else xsn_bal_fill hashes it
-    xsn_bal_fill(si, x + XR_SENDER, xin_lhd, 1, xi_bkey(si));
-    return 1;
+    return wadd(si, 1);
+}
+
+// xin_lref's second half: sender si (xin_lpick's) of ref r read again. Its
+// balances key: xi's record of the account holds it (XA_BKEY) once the
+// kernel met it; else xsn_bal_fill hashes it.
+fn xin_lread(si: u64, r: u64) -> u64 {
+    xsn_bal_fill(si, xe_src_rec(r) + XR_SENDER, xin_lhd, 1, xi_bkey(si));
+    return 0;
+}
+
+// Hints ahead of xin_lread(si, r), whose reads were DRAM misses: stage 0
+// xi's record of the account, its balance cell and the state's account
+// cell; 1 the account record; 2 the balances slot's cell; 3 its record
+// (store/state.tl bk_state_sprefetch). Reads nothing it writes.
+fn xin_lpf(si: u64, r: u64, stage: u64) -> u64 {
+    if si >= XI_MAX {
+        return 0;
+    }
+    let a = xe_src_rec(r) + XR_SENDER;
+    if stage == 0 {
+        if xi_ax == 1 && xi_okm != 0 {
+            prefetch(xi_okp(si));
+            prefetch(xi_rec(si) + XA_BKEY);
+        }
+        if xsn_bal0 != 0 && si < xsn_baln {
+            prefetch(xsn_balc(si));
+        }
+        return bk_state_sprefetch(a, a, 2);
+    }
+    if stage == 1 {
+        return bk_state_sprefetch(a, a, 3);
+    }
+    if xi_bkey(si) == 0 {
+        return 0;
+    }
+    return bk_state_sprefetch(a, mem_sl(xi_rec(si), XI_REC, XA_BKEY, 32), stage - 2);
 }
 
 // The leader: its head's timestamp (s), 0 before it has one.

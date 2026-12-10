@@ -73,6 +73,21 @@ fn xsa_push(r: u64) -> u64 {
     return 1;
 }
 
+// xsa_flush's senders to read again (xe_in.tl xin_lpick's index, and the
+// ref whose record names it), at most XSA_U a flush; past it read at once.
+const XSA_U = 32768;
+const XSA_PF = 8;              // refs ahead whose records xsa_flush prefetches
+var xsa_us: [u64; XSA_U];
+var xsa_ur: [u64; XSA_U];
+
+// Sender j of u's state prefetched (xe_in.tl xin_lpf's stage).
+fn xsa_upf(j: u64, u: u64, stage: u64) -> u64 {
+    if j >= u || j >= XSA_U {
+        return 0;
+    }
+    return xin_lpf(xsa_us[j], xsa_ur[j], stage);
+}
+
 // The pending refs sent back, each on the fin ring of the admission shard
 // whose pool slots hold it (xe_in.tl xin_rsh; one shard: all on its ring),
 // in queue order on each.
@@ -86,20 +101,48 @@ fn xsa_flush() -> u64 {
     // consensus process's own general refs freed here, not sent; each of
     // admission's refs' senders read again first, so admission frees a
     // pending debit only once its balance cell shows the block (xin_lref)
+    // (the senders picked first, then read with their records and state
+    // prefetched XSA_PF ahead: one by one each read waited on DRAM)
     let k = 0;
+    let u = 0;
     let i = 0;
     while i < n && i < XSA_N fuel XSA_N {
         let w = xsa_pr[wadd(ph, i) & xad_qmk & XSA_NM];
         let r = w & XSA_NM;
+        if wadd(i, XSA_PF) < n {
+            let r2 = xsa_pr[wadd(ph, wadd(i, XSA_PF)) & xad_qmk & XSA_NM] & XSA_NM;
+            if xin_lown(r2) == 0 {
+                prefetch(xe_src_rec(r2) + XR_IDX);
+                prefetch(xe_src_rec(r2) + XR_SENDER);
+            }
+        }
         i = i + 1;
         if xin_lown(r) == 1 {
             xin_lfree(r);
             xsa_n_lout = wadd(xsa_n_lout, 1);
         } else {
-            xin_lref(r);
+            let p = xin_lpick(r);
+            if p != 0 {
+                if u < XSA_U {
+                    xsa_us[u] = wsub(p, 1);
+                    xsa_ur[u] = r;
+                    u = u + 1;
+                } else {
+                    xin_lread(wsub(p, 1), r);
+                }
+            }
             xsa_tb[k & XSA_NM] = (w & 4294967295) | (xin_rsh(r) << 32);
             k = wadd(k, 1);
         }
+    }
+    let j = 0;
+    while j < u && j < XSA_U fuel XSA_U {
+        xsa_upf(j + 16, u, 0);
+        xsa_upf(j + 12, u, 1);
+        xsa_upf(j + 8, u, 2);
+        xsa_upf(j + 4, u, 3);
+        xin_lread(xsa_us[j], xsa_ur[j]);
+        j = j + 1;
     }
     xsa_ph = wadd(ph, n);
     let t = 0;
