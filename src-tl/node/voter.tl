@@ -317,7 +317,7 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 
 @halts("unreviewed") fn vtx_imp_seal(blk: u64) -> u64 { return imp_seal(blk); }
 // Slot i's block (vt_raw / vt_len) as a span of its n bytes.
-@trusted("vt_init maps VT_N + 1 buffers of VT_SLOTB bytes (nd_mmap, never unmapped) into vt_raw[i] and vt_tip_raw, setting vt_cap[i] and vt_tip_cap to VT_SLOTB (never assigned after); after it a buffer only moves between vt_raw[i], vt_tip_raw and vt_spare (vt_set_tip, vt_keep_slot, vt_keep_tip), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i]") @span(return, n) fn vt_rawb(i: u64, n: u64) -> u64 {
+@trusted("vt_init maps VT_N + 1 buffers of VT_SLOTB bytes (nd_mmap, never unmapped) into vt_raw[i] and vt_tip_raw, setting vt_cap[i] and vt_tip_cap to VT_SLOTB (never assigned after); after it a buffer only moves between vt_raw[i], vt_tip_raw, vt_spare and the builder's vt_bld, which vt_init maps at VT_SLOTB too (vt_set_tip, vt_keep_slot, vt_keep_tip), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i]") @span(return, n) fn vt_rawb(i: u64, n: u64) -> u64 {
     if i >= VT_N || vt_raw[i] == 0 || n != vt_len[i] || n > vt_cap[i] {
         rt_fatal(70);
         return 0;
@@ -373,6 +373,8 @@ const VT_SLOTB = 134217728;     // a block's bytes at most (node/vectors.tl RAW_
         vt_tip_raw = nd_mmap(VT_SLOTB);
         vt_tip_cap = VT_SLOTB;
     }
+    // the builder's (vt_bld_buf)
+    vt_bld = nd_mmap(VT_SLOTB);
     let e = 0;
     while e < VT_RXN fuel VT_RXN {
         if vt_rx_cap[e] < VT_RXCAP {
@@ -612,10 +614,23 @@ var vt_dc_pn: u64;
 var vt_tip_sl1: u64;               // the slot the tip's bytes are (+ 1), 0: its own buffer
 var vt_spare: u64;                 // the buffer no one holds while vt_tip_sl1 != 0
 
+// The builder's block buffer (xe/xe_pipe.tl xpp_buf): one more buffer of
+// VT_SLOTB bytes, mapped with the others (vt_init). A block the
+// builder wrote there is kept by swapping it with the slot's buffer
+// (vt_keep_slot), not copied (~2.3 ms of each seal at ~32k transactions a
+// block); the builder takes the buffer again at its next proposal
+// (vt_bld_buf), so the bytes it sealed stay where it left them until then.
+var vt_bld: u64;
+@trusted("vt_init maps vt_bld as one more buffer of VT_SLOTB bytes (nd_mmap, never unmapped, which halts rather than return 0); a buffer only moves between vt_raw[i], vt_tip_raw, vt_spare and vt_bld (vt_set_tip, vt_keep_slot, vt_keep_tip), so after vt_init vt_bld maps VT_SLOTB bytes") @span(return, VT_SLOTB) fn vt_bld_buf() -> u64 {
+    vt_init();
+    return vt_bld;
+}
+
 // Copies n bytes at p into slot s's buffer (vt_raw, vt_cap), or the
 // finalized tip's (vt_tip_raw, vt_tip_cap), which vt_init maps at
 // VT_SLOTB, a block's bytes at most; returns the buffer (nothing to copy
-// when p is that buffer already: vt_node_block's). Nothing grows on the
+// when p is that buffer already: vt_node_block's; nor when p is the
+// builder's, vt_bld, which the slot takes in exchange for its own). Nothing grows on the
 // block path: a block past VT_SLOTB (vt_node_block refuses one) is not
 // copied, and p itself is returned.
 fn vt_keep_slot(s: u64, p: u64, n: u64) -> u64 {
@@ -636,6 +651,13 @@ fn vt_keep_slot(s: u64, p: u64, n: u64) -> u64 {
     }
     if vt_cap[s] < n || vt_raw[s] == 0 {
         return p;               // never: n <= VT_SLOTB (vt_node_block)
+    }
+    if p != 0 && p == vt_bld {
+        // the builder's buffer becomes the slot's, the slot's the builder's
+        let t = vt_raw[s];
+        vt_raw[s] = vt_bld;
+        vt_bld = t;
+        return vt_raw[s];
     }
     mem_copy(vt_raw[s], p, n);
     return vt_raw[s];
