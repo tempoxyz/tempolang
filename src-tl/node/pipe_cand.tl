@@ -43,19 +43,30 @@
 // created JOURNAL.cand's entry is durable before its first record is).
 //
 // JOURNAL.cand (JOURNAL: the validator's journal path, argv 6; no file
-// without one), O_APPEND, one record per proposal (little-endian words):
+// without one), one record per proposal (little-endian words), each
+// written at the end of the records before it (pwrite at ppc_size):
 //   0 magic PPC_MAGIC   8 block length   16 block number   24 digest[32]
-//   56 FNV-1a 64 of header bytes 0..56 (net/bstore.tl bs_fnv); then the
-//   block's bytes (its RLP, as broadcast). A torn tail (a short header or
-//   body, a bad magic or checksum) is cut at the start (ftruncate), and a
-//   failed append is cut at once. The body is not summed: node_block checks
-//   keccak(header) == digest and vt_node_certify every root, so a damaged
-//   body is never voted on.
-// The file is emptied before a record is appended when every block it
-// holds is at or below the committed tip (finalized: in JOURNAL.blocks), so
-// a lone validator keeps one or two records; it never grows past PPC_FMAX
-// bytes (then it is emptied first: only a validator whose proposals went
-// unfinalized that long loses older ones).
+//   56 sequence number   64 FNV-1a 64 of header bytes 0..64 (net/bstore.tl
+//   bs_fnv); then the block's bytes (its RLP, as broadcast). The records
+//   are a chain from offset 0: the first any sequence number, each next one
+//   its predecessor's plus 1. The restore stops at the first record that
+//   breaks it (a short header or body, a bad magic, checksum or sequence
+//   number) and cuts the file there (ftruncate), and a failed write is cut
+//   at once. The body is not summed: node_block checks keccak(header) ==
+//   digest and vt_node_certify every root, so a damaged body is never
+//   voted on.
+// The file is emptied before a record is written when every block it
+// holds is at or below the committed tip (finalized: in JOURNAL.blocks), or
+// when the record would take it past PPC_FMAX bytes (only a validator whose
+// proposals went unfinalized that long loses older ones). Emptying it does
+// not truncate it: the next record goes at offset 0 over the old ones, so
+// the kernel reuses the file's pages (a truncate and an append of a block
+// of megabytes freed and allocated them again, about 3 ms a block on
+// tmpfs). The bytes after the new chain's end are older records: each has a
+// sequence number below the chain's first (sequence numbers only grow: the
+// restore resumes after its chain's last and cuts what follows it), so it
+// never extends the chain; a torn header fails its checksum, and a torn
+// body fails node_block's digest check.
 // Prints "node: candidates <records> restored <verified> above <tip> cut
 // <bytes>" at the start when the file held any, and "node: candidates fail
 // <code>" when it cannot be opened, read or written (a proposal not kept
@@ -81,8 +92,8 @@
 
 @deterministic;
 
-const PPC_HDR = 64;
-const PPC_MAGIC = 3550048448483970132;   // "TLPCAND1" little-endian
+const PPC_HDR = 72;
+const PPC_MAGIC = 3622106042521898068;   // "TLPCAND2" little-endian
 const PPC_BMAX = 8388608;                // net/bstore.tl BS_BMAX (node/propose.tl PR_CAP)
 const PPC_FMAX = 33554432;               // the file's bytes at most
 const PPC_E_RESTORED = 97;               // vt_propose_code: candidates restored in this call, ask again
@@ -100,8 +111,9 @@ var ppc_size: u64;                       // its bytes
 var ppc_top: u64;                        // the highest block number it holds, 0 none
 var ppc_path: [u8; 4112];                // JOURNAL.cand, 0-terminated
 var ppc_dir: [u8; 4112];                 // its directory ("." when none), 0-terminated
-var ppc_hdr: [u8; 64];                   // the record ppc_keep appends
-var ppc_rhdr: [u8; 64];                  // the record ppc_restore reads
+var ppc_seq: u64;                        // the sequence number of the next record
+var ppc_hdr: [u8; 72];                   // the record ppc_keep writes
+var ppc_rhdr: [u8; 72];                  // the record ppc_restore reads
 var ppc_n_keep: u64;                     // records appended
 var ppc_n_rec: u64;                      // records found at the start
 var ppc_n_rest: u64;                     // of them, above the tip and verified
@@ -237,8 +249,8 @@ fn ppc_init() -> u64 {
     ppc_path[i + 3] = 110;
     ppc_path[i + 4] = 100;
     ppc_path[i + 5] = 0;
-    // O_WRONLY | O_CREAT | O_APPEND, 0644
-    let fd = sys_open(bufaddr(ppc_path), 1089, 420);
+    // O_WRONLY | O_CREAT, 0644 (records go at ppc_size: pwrite)
+    let fd = sys_open(bufaddr(ppc_path), 65, 420);
     if slt(fd, 0) == 1 {
         ppc_stop(1);
         return 0;
@@ -299,11 +311,16 @@ fn ppc_restore() -> u64 {
         if sk_read_exact(rfd, h, PPC_HDR, 0) != 0 {
             break;
         }
-        if mem_ld64(h, 8, 0) != PPC_MAGIC || bs_fnv(BS_FNV0, h, 56) != mem_ld64(h, 8, 7) {
+        if mem_ld64(h, 9, 0) != PPC_MAGIC || bs_fnv(BS_FNV0, h, 64) != mem_ld64(h, 9, 8) {
             break;
         }
-        let bl = mem_ld64(h, 8, 1);
-        let num = mem_ld64(h, 8, 2);
+        let sq = mem_ld64(h, 9, 7);
+        if ppc_n_rec > 0 && sq != ppc_seq {
+            // an older record after the chain's end
+            break;
+        }
+        let bl = mem_ld64(h, 9, 1);
+        let num = mem_ld64(h, 9, 2);
         if bl == 0 || bl > PPC_BMAX || bl > rem - PPC_HDR {
             break;
         }
@@ -312,6 +329,7 @@ fn ppc_restore() -> u64 {
             break;
         }
         ppc_n_rec = wadd(ppc_n_rec, 1);
+        ppc_seq = wadd(sq, 1);
         if num > ppc_top {
             ppc_top = num;
         }
@@ -384,20 +402,23 @@ unit PpcKept = ppc_keep;
             return 0;
         }
     }
+    let sq = ppc_seq;
     let h = bufaddr(ppc_hdr);
-    mem_st64(h, 8, 0, PPC_MAGIC);
-    mem_st64(h, 8, 1, bl);
-    mem_st64(h, 8, 2, num);
+    mem_st64(h, 9, 0, PPC_MAGIC);
+    mem_st64(h, 9, 1, bl);
+    mem_st64(h, 9, 2, num);
     mem_copy(mem_sl(h, PPC_HDR, 24, 32), out, 32);
-    mem_st64(h, 8, 7, bs_fnv(BS_FNV0, h, 56));
+    mem_st64(h, 9, 7, sq);
+    mem_st64(h, 9, 8, bs_fnv(BS_FNV0, h, 64));
+    let at = ppc_size;
     let wf = 0;
-    if sys_write_all(ppc_fd, h, PPC_HDR) != 0 {
+    if sys_pwrite_all(ppc_fd, h, PPC_HDR, at) != 0 {
         wf = 1;
     } else if ppc_fail_h != 0 && num == ppc_fail_h {
-        // the test knob: this append fails once, its body not written
+        // the test knob: this write fails once, its body not written
         ppc_fail_h = 0;
         wf = 1;
-    } else if sys_write_all(ppc_fd, vt_rawb(s, bl), bl) != 0 {
+    } else if sys_pwrite_all(ppc_fd, vt_rawb(s, bl), bl, wadd(at, PPC_HDR)) != 0 {
         wf = 1;
     }
     if wf == 1 {
@@ -411,6 +432,7 @@ unit PpcKept = ppc_keep;
         return 0;
     }
     ppc_size = wadd(ppc_size, rec);
+    ppc_seq = wadd(sq, 1);
     if num > ppc_top {
         ppc_top = num;
     }
@@ -420,14 +442,10 @@ unit PpcKept = ppc_keep;
     return 1;
 }
 
-// JOURNAL.cand emptied (1), or left as it was (0: nothing appended yet, a
-// failed emptying is reported and the proposal declined); only after the
-// block store is durable (net/bstore.tl bs_durable).
+// JOURNAL.cand emptied (1): the next record goes at offset 0, over the old
+// ones, which its sequence number ends the chain before (see the header);
+// only after the block store is durable (net/bstore.tl bs_durable).
 @after(bs_durable) fn ppc_drop() -> u64 {
-    if sk_bad(bs_sys_trunc(ppc_fd, 0)) {
-        ppc_say_fail(6);
-        return 0;
-    }
     ppc_size = 0;
     ppc_top = 0;
     return 1;
