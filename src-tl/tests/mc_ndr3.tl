@@ -163,6 +163,9 @@ var mn_state: [u64; 16];            // oracle model: 16 slots
     pf_zero(mpt_sl(ndr_sh0, NDR_SHB, NDR_DMP, 128), 128);
     // Non-zero live pid (the run root) so ndr_dead() treats relay as alive until NDR_C_GONE=1
     ndr_w(NDR_C_PID, mn_root);
+    // The table ready at once, as ndr_start leaves it (ndr_start_async's wait
+    // for the stager's ndr_signal_ready is not modeled here)
+    ndr_w(NDR_C_READY, 1);
     ndr_h = 0;
     ndr_tc = 0;
     ndr_woke = 0;

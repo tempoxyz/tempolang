@@ -9,7 +9,7 @@
 class=missing-validation
 fix="SenderOk, 2026-11-30"
 file=node/rpc_fw.tl
-edit='s/\n    if rc != IfRes.Ok \{\n        return 0;\n    \}\n    af_wpre/\n    af_wpre/'
+edit='s/\n        if rc != IfRes.Ok \{\n            return 0;\n        \}\n        af_wpre/\n        af_wpre/'
 build=validator
 expect=116
 at='af_wpre\(t, e, rc\);'

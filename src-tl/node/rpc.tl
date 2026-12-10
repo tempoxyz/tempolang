@@ -426,6 +426,41 @@ var rs_pn_save: u64;
     return root;
 }
 
+// The header of the raw block at p (n bytes), decoded alone into a fresh
+// pool slot (as rs_decode's fld(root, 0), its transactions left as bytes):
+// the slot, or RS_NONE. The caller restores pn as for rs_decode.
+@total @span(p, n) fn rs_decode_hdr(p: u64, n: u64) -> u64 {
+    let lim = wadd(p, n);
+    if rlp_hdr(p, lim) != 0 || rd_list != 1 || rd_end != lim {
+        return RS_NONE;
+    }
+    let bo = rd_off;
+    if rlp_hdr(bo, lim) != 0 || rd_list != 1 {
+        return RS_NONE;
+    }
+    let ho = wsub(bo, p);
+    let hn = wsub(rd_end, bo);
+    if ho > n || hn > n - ho {
+        return RS_NONE;
+    }
+    let h = pool_alloc(1);
+    if h == POOL {
+        return RS_NONE;
+    }
+    let hp = mem_sl(p, n, ho, hn);
+    let ce = codec_err;
+    let cf = cap_full;
+    codec_err = 0;
+    let e = dec_field(DEC_DEP, FieldKind.Struct, S_HEADER, h, hp, hn);
+    let ok = e == 0 && rd_end == wadd(hp, hn);
+    codec_err = ce;
+    cap_full = cf;
+    if ok == 0 {
+        return RS_NONE;
+    }
+    return h;
+}
+
 // The decoded block's transaction hashes when its seal or verification
 // kept none (node/val_rpc.tl rs_hx_has): keccak256_many over the bytes each
 // transaction came as (dec_tx_raw; its EIP-2718 encoding when it has none),

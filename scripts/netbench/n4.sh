@@ -18,6 +18,13 @@
 # VW=0: the old way (valid for VALID s, default 90, from signing).
 #
 # usage: W=<dir> VAL=<xe validator ELF> bash scripts/netbench/n4.sh
+# VAL built as the bench builds xe (r3's roots linked):
+#   STATE_FILES=xe FULL_R3=1 sh scripts/node-devnet/build-validator.sh seed/tlc VAL
+# build-validator.sh links r3 by default only for STATE_FILES=full; an xe
+# ELF without it ignores TL_FULL_R3=1 and roots inline on its consensus
+# thread (n4, 23k-transaction blocks: the leader's root wait ~85 ms against
+# ~8 ms with r3, 73.0k tx/s against 119.9k), so a VAL_ENV with TL_FULL_R3=1
+# refuses such an ELF unless ROOT_INLINE=1.
 # env: RATE (280000), SECS (30), TAIL (15), VAL_ENV (TL_XE=3 TL_XE_MULTI=1
 #      TL_SVER=1 TL_RX3=1 TL_FULL_R3=1 TL_STAGES=1), VAL_K (a build deadline,
 #      the node input's "K <ms>"), VW (20), LEAD (75), VALID (90), PREP
@@ -27,6 +34,10 @@ R=$(cd "$(dirname "$0")/../.." && pwd -P)
 PREP=${PREP:-/data/storage/n4prep}; VAL=${VAL:?}; W=${W:?}
 RATE=${RATE:-280000}; SECS=${SECS:-30}; VW=${VW:-20}; B=19480
 VAL_ENV=${VAL_ENV:-TL_XE=3 TL_XE_MULTI=1 TL_SVER=1 TL_RX3=1 TL_FULL_R3=1 TL_STAGES=1}
+# r3 linked: store/state_r3.tl's knob names are in the ELF (state_r3_none.tl has none)
+case " $VAL_ENV " in *" TL_FULL_R3=1 "*)
+  [ "${ROOT_INLINE:-0}" = 1 ] || grep -aq 'TL_FULL_R3_W=' "$VAL" || { echo "n4: refused: $VAL has no r3 (built without FULL_R3=1), so TL_FULL_R3=1 would root inline; rebuild with STATE_FILES=xe FULL_R3=1, or ROOT_INLINE=1 to measure inline roots on purpose" >&2; exit 2; } ;;
+esac
 P0=0x20c0000000000000000000000000000000000000; P1=0x20c0000000000000000000000000000000000001
 if [ ! -s "$PREP/keys.all" ]; then
   mkdir -p "$PREP"

@@ -3949,12 +3949,12 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
 // The receipt x3_tail just encoded, its bloom ORed into the block's bl:
 // its template once a block (the 256 bytes every receipt of that template
 // shares), then its accounts' and memo's bits: the bits ORing its tail's
-// 256 bytes sets.
+// 256 bytes sets. 1 (nothing ORed) when x3_tj names no template, which
+// the callers take as a receipt that did not encode.
 @span(bl, 256) fn x3_bl_or(bl: u64) -> u64 {
     let j = x3_tj;
     if j >= 32 {
-        rt_fatal(98);
-        return 0;
+        return 1;
     }
     if x3_bor[j] != x3_bor_ep {
         xsl_bor(bl, mem_sl(xe_bltm(), XE_BLTB, 256 * j, 256));
@@ -4072,13 +4072,13 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
                 x3_bor_ep = wadd(x3_bor_ep, 1);   // a block's first receipt: its bloom starts empty
             }
             let rt = x3_tail(q);
-            x3_bl_or(bl);
+            let bo = x3_bl_or(bl);
             if rt == xe_rtm() {
                 e = imp_receipt_t76(q, cum, mem_sl(b, XE_RT, 8, XE_RT - 8), XE_RT - 8);
             } else {
                 e = imp_receipt_t76(q, cum, mem_sl(b2, XE_RT2, 8, XE_RT2 - 8), XE_RT2 - 8);
             }
-            if e != 0 {
+            if e != 0 || bo != 0 {
                 return XE_U64;       // a receipt that did not encode: the stream ends
             }
             imp_lanes_tx(1, g);
@@ -4175,13 +4175,13 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
             x3_bor_ep = wadd(x3_bor_ep, 1);   // a block's first receipt: its bloom starts empty
         }
         let rt = x3_tail(i);
-        x3_bl_or(bl);
+        let bo = x3_bl_or(bl);
         if rt == xe_rtm() {
             e = imp_receipt_t76(i, cum, mem_sl(b, XE_RT, 8, XE_RT - 8), XE_RT - 8);
         } else {
             e = imp_receipt_t76(i, cum, mem_sl(b2, XE_RT2, 8, XE_RT2 - 8), XE_RT2 - 8);
         }
-        if e != 0 {
+        if e != 0 || bo != 0 {
             rt_fatal(98);
             return 0;
         }

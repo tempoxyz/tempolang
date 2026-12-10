@@ -37,8 +37,8 @@ var rkd_z: [u8; 32];
 var rkd_dst: [u8; 256];
 var rkd_lr: [u8; 32];
 var rkd_made: u64;
-var rkd_hnum: [u64; 256];          // finalized blocks' numbers + 1 by number % 256
-var rkd_hroot: [u8; 8192];         // and their reference roots
+var rkd_hnum: [u64; 4096];         // finalized blocks' numbers + 1 by number % 4096 (V2L_LCAP)
+var rkd_hroot: [u8; 131072];       // and their reference roots
 var rkd_txt: [u8; 256] = "TL_PIPE=1|TL_D3_R3=1|TL_D3_R3_WARM=0|REFCK_PIPE_X=1|TL_D3_R3_W=|TL_D3P_CANARY=|/refck_pipe_|.v2|/tmp|.wal|refck_pipe_d3: no store|TL_D3_R3_EPOCH=|";
 
 // Segment id of rkd_txt appended at p: the new end.
@@ -223,8 +223,8 @@ fn rk_head_num() -> u64 { return 0; }
 @trusted("test driver: cell indexes below RK_B + 1; v2's reads into its own buffers") fn ppk_store_abs(num: u64) -> u64 {
     // the head's root by its number, for the layers below it later
     let hn = rk_num[RK_HEAD];
-    rkd_hnum[hn % 256] = wadd(hn, 1);
-    rk_cp32(bufaddr(rkd_hroot) + 32 * (hn % 256), rk_rootp(RK_HEAD));
+    rkd_hnum[hn % 4096] = wadd(hn, 1);
+    rk_cp32(bufaddr(rkd_hroot) + 32 * (hn % 4096), rk_rootp(RK_HEAD));
     let n = v2l_count();
     let l = 0;
     while l < n && l < 4096 fuel 4096 {
@@ -234,8 +234,8 @@ fn rk_head_num() -> u64 { return 0; }
         let want = 0;
         if c != RK_NONE {
             want = rk_rootp(c);
-        } else if rkd_hnum[bn % 256] == wadd(bn, 1) && bn < hn {
-            want = bufaddr(rkd_hroot) + 32 * (bn % 256);
+        } else if rkd_hnum[bn % 4096] == wadd(bn, 1) && bn < hn {
+            want = bufaddr(rkd_hroot) + 32 * (bn % 4096);
         } else {
             rk_fail_kv(13, num, l, bn, hn);
         }
