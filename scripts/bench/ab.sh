@@ -35,9 +35,13 @@ N=${N:-6}; REST=${REST:-15}
 # 420k tps, above the node's capacity, so the pool never runs dry and the
 # window measures the node, not txgen (at 300k offered the steady tps is
 # txgen's own rate, which differs box to box by ~4%); 12 pipes x 400
-# accounts is the dump's 9,600 senders, whose funds last 34 s at 420k
+# accounts is the dump's 9,600 senders, whose funds last 34 s at 420k.
+# TXGEN_VALID_SECS=4: tip20's own 10 s expiring-nonce window caps expiring
+# traffic at the ring's 3,000,000 / 10 s = 300k tx/s (docs/ENGINE.md
+# section 10), so at 10 s the window measured the ring (304-307k, ~8 empty
+# blocks), not the node; 4 s lifts the cap to 750k
 STD=(DS=bloat1gf TPS=420000 DURATION=34 PHASES=cold COLD=1 CPUS=0-23 MEM_CAP=64G
-  TXGEN_CPUS=48-95,144-191 TXGEN_PIPES=12 LOAD_ACCOUNTS=400
+  TXGEN_CPUS=48-95,144-191 TXGEN_PIPES=12 LOAD_ACCOUNTS=400 TXGEN_VALID_SECS=4
   TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 GATE_MIN=${GATE_MIN:-3700} VERIFY=0)
 NODE_CPUS=0-23
 die() { echo "ab.sh: $*" >&2; exit 1; }

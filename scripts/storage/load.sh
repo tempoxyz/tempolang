@@ -493,14 +493,31 @@ esac
 # hash not yet expired, so expiring traffic sustains at most 3,000,000 /
 # window tx/s: 300k at 10 s, 750k at 4 s, 1.5M at 2 s (docs/ENGINE.md
 # section 10). A TPS past that for the window is reported, not refused.
-# exp_tpl: "<template> <valid_for_secs>" for each template of the spec's own
-# templates section with expiring_nonce: true and a valid_for_secs
+# exp_kv FILE: "<template> <key> <value>" for expiring_nonce and
+# valid_for_secs in FILE's includes (depth first, in order) and then in its
+# own templates section, top-level or under merge: (txgen's preset render
+# puts tip20's expiring window in an included overlay's merge: templates:)
+exp_kv() {
+  _d=$(dirname "$1")
+  for _i in $(awk '/^[^[:space:]#]/ { t = ($0 ~ /^include:/); next } t && /^[[:space:]]*-[[:space:]]/ { sub(/^[[:space:]]*-[[:space:]]*/, ""); sub(/[[:space:]]+#.*/, ""); gsub(/["\047]/, ""); print }' "$1"); do
+    case $_i in /*) ;; *) _i=$_d/$_i ;; esac
+    [ -f "$_i" ] && exp_kv "$_i"
+    _d=$(dirname "$1")
+  done
+  awk 'function ind(s) { match(s, /^ */); return RLENGTH }
+    BEGIN { ti = -1 }
+    /^[[:space:]]*(#|$)/ { next }
+    { i = ind($0) }
+    ti >= 0 && i <= ti { ti = -1; n = "" }
+    ti < 0 && /^ *templates:[[:space:]]*$/ { ti = i; next }
+    ti >= 0 && i == ti + 2 && /^ *[A-Za-z0-9_-]+:[[:space:]]*$/ { n = $1; sub(/:$/, "", n); next }
+    ti >= 0 && n != "" && i == ti + 4 && $1 ~ /^(expiring_nonce|valid_for_secs):$/ { k = $1; sub(/:$/, "", k); print n, k, $2 }' "$1"
+}
+# exp_tpl SPEC: "<template> <valid_for_secs>" for each template the merged
+# SPEC leaves with expiring_nonce: true and a valid_for_secs (last one wins)
 exp_tpl() {
-  awk '/^[^[:space:]#]/ { t = ($0 ~ /^templates:/) }
-    t && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { if (n != "" && e && v != "") print n, v; n = $1; sub(/:$/, "", n); e = 0; v = "" }
-    t && n != "" && /^    expiring_nonce:[[:space:]]*true/ { e = 1 }
-    t && n != "" && /^    valid_for_secs:/ { v = $2 + 0 }
-    END { if (n != "" && e && v != "") print n, v }' "$1"
+  exp_kv "$1" | awk '{ v[$1 " " $2] = $3; if (!($1 in s)) { s[$1]; o[++m] = $1 } }
+    END { for (j = 1; j <= m; j++) { n = o[j]; if (v[n " expiring_nonce"] == "true" && v[n " valid_for_secs"] != "") print n, v[n " valid_for_secs"] + 0 } }'
 }
 win=$(exp_tpl "$base_spec" | awk '{ if ($2 > m) m = $2 } END { print m + 0 }')
 if [ -n "${TXGEN_VALID_SECS:-}" ]; then

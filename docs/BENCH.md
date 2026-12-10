@@ -50,8 +50,8 @@ tps, eq_block_ms, p50, p90, gate MHz, valid, run MHz), `sum.txt`, `host.txt`
 ## The recipe, and why
 
 `DS=bloat1gf TPS=420000 DURATION=34 CPUS=0-23 TXGEN_CPUS=48-95,144-191
-TXGEN_PIPES=12 LOAD_ACCOUNTS=400 TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1
-MEM_CAP=64G GATE_MIN=3700 VERIFY=0`, on a tmpfs `$SD`.
+TXGEN_PIPES=12 LOAD_ACCOUNTS=400 TXGEN_VALID_SECS=4 TL_XE=3 TL_XE_SRC=1
+TL_FULL_R3=1 MEM_CAP=64G GATE_MIN=3700 VERIFY=0`, on a tmpfs `$SD`.
 
 Each choice comes from a measurement on three boxes running the same
 bundle (main 86da0b1, Dec 10 2026):
@@ -64,9 +64,14 @@ bundle (main 86da0b1, Dec 10 2026):
 | Clock gate | The 8488C's max is 3800 MHz, so the old 3900 gate never passes. | GATE_MIN=3700, plus run_mhz recorded. |
 | Storage | An EBS-backed datadir ran slower than tmpfs (Dec 10 2026, main 8c2aee7); the boxes have no local NVMe. | `host` and `ab` refuse a non-tmpfs $SD. |
 | Window | load_sum's whole-run tps includes ramp, drain and startup empty blocks; one figure reported as 121 ms was a p50 of such a window, against ~110.7 ms steady. | Time window, tps primary. |
+| Expiring window | tip20's preset signs with `valid_for_secs: 10`, and the expiring-nonce ring (3,000,000 hashes) then admits at most 300k tx/s (docs/ENGINE.md section 10): at 10 s about one block a second came back empty with ~32k ring refusals (invalid 17) while 157-189k transfers sat ready in the pool. N=3 A/B on one box, main 30dca0727 (Dec 10 2026): 10 s gave 304.7k tps (105.9 ms/block, 7-10 empty blocks a window), 4 s gave 344.4k (93.7 ms, every block full), +13.0%, 95% [+12.3%, +13.8%]. | TXGEN_VALID_SECS=4: a 750k cap. |
 | Senders | 2 x pipes x accounts may not exceed the dump's 10,000 funded senders, and their funds last ~15.4M transfers. | 12 x 400 = 9,600 senders; 34 s at 420k. |
 
-Noise at this recipe: an N=6 A/A on each of three boxes (36 runs, main
+The noise figures below were measured at the 10 s window, so their
+306.1k mean is the ring's cap, not the node's capacity; the node bundle at
+main 30dca0727 does ~344k at 4 s (N=3 sd 1.2k, CV 0.34%).
+
+Noise at the 10 s recipe: an N=6 A/A on each of three boxes (36 runs, main
 67ff3ee, whose node bundle is 86da0b1's) gave a mean of 306.1k tps, sd 1.9k
 (CV 0.63%), every run between -1.2% and +1.9% of the mean. The box means
 were 305.4k, 306.0k and 306.8k (±0.2%), and all three A/As said noise, with
@@ -83,9 +88,10 @@ siblings 96-119 (irqbalance stopped). The node is pinned with taskset only
 
 ## Limits
 
-- Under overload the pool rejects the excess sends (~3.6M of 14M at 420k)
-  and the window holds some empty blocks (6-15 in ~200). Both cost the node
-  a little, so the number is the node's capacity while shedding load.
+- Under overload the pool rejects the excess sends (~3.6M of 14M at 420k),
+  which costs the node a little, so the number is the node's capacity
+  while shedding load. At 4 s the window has no empty blocks; empty blocks
+  in a window again mean a cap outside the node (the ring past 750k).
 - bloat1gf's funds cap DURATION at 34 s at 420k: a ~19 s window, ~200
   blocks. A richer dataset (`BLOAT_BALANCE`) would allow longer runs.
 - Compare arms only within one run of `ab` on one box. Numbers from
