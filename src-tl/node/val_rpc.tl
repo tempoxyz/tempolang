@@ -1388,6 +1388,51 @@ var spv_rn: u64;
     return 1;
 }
 
+// mp_line in the mempool process (mp_out): the feed's transaction p (n
+// bytes) on the ready ring as spv_sink's type 1 record, flags 0, hashed
+// here; 1 written. spv_feed_full first left room, so it fits.
+@span(p, n) fn spv_feed_put(p: u64, n: u64) -> u64 {
+    let rh = bufaddr(spv_rh);
+    keccak256(p, n, rh + 8);
+    store64(rh, 0);
+    store64(rh + 40, 0);
+    store64(rh + 48, 0);
+    store64(rh + 56, 0);
+    store64(rh + 144, n);
+    if spv_rdy == 0 || spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 1, rh, 152, p, n) == 0 {
+        spv_n_rdrop = wadd(spv_n_rdrop, 1);
+        return 0;
+    }
+    spv_n_rput = wadd(spv_n_rput, 1);
+    spv_n_feed = wadd(spv_n_feed, 1);
+    return 1;
+}
+
+// 1 when the feed's next line waits: under 1 MiB free on the ready ring
+// (a line's transaction is at most MP_MAXTX), or the builder's live
+// entries as the consensus process published them (VRH_C_OCC) plus the
+// records it has not taken yet (VRH_C_TK) at MP_OCC_LIM (mp_occ_full's
+// hold, kept across the processes).
+var spv_n_feed: u64;
+fn spv_feed_full() -> u64 {
+    if spv_rdy == 0 {
+        return 1;
+    }
+    let cp = spv_ctlp();
+    let held = wsub(mem_ld64(cp, 512, SPV_C_RW / 8), mem_ld64(cp, 512, SPV_C_RR / 8));
+    if held > SPV_RDY - 1048576 {
+        return 1;
+    }
+    if mp_occ() == 1 {
+        let occ = wadd(mem_ld64(cp, 512, VRH_C_OCC / 8), wsub(spv_n_rput, mem_ld64(cp, 512, VRH_C_TK / 8)));
+        if occ >= mp_occ_lim {
+            mp_n_occ = wadd(mp_n_occ, 1);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 // vt_committed in the consensus process: block s with its receipts to the
 // mempool process (state op 6: raw length, kept number, kept count, logs
 // length, how far execution got, flags (1 receipts, 2 tx hashes, 4 fee payers),

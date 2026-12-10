@@ -87,6 +87,56 @@ world spv_os { clock: spv_nanosleep; spawn: spv_wait_nohang; }
     return spv_eh;
 }
 
+// mp_ob's transactions (mp_out's batch) onto the ready ring.
+fn spv_feed_drain() -> u64 {
+    let n = mp_ob_n;
+    mp_ob_n = 0;
+    if n > MP_OB {
+        return 0;
+    }
+    let o = 0;
+    let k = 0;
+    while k < 524288 fuel 524288 {
+        k = k + 1;
+        if o >= n {
+            break;
+        }
+        let rest = n - o;
+        if rest < 8 {
+            break;
+        }
+        let room = rest - 8;
+        let len = mem_ld64(mem_sl(bufaddr(mp_ob), MP_OB, o, 8), 1, 0);
+        if len > MP_MAXTX || len > room {
+            return 0;                // never: mp_ob_put's records
+        }
+        spv_feed_put(mem_sl(bufaddr(mp_ob), MP_OB, o + 8, len), len);
+        o = wadd(wadd(o, 8), (len + 7) & 18446744073709551608);
+    }
+    return 0;
+}
+
+// TL_SPV_FEED (default 1): the mempool process reads the feed (mp_out).
+var spv_kfd: [u8; 16] = "TL_SPV_FEED=";
+machine SpvFdOn {
+    Unread, Off = 1, On = 2;
+    * -> Off;
+    * -> On;
+}
+var spv_fd_on: SpvFdOn;
+fn spv_feed_on() -> u64 {
+    if spv_fd_on == SpvFdOn.Unread {
+        spv_fd_on = SpvFdOn.Off;
+        if imp_env(bufaddr(spv_kfd), 12, 1) == 1 {
+            spv_fd_on = SpvFdOn.On;
+        }
+    }
+    if spv_fd_on == SpvFdOn.On {
+        return 1;
+    }
+    return 0;
+}
+
 fn spv_nap(us: u64) -> u64 {
     store64(bufaddr(spv_ts), 0);
     store64(bufaddr(spv_ts) + 8, us * 1000);
@@ -187,6 +237,10 @@ fn spv_start() -> u64 {
     let c = spv_ctlp();
     ovl_mirror2(spv_m2, SPV_M2, c + SPV_C_MW, c + SPV_C_MR);
     spv_role = SpvRole.Consensus;
+    // the feed's reader is the mempool process's now (mp_out)
+    if mp_fd != 0 && spv_feed_on() == 1 {
+        mp_rd_off = MpRd.Off;
+    }
     // the mempool process serves the RPC, older blocks' proofs included
     // (node/rpc_proof_full.tl): this process files no history for them
     if_nohist = 1;
@@ -572,6 +626,9 @@ fn spv_child_line(busy: u64, rep: u64) -> u64 {
 // armed: its death signal, made after the fork (#518)
 fn spv_child(armed: PdArmed) -> u64 {
     spv_role = SpvRole.Mempool;
+    if mp_fd != 0 && spv_feed_on() == 1 {
+        mp_out = MpOut.On;
+    }
     let spv_pf_off = 0;
     if spv_pf != 0 {
         let init_pf = 4194304;
@@ -611,6 +668,10 @@ fn spv_child(armed: PdArmed) -> u64 {
         did = did + spv_gin_drain();
         node_intake(imp_now_ms());
         rpc_admit_flush();
+        if mp_out == MpOut.On && spv_feed_full() == 0 && mp_poll(sk_now_ms()) > 0 {
+            did = did + 1;
+        }
+        spv_feed_drain();
         let sc = spv_ctlp();
         if did > 0 || wadd(wadd(vr_n_req, vg_n_iq_adm), vr_n_fr) != req0 {
             busy = wadd(busy, wsub(imp_now_us(), t0));

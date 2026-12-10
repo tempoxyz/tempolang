@@ -69,6 +69,21 @@ machine MpReady {
 }
 var mp_ready: MpReady;
 var mp_fd: u64;                   // 0: no source
+// The feed's reader moved to the mempool process (TL_SPLITVAL): there
+// (mp_out 1) each line's transaction goes on the ready ring, hashed
+// (node/val_rpc.tl spv_feed_put), and the consensus process (mp_rd_off 1)
+// only takes them (node/spv.tl spv_take) instead of hex-decoding and
+// hashing the feed on its own thread.
+machine MpOut {
+    Off, On;
+    * -> On;
+}
+var mp_out: MpOut;
+machine MpRd {
+    On, Off;
+    * -> Off;
+}
+var mp_rd_off: MpRd;
 // Off: applied blocks are not watched; On: mp_open or mp_enable watches them (node_build's selector turns it Off).
 machine MpWatch {
     Off, On;
@@ -190,6 +205,37 @@ fn mp_occ() -> u64 {
 }
 
 // 1 when the occupancy hold holds: on, and mp_live at MP_OCC_LIM.
+// The feed's hold: the ring at MP_OCC_LIM, or with the reader in the
+// mempool process the ready ring (spv_feed_full).
+fn mp_feed_full() -> u64 {
+    if mp_out == MpOut.On {
+        if mp_ob_n > MP_OB - MP_MAXTX - 16 {
+            return 1;
+        }
+        return 0;
+    }
+    return mp_occ_full();
+}
+
+// mp_out's batch: each line's transaction as its length (u64) then its
+// bytes padded to 8, MP_OB bytes at most (mp_feed_full stops the feed
+// before a line could overflow it); the mempool process empties it after
+// each mp_poll (node/spv.tl spv_feed_drain).
+const MP_OB = 4194304;
+var mp_ob: [u8; MP_OB];
+var mp_ob_n: u64;
+@span(p, n) fn mp_ob_put(p: u64, n: u64) -> u64 {
+    let b = mp_ob_n;
+    if n > MP_MAXTX || b > MP_OB - MP_MAXTX - 16 {
+        return 0;                         // never: mp_feed_full left room
+    }
+    let o = mem_sl(bufaddr(mp_ob), MP_OB, b, MP_MAXTX + 8);
+    mem_st64(o, 1, 0, n);
+    mem_copy(mem_sl(o, MP_MAXTX + 8, 8, n), p, n);
+    mp_ob_n = b + 8 + ((n + 7) & 18446744073709551608);
+    return 1;
+}
+
 fn mp_occ_full() -> u64 {
     if mp_occ() == 1 && mp_live >= mp_occ_lim {
         return 1;
@@ -909,6 +955,9 @@ fn mp_line(a: u64, b: u64) -> u64 {
         m = m + 1;
         i = i + 2;
     }
+    if mp_out == MpOut.On {
+        return mp_ob_put(tx, m);
+    }
     return mp_add(tx, m);
 }
 
@@ -1170,7 +1219,7 @@ const MP_PQ = 65536;
     // before, the return below came first and an entry no block took
     // lived until the ring needed its position
     mp_expire(now);
-    if mp_fd == 0 {
+    if mp_fd == 0 || mp_rd_off == MpRd.Off {
         return 0;
     }
     let lb = mp_lbp();
@@ -1196,7 +1245,7 @@ const MP_PQ = 65536;
             i = i + 1;
         }
         if i < ll {
-            if mp_skip == MpSkip.Keep && mp_occ_full() == 1 {
+            if mp_skip == MpSkip.Keep && mp_feed_full() == 1 {
                 mp_n_occ = wadd(mp_n_occ, 1);
                 break;                      // the ring at MP_OCC_LIM: this line and the rest wait
             }
