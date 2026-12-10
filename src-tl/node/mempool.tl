@@ -1608,18 +1608,20 @@ const MP_PFD2 = 4;
 var mp_pfk: [u64; 16];            // position k's home (k & 15), from mp_seen_pf
 var mp_pfv: [u64; 16];            // its mp_ix cell, read ahead (the load is the prefetch)
 var mp_pfi: [u64; 16];            // its mp_incx cell, likewise
-@keyed(mp_hk) @pre(k < MP_HXN) fn mp_seen_pf(k: u64) -> u64 {
+// Position p of the pooled list (mp_seen_list) is transaction k: its
+// home and cells read ahead into ring entry p & 15.
+@keyed(mp_hk) @pre(k < MP_HXN) fn mp_seen_pf(p: u64, k: u64) -> u64 {
     let hm = nd_khome(mp_hk, mp_key(mp_hxp(k)), MP_IXN);
-    mp_pfk[k & 15] = hm;
-    mp_pfv[k & 15] = mp_ix[hm & (MP_IXN - 1)];
-    mp_pfi[k & 15] = mp_incx[hm & (MP_INCXN - 1)];
+    mp_pfk[p & 15] = hm;
+    mp_pfv[p & 15] = mp_ix[hm & (MP_IXN - 1)];
+    mp_pfi[p & 15] = mp_incx[hm & (MP_INCXN - 1)];
     return 0;
 }
 
-@pre(k < MP_HXN) fn mp_seen_pf2(k: u64) -> u64 {
-    let v = mp_pfv[k & 15];
+fn mp_seen_pf2(p: u64) -> u64 {
+    let v = mp_pfv[p & 15];
     if v != 0 && v <= MP_N {
-        mp_pfi[k & 15] = mp_pfi[k & 15] ^ (mp_h64[v - 1] & 0);
+        mp_pfi[p & 15] = mp_pfi[p & 15] ^ (mp_h64[v - 1] & 0);
         if mp_h != 0 {
             prefetch(wadd(mp_h, 32 * (v - 1)));
         }
@@ -1627,32 +1629,67 @@ var mp_pfi: [u64; 16];            // its mp_incx cell, likewise
     return 0;
 }
 
+// The current slot's pooled transactions among its first n (mp_hx_pooled),
+// in order, into mp_sq: how many. A slot whose seal marked them is scanned
+// a word at a time, so the ones that never entered the mempool (xe's
+// admission's, most of an xe block) cost no hash and no table read (they
+// were ~35% of the xe leader's finalize, ~2.3 ms a block at 300k tx/s).
+var mp_sq: [u64; MP_HXN];
+fn mp_seen_list(n: u64) -> u64 {
+    let c = mp_hx_c & 7;
+    let m = 0;
+    if mp_hx_pon[c] == MpPon.Off {
+        while m < n && m < MP_HXN fuel MP_HXN {
+            mp_sq[m] = m;
+            m = m + 1;
+        }
+        return m;
+    }
+    let w = 0;
+    while w < 1024 && w * 64 < n fuel 1024 {
+        let bits = mp_hx_pm[(c * 1024 + w) & 8191];
+        if bits != 0 {
+            let b = 0;
+            while b < 64 fuel 64 {
+                let k = w * 64 + b;
+                if (bits >> b) & 1 == 1 && k < n && m < MP_HXN {
+                    mp_sq[m] = k;
+                    m = m + 1;
+                }
+                b = b + 1;
+            }
+        }
+        w = w + 1;
+    }
+    return m;
+}
+
 @effect(final) fn mp_seen_n(n: u64) -> u64 {
+    let m = mp_seen_list(n);
+    if n > m {
+        mp_n_hxskip = wadd(mp_n_hxskip, n - m);
+    }
     let p = 0;
-    while p < MP_PFD && p < n && p < MP_HXN fuel MP_PFD {
-        mp_seen_pf(p);
+    while p < MP_PFD && p < m && p < MP_HXN fuel MP_PFD {
+        mp_seen_pf(p, mp_sq[p] & (MP_HXN - 1));
         p = p + 1;
     }
-    let k = 0;
-    while k < n && k < MP_HXN fuel MP_HXN {
-        let ka = wadd(k, MP_PFD);
-        if ka < n && ka < MP_HXN {
-            mp_seen_pf(ka);
+    let q = 0;
+    while q < m && q < MP_HXN fuel MP_HXN {
+        let qa = wadd(q, MP_PFD);
+        if qa < m && qa < MP_HXN {
+            mp_seen_pf(qa, mp_sq[qa] & (MP_HXN - 1));
         }
-        let kb = wadd(k, MP_PFD2);
-        if kb < n && kb < MP_HXN {
-            mp_seen_pf2(kb);
+        let qb = wadd(q, MP_PFD2);
+        if qb < m && qb < MP_HXN {
+            mp_seen_pf2(qb);
         }
-        if mp_hx_pooled(k) == 1 {
-            let h = mp_hxp(k);
-            if mp_tr != 0 {
-                mp_tr_tx('C', h);
-            }
-            mp_include_h(h, mp_pfk[k & 15]);
-        } else {
-            mp_n_hxskip = wadd(mp_n_hxskip, 1);
+        let h = mp_hxp(mp_sq[q] & (MP_HXN - 1));
+        if mp_tr != 0 {
+            mp_tr_tx('C', h);
         }
-        k = k + 1;
+        mp_include_h(h, mp_pfk[q & 15]);
+        q = q + 1;
     }
     return 1;
 }
