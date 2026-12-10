@@ -78,7 +78,7 @@ machine XppReady {
     Ready -> Ready;
 }
 var xpp_ready_once: XppReady;
-var xpp_buf: u64;                    // XPP_CAP bytes: the block
+@span(XPP_CAP) var xpp_buf: u64;                    // XPP_CAP bytes (VT_SLOTB): the block, node/voter.tl vt_bld
 var xpp_p: u64;
 var xpp_stk: [u64; 16];
 var xpp_sp: u64;
@@ -290,7 +290,7 @@ var xpp_n_fnote: u64;
         return 0;
     }
     xpp_ready_once = XppReady.Ready;
-    xpp_buf = nd_mmap(XPP_CAP);
+    xpp_buf = vt_bld_buf();
     let z = bufaddr(xpp_zero);
     store8(z, 0x80);
     keccak256(z, 1, bufaddr(xpp_eroot));
@@ -1895,6 +1895,9 @@ var xpp_busy: u64;
     pr_init();
     xsv_init();
     xpp_init();
+    // the builder's buffer (node/voter.tl vt_bld): the last seal's slot
+    // took the one it wrote (vt_keep_slot), so each proposal takes it again
+    xpp_buf = vt_bld_buf();
     xpp_t0 = imp_now_us();
     pr_t0 = imp_now_ms();
     vt_n_propose = wadd(vt_n_propose, 1);
