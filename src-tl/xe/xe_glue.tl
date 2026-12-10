@@ -83,6 +83,7 @@ var xgg_k33: [u8; 8] = "txrh_w";
 var xgg_k34: [u8; 8] = "rrh";
 var xgg_k35: [u8; 8] = "rrh_l";
 var xgg_k36: [u8; 8] = "rrh_w";
+var xgg_ksrw: [u8; 8] = "sr_w";
 var xg_n_old: u64;
 var xgg_k41: [u8; 8] = "sv_us";
 var xgg_k42: [u8; 16] = "sv_send_us";
@@ -604,6 +605,10 @@ fn xpv_init() -> u64 {
         vg_kv(bufaddr(xgg_k34), 8, xpp_n_rch);
         vg_kv(bufaddr(xgg_k35), 8, xpp_n_rchl);
         vg_kv(bufaddr(xgg_k36), 8, xpp_l_rchw);
+    }
+    // TL_XE_SRD: the last seal's wait for its deferred state root (us)
+    if xpp_srd == XppSrd.On {
+        vg_kv(bufaddr(xgg_ksrw), 8, xpp_l_srw);
     }
     // transactions over their source's cell (xe_src.tl's big store): the
     // raws stored so far, and any never proposable (an alert: 0 unless

@@ -2179,6 +2179,15 @@ fn imp_b_clock(k: u64) -> Millis {
 // again with the real hash. Provisional hashes never enter the BLOCKHASH
 // ring.
 var imp_b_defer: u64;
+// The build's state root deferred to its seal (xe/xe_pipe.tl xpp_exec_once
+// arms it, TL_XE_SRD): imp_b_rdefer 1 and the store's root deferred
+// (state_root_post: r3's workers root it), the build posts the root
+// instead of waiting for it and leaves its ticket in imp_b_rtk (0: the
+// root is in imp_root as before), and the seal takes it (state_root_take)
+// once the block's bytes are written, so L writes them while r3's
+// workers hash.
+var imp_b_rdefer: u64;
+var imp_b_rtk: u64;
 var imp_b_preal: u64;     // 32: the real hash of the parent, 0 not yet known
 var imp_skip: u64;        // 1 byte per tx
 var imp_n_skip: u64;
@@ -7842,6 +7851,13 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         // the state's close first (disk3: r3's workers root it while this
         // thread hashes the receipts trie; a no-op elsewhere)
         state_root_pre();
+        // deferred (imp_b_rdefer): the root posted first, so r3's workers
+        // hash it while this thread posts the receipts and the seal writes
+        // the block; the seal takes it (imp_b_rtk)
+        imp_b_rtk = 0;
+        if imp_b_rdefer == 1 {
+            imp_b_rtk = state_root_post();
+        }
         // the receipts root: xe's ordered trie over the open trie's entries
         // (xe/xe_pipe.tl xe_rroot), else (no xe, or not keys 0..n-1) mpt's
         if xe_rroot(imp_b_rroot_m()) == 0 {
@@ -7849,7 +7865,9 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
                 return ImpErr.UnavTrie;
             }
         }
-        if imp_st_root(imp_root_m()) != IfRes.Ok {
+        if imp_b_rtk != 0 {
+            mem_copy(imp_root_m(), imp_empty_root, 32);
+        } else if imp_st_root(imp_root_m()) != IfRes.Ok {
             return ImpErr.UnavStateRoot;
         }
         imp_b_root_us = imp_root_took(ru);

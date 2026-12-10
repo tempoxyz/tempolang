@@ -188,6 +188,25 @@ var xpp_n_rch: u64;                   // blocks the helper rooted
 var xpp_n_rchl: u64;                  // built blocks L rooted with the helper on
 var xpp_rch_m1: [u8; 80] = "xe: TL_XE_SEALH=2: the helper's receipts root differs at block ";
 
+// TL_XE_SRD (read once, at the first build; default 1): xe's builds defer
+// their state root to the seal (node/import.tl imp_b_rdefer). The build
+// posts the root to r3 (store/state.tl state_root_post) instead of waiting
+// for its workers, and the seal writes the block with a placeholder state
+// root (xpp_sr_ph), takes the root (state_root_take) and writes it over the
+// placeholder (xpp_sr_put) just before the header's hash, so L assembles
+// the block while r3's workers hash. 0: the build waits for the root, as
+// before. Under TL_XE_RSEAL's sealer block (x4_rs_ok) the seal takes the
+// root first. The XP line's sr_w= is the last seal's wait for it (us).
+enum XppSrd {
+    Unread,
+    Off,
+    On,
+}
+var xpp_srd: XppSrd;
+var xpp_k_srd: [u8; 16] = "TL_XE_SRD=";
+var xpp_sr_ph: [u8; 32];             // the seal: the state root xpp_block wrote (the placeholder)
+var xpp_l_srw: u64;                  // us the last seal waited for the deferred root
+
 // the last proposal's figures (the glue's XP line)
 var xpp_l_n: u64;
 var xpp_l_sel: u64;
@@ -930,9 +949,21 @@ fn xpp_hints(b: u64) -> u64 {
     // SCHED's switch point: with TL_XE=3 the kernel ran the leading hot
     // segment already (x3_hot, before the rounds); the import writes it
     // and executes the rest (the general tier).
+    if xpp_srd == XppSrd.Unread {
+        xpp_srd = XppSrd.Off;
+        if imp_env(bufaddr(xpp_k_srd), 10, 1) != 0 {
+            xpp_srd = XppSrd.On;
+        }
+    }
+    imp_b_rdefer = 0;
+    imp_b_rtk = 0;
+    if xpp_srd == XppSrd.On && xe_x4 == 0 {
+        imp_b_rdefer = 1;
+    }
     x3_arm_on();
     let tx0 = imp_now_us();
     e = imp_execute(0);
+    imp_b_rdefer = 0;
     xpp_rch_arm = XppRchArm.Off;
     x3_arm_off(wsub(imp_now_us(), tx0));
     pr_stg[PR_G_ROOT] = wadd(pr_stg[PR_G_ROOT], imp_b_root_us);
@@ -1391,6 +1422,20 @@ fn xpp_rr_put() -> u64 {
     return 0;
 }
 
+// TL_XE_SRD: the state root at xpp_sr written over the placeholder the
+// header xpp_block wrote holds (the 32 bytes of the string two before the
+// receipts root's, xpp_rr_off - 66: state, transactions and receipts roots
+// are consecutive 33-byte strings, xpp_header; it must hold xpp_sr_ph): 0,
+// else ImpErr.UnavStateRoot (nothing written: the seal refuses the block).
+fn xpp_sr_put() -> u64 {
+    let o = wsub(xpp_rr_off, 66);
+    if xpp_buf == 0 || xpp_rr_off < 67 || o < 1 || o > XPP_CAP - 32 || o < xpp_hoff || wadd(o, 32) > wadd(xpp_hoff, xpp_hlen) || load8(xpp_buf + o - 1) != 0xa0 || mem_eq(xpp_buf + o, bufaddr(xpp_sr_ph), 32) == 0 {
+        return ImpErr.UnavStateRoot;
+    }
+    mem_copy(xpp_buf + o, bufaddr(xpp_sr), 32);
+    return 0;
+}
+
 // The block's hashes kept for its finalization (node/pr_hx.tl pr_hx_seal's,
 // from the records: TL_FIN_HX as there) and the JSON-RPC's store
 // (node/val_rpc.tl rs_hx_has), in a slot of mempool.tl's mp_hx ring of
@@ -1546,6 +1591,17 @@ fn xpv_take() -> u64 {
     // TL_XE_RSEAL=1: the sealer's transactions root and list, when its
     // answer for this block holds them (xe_x4.tl x4_rs_ok)
     let zs = x4_rs_ok(xpp_n);
+    // TL_XE_SRD: the build's deferred state root, taken once the block is
+    // written (or first, before the sealer's block)
+    let tk = imp_b_rtk;
+    imp_b_rtk = 0;
+    xpp_l_srw = 0;
+    if tk != 0 && zs == 1 {
+        let ts0 = imp_now_us();
+        state_root_take(tk, bufaddr(xpp_sr));
+        xpp_l_srw = wsub(imp_now_us(), ts0);
+        tk = 0;
+    }
     // TL_XE_SEALH: the receipts root the build posted (xe_rroot), taken
     // once the block is written (or before the sealer's block)
     let rq = xpp_rch_q;
@@ -1584,6 +1640,18 @@ fn xpv_take() -> u64 {
             if te != 0 {
                 vt_rewind();
                 vt_propose_code = te;
+                xpp_l_seal = wsub(imp_now_us(), t0);
+                return 0;
+            }
+        }
+        if tk != 0 {
+            mem_copy(bufaddr(xpp_sr_ph), bufaddr(xpp_sr), 32);
+            let ts0 = imp_now_us();
+            state_root_take(tk, bufaddr(xpp_sr));
+            xpp_l_srw = wsub(imp_now_us(), ts0);
+            if xpp_sr_put() != 0 {
+                vt_rewind();
+                vt_propose_code = ImpErr.UnavStateRoot;
                 xpp_l_seal = wsub(imp_now_us(), t0);
                 return 0;
             }

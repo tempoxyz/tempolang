@@ -2224,6 +2224,25 @@ fn state_root_pre() -> u64 {
     return 0;
 }
 
+// The deferred root for a builder that seals later (node/import.tl
+// imp_b_rdefer): with r3 (st_r3 R3) the block's records streamed and its
+// close posted, no wait (store/state_r3.tl sr3_post): the ticket
+// state_root_take takes the root with. 0 otherwise: the caller roots now
+// (state_root).
+fn state_root_post() -> u64 {
+    if st_ready == StReady.Unset || st_r3 != StR3.R3 {
+        return 0;
+    }
+    return sr3_post();
+}
+
+// Ticket t's root (state_root_post's) into out32, waited for while r3's
+// workers still hash it: IfRes.Ok. A ticket not the latest halts (74).
+@span(out32, 32) fn state_root_take(t: u64, out32: u64) -> u64 {
+    sr3_take(t, out32);
+    return IfRes.Ok;
+}
+
 @run @refines(rs_root, rk_check_all) @span(out32, 32) fn state_root(out32: u64) -> u64 {
     if st_ready == StReady.Unset {
         return IfRes.Unavailable;

@@ -1956,6 +1956,16 @@ fn state_root_pre() -> u64 {
     return 0;
 }
 
+// The deferred root (store/state.tl's): never deferred here, so the
+// caller roots now; the take is the root.
+fn state_root_post() -> u64 {
+    return 0;
+}
+
+@span(out32, 32) fn state_root_take(t: u64, out32: u64) -> u64 {
+    return state_root(out32);
+}
+
 // The early close is this position's, unmoved and unwritten since.
 fn d3_pre_ok(x: u64) -> u64 {
     if d3_pre_bn == 0 || d3s_up != D3sUp.Up {
