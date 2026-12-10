@@ -5351,7 +5351,18 @@ fn vg_sv_hf1(s: u64) -> u64 {
     return wadd(imp_hf_at(ts), 1);
 }
 
-// The next k records (n bytes at recs) of slot s's stream, as they came.
+// The next k records (n bytes at recs) of slot s's stream, as they came:
+// up to VG_SVK at a time, their hashes in one keccak256_many (8 lanes at a
+// time on AVX-512) before the pool is asked for their senders. 1, else 0
+// (a record past the part's bytes, or the slot full: the records before
+// it made).
+const VG_SVK = 256;
+const VG_SVKW = 2048;              // VG_SVK words
+const VG_SVB = 9;                  // batches a part (BP_TXS / VG_SVK + 1)
+var vg_svk_src: [u8; VG_SVKW];     // keccak256_many's arrays (u64 words)
+var vg_svk_len: [u8; VG_SVKW];
+var vg_svk_dst: [u8; VG_SVKW];
+var vg_svk_off: [u8; VG_SVKW];     // each record's bytes' offset in recs
 @span(recs, n) fn vg_sv_prep(s: u64, recs: u64, n: u64, k: u64) -> u64 {
     if vg_sv != VgSvOn.On || s >= BP_NS {
         return 0;
@@ -5360,45 +5371,77 @@ fn vg_sv_hf1(s: u64) -> u64 {
     let o = 0;
     let i = 0;
     let posted = 0;
-    while i < k fuel BP_TXS {
-        let p = vg_svp_n[s];
-        if p >= VG_SVP || o > n {
-            return 0;
-        }
-        let rr = n - o;
-        if rr < 8 {
-            return 0;
-        }
-        let m = load64(mem_sl(recs, n, o, 8));
-        if m > rr - 8 {
-            return 0;
-        }
-        let raw = mem_sl(recs, n, o + 8, m);
-        let x = wadd(wmul(s, VG_SVP), p);
-        let hp = mem_sl(bufaddr(vga_svp_h), VG_SVPH, wmul(x, 32), 32);
-        keccak256(raw, m, hp);
-        let sp = mem_sl(bufaddr(vga_svp_s), VG_SVPS, wmul(x, 21), 21);
-        store8(sp, 1);
-        if vg_sv_pool(hp, hf1, mem_sl(sp, 21, 1, 20)) == 1 {
-            store8(sp, 0);
-            vg_n_svp_pool = wadd(vg_n_svp_pool, 1);
-        } else {
-            let j = vs_post(hp, raw, m);
-            if j != 0 && x < 65536 {
-                store8(sp, 2);
-                vg_svp_j[x] = j;
-                posted = 1;
-                vg_n_svp_job = wadd(vg_n_svp_job, 1);
+    let ok = 1;
+    let b = 0;
+    while b < VG_SVB && ok == 1 && i < k fuel VG_SVB {
+        // the batch: records i .. i + c, positions p0 .. p0 + c
+        let p0 = vg_svp_n[s];
+        let c = 0;
+        while c < VG_SVK && wadd(i, c) < k fuel VG_SVK {
+            let p = wadd(p0, c);
+            if p >= VG_SVP || o > n {
+                ok = 0;
+                break;
             }
+            let rr = n - o;
+            if rr < 8 {
+                ok = 0;
+                break;
+            }
+            let m = load64(mem_sl(recs, n, o, 8));
+            if m > rr - 8 {
+                ok = 0;
+                break;
+            }
+            let x = wadd(wmul(s, VG_SVP), p);
+            store64(mem_sl(bufaddr(vg_svk_src), VG_SVKW, wmul(8, c), 8), mem_sl(recs, n, o + 8, m));
+            store64(mem_sl(bufaddr(vg_svk_len), VG_SVKW, wmul(8, c), 8), m);
+            store64(mem_sl(bufaddr(vg_svk_dst), VG_SVKW, wmul(8, c), 8), mem_sl(bufaddr(vga_svp_h), VG_SVPH, wmul(x, 32), 32));
+            store64(mem_sl(bufaddr(vg_svk_off), VG_SVKW, wmul(8, c), 8), o + 8);
+            o = o + 8 + m;
+            c = c + 1;
         }
-        vg_svp_n[s] = p + 1;
-        o = o + 8 + m;
-        i = i + 1;
+        if c > 0 {
+            keccak256_many(c, bufaddr(vg_svk_src), bufaddr(vg_svk_len), bufaddr(vg_svk_dst));
+        }
+        let j0 = 0;
+        while j0 < c && j0 < VG_SVK fuel VG_SVK {
+            let x = wadd(wmul(s, VG_SVP), wadd(p0, j0));
+            let hp = mem_sl(bufaddr(vga_svp_h), VG_SVPH, wmul(x, 32), 32);
+            let sp = mem_sl(bufaddr(vga_svp_s), VG_SVPS, wmul(x, 21), 21);
+            store8(sp, 1);
+            if vg_sv_pool(hp, hf1, mem_sl(sp, 21, 1, 20)) == 1 {
+                store8(sp, 0);
+                vg_n_svp_pool = wadd(vg_n_svp_pool, 1);
+            } else {
+                let ro = load64(mem_sl(bufaddr(vg_svk_off), VG_SVKW, wmul(8, j0), 8));
+                let m = load64(mem_sl(bufaddr(vg_svk_len), VG_SVKW, wmul(8, j0), 8));
+                if ro <= n && m <= n - ro {
+                    let j = vs_post(hp, mem_sl(recs, n, ro, m), m);
+                    if j != 0 && x < 65536 {
+                        store8(sp, 2);
+                        vg_svp_j[x] = j;
+                        posted = 1;
+                        vg_n_svp_job = wadd(vg_n_svp_job, 1);
+                    }
+                }
+            }
+            j0 = j0 + 1;
+        }
+        vg_svp_n[s] = wadd(p0, c);
+        i = wadd(i, c);
+        if c == 0 {
+            ok = 0;
+        }
+        b = b + 1;
+    }
+    if i < k {
+        ok = 0;
     }
     if posted == 1 {
         vs_wake();
     }
-    return 1;
+    return ok;
 }
 
 // The senders of the next k records (n bytes at recs), at positions k0 ..,
