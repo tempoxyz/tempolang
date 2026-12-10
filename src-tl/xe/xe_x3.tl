@@ -315,6 +315,14 @@ var x3_l_fus: u64;                 // us: fill (the records' completion and the 
 var x3_l_kus: u64;
 var x3_l_eus: u64;
 var x3_l_rus: u64;                 // us: emit's receipts (in x3_l_eus)
+// receipt bloom parts x3_tail leaves for x3_bl_or: template x3_tj
+// (xe_bltp's, odd with a memo), the sender's and recipient's bits, the memo's
+var x3_tj: u64;
+var x3_tms: u64;
+var x3_tmr: u64;
+var x3_tmm: u64;
+var x3_bor: [u64; 32];             // the epoch template j was last ORed into the block's bloom
+var x3_bor_ep: u64;                // a block's receipts loop's epoch (bumped at key 0)
 var x3_rtw: u64;                   // bit 0: xe_rt holds a tail x3_tail encoded, bit 1: xe_rt2 (xsl_htail's warm path)
 var x3_l_xus: u64;                 // us: the execution's rest (x3_done): exe less fill, kernel, emit and roots
 var x3_l_rfus: u64;                // us: the ring and seen fills (x3_ring_need) and drops (x3_drop) of this proposal
@@ -3938,6 +3946,28 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
     return 0;
 }
 
+// The receipt x3_tail just encoded, its bloom ORed into the block's bl:
+// its template once a block (the 256 bytes every receipt of that template
+// shares), then its accounts' and memo's bits: the bits ORing its tail's
+// 256 bytes sets.
+@span(bl, 256) fn x3_bl_or(bl: u64) -> u64 {
+    let j = x3_tj;
+    if j >= 32 {
+        rt_fatal(98);
+        return 0;
+    }
+    if x3_bor[j] != x3_bor_ep {
+        xsl_bor(bl, mem_sl(xe_bltm(), XE_BLTB, 256 * j, 256));
+        x3_bor[j] = x3_bor_ep;
+    }
+    xsl_bits(bl, x3_tms);
+    xsl_bits(bl, x3_tmr);
+    if (j & 1) == 1 {
+        xsl_bits(bl, x3_tmm);
+    }
+    return 0;
+}
+
 @pre(i < PR_MAXTX) fn x3_tail(i: u64) -> u64 {
     let ref = x3_ref(i);
     let r = x3_srec(ref);
@@ -3953,6 +3983,8 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
     }
     let ms = load64(xi_rec(si) + XA_BLOOM);
     let mr = load64(xi_rec(ti) + XA_BLOOM);
+    x3_tms = ms;
+    x3_tmr = mr;
     let ta = mem_sl(xi_trec(tok), XT_REC, 12, 20);
     let fa = mem_sl(xi_trec(ftk), XT_REC, 12, 20);
     let fee = xe_res_fee(xe_mm(), r, cw);
@@ -3974,6 +4006,8 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
             let b2 = xe_rt2m();
             let q2 = mem_sl(b2, XE_RT2, 8, XE_RT2 - 8);
             rlp_copy_s(mem_sl(q2, XE_RT2 - 8, 3, 256), xe_bltp(tok, ftk, 1, fm), 256);
+            x3_tj = (XE_NTOK * tok + ftk) * 2 + 1;
+            x3_tmm = xe_bl3(md);
             e = xsl_htail(q2, XE_RT2 - 8, XSL_H_OK | XSL_H_MEMO | XSL_H_FEE, (x3_rtw >> 1) & 1, ms, mr, xe_bl3(md), r, ta, memo, fa, fee);
             x3_rtw = x3_rtw | 2;
             if_logs = b2 + 267;
@@ -3984,6 +4018,7 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
         let b = xe_rtm();
         let q = mem_sl(b, XE_RT, 8, XE_RT - 8);
         rlp_copy_s(mem_sl(q, XE_RT - 8, 3, 256), xe_bltp(tok, ftk, 0, fm), 256);
+        x3_tj = (XE_NTOK * tok + ftk) * 2;
         e = xsl_htail(q, XE_RT - 8, XSL_H_OK | XSL_H_FEE, x3_rtw & 1, ms, mr, 0, r, ta, x3_s(X3_SK2), fa, fee);
         x3_rtw = x3_rtw | 1;
         if_logs = b + 267;
@@ -4033,10 +4068,15 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
             let g = load64(x3_cell(q)) >> 8;
             cum = wadd(cum, g);
             let e = 0;
-            if x3_tail(q) == xe_rtm() {
-                e = imp_receipt_tail(0x76, q, 1, cum, mem_sl(b, XE_RT, 8, XE_RT - 8), XE_RT - 8, bl);
+            if q == 0 {
+                x3_bor_ep = wadd(x3_bor_ep, 1);   // a block's first receipt: its bloom starts empty
+            }
+            let rt = x3_tail(q);
+            x3_bl_or(bl);
+            if rt == xe_rtm() {
+                e = imp_receipt_t76(q, cum, mem_sl(b, XE_RT, 8, XE_RT - 8), XE_RT - 8);
             } else {
-                e = imp_receipt_tail(0x76, q, 1, cum, mem_sl(b2, XE_RT2, 8, XE_RT2 - 8), XE_RT2 - 8, bl);
+                e = imp_receipt_t76(q, cum, mem_sl(b2, XE_RT2, 8, XE_RT2 - 8), XE_RT2 - 8);
             }
             if e != 0 {
                 return XE_U64;       // a receipt that did not encode: the stream ends
@@ -4131,10 +4171,15 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
         let g = load64(x3_cell(i)) >> 8;
         cum = wadd(cum, g);
         let e = 0;
-        if x3_tail(i) == xe_rtm() {
-            e = imp_receipt_tail(0x76, i, 1, cum, mem_sl(b, XE_RT, 8, XE_RT - 8), XE_RT - 8, bl);
+        if i == 0 {
+            x3_bor_ep = wadd(x3_bor_ep, 1);   // a block's first receipt: its bloom starts empty
+        }
+        let rt = x3_tail(i);
+        x3_bl_or(bl);
+        if rt == xe_rtm() {
+            e = imp_receipt_t76(i, cum, mem_sl(b, XE_RT, 8, XE_RT - 8), XE_RT - 8);
         } else {
-            e = imp_receipt_tail(0x76, i, 1, cum, mem_sl(b2, XE_RT2, 8, XE_RT2 - 8), XE_RT2 - 8, bl);
+            e = imp_receipt_t76(i, cum, mem_sl(b2, XE_RT2, 8, XE_RT2 - 8), XE_RT2 - 8);
         }
         if e != 0 {
             rt_fatal(98);
