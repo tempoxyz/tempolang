@@ -135,8 +135,8 @@ export TXGEN_CPUS=${TXGEN_CPUS:-}
 # (generate's single driver thread and bench send's per-request cost, both
 # ~50-60 us of CPU per tx; txgen has no JSON-RPC batching), so higher offered
 # rates take several. Pipeline i gets TPS/TXGEN_PIPES, its own LOAD_ACCOUNTS
-# senders (below), generate's seed + i, and the i-th contiguous share of
-# TXGEN_CPUS (a taskset list, e.g. 8-23 or 8-15,32-39). TXGEN_SEND_ARGS: extra
+# senders (below), generate's seed + i, and the i-th share of TXGEN_CPUS (a
+# taskset list, e.g. 8-23 or 8-15,32-39; pipe_cpus, within one NUMA node). TXGEN_SEND_ARGS: extra
 # arguments for bench send (e.g. "--max-pending 0": no inclusion tracking,
 # which otherwise holds the offered rate near what the node includes).
 # TXGEN_PIPES=1 with TXGEN_SEND_ARGS unset runs as before, less bench send's
@@ -154,14 +154,39 @@ case "${LOAD_RECEIPT_METRICS:-0} $TXGEN_SEND_ARGS" in
   *) ! "${TXGEN_BENCH_BIN:-bench}" send --help 2> /dev/null | grep -q -- --collect-receipt-metrics || TXGEN_SEND_ARGS="$TXGEN_SEND_ARGS --collect-receipt-metrics=false" ;;
 esac
 case $TXGEN_PIPES in '' | *[!0-9]* | 0) sb_die "load: TXGEN_PIPES must be a positive integer" ;; esac
-# pipe_cpus i: pipeline i's share of TXGEN_CPUS (empty: no pinning)
+# pipe_cpus i: pipeline i's share of TXGEN_CPUS (empty: no pinning). The
+# CPUs are grouped by NUMA node (txgen_numa: "<node>:<cpulist>;" for each node
+# of the box txgen runs on; TXGEN_NUMA=0 or no sysfs NUMA: one group), each
+# group gets a share of the pipelines in proportion to its CPUs (largest
+# remainder), and each pipeline an even contiguous share of its group's, so no
+# pipeline straddles two nodes: a pipeline whose CPUs span both nodes of a
+# c7i.metal-48xl offered ~5% under its share (34.9-36.6k of 37.5k tx/s) while
+# the others held theirs. Pick TXGEN_PIPES so every node's CPUs divide evenly
+# (CPUs 24-95,120-191: 48 on node 0 and 96 on node 1, so 12 or 6 pipelines)
+# for equal shares.
+txgen_numa=
 pipe_cpus() {
   [ -n "$TXGEN_CPUS" ] || return 0
   [ "$TXGEN_PIPES" -gt 1 ] || { echo "$TXGEN_CPUS"; return 0; }
-  echo "$TXGEN_CPUS" | tr ',' '\n' | awk -F- -v i="$1" -v n="$TXGEN_PIPES" '
-    NF { for (c = $1; c <= ($2 == "" ? $1 : $2); c++) l[k++] = c }
-    END { if (k < n) exit 1; a = int(i * k / n); b = int((i + 1) * k / n)
-          for (j = a; j < b; j++) printf "%s%s", (j > a ? "," : ""), l[j]; print "" }'
+  awk -v cpus="$TXGEN_CPUS" -v nm="$txgen_numa" -v i="$1" -v n="$TXGEN_PIPES" '
+    function expand(s, a,   ps, m, j, r, c, k) {
+      k = 0; m = split(s, ps, ",")
+      for (j = 1; j <= m; j++) { if (ps[j] == "") continue; split(ps[j], r, "-")
+        for (c = r[1] + 0; c <= (r[2] == "" ? r[1] : r[2]) + 0; c++) a[k++] = c }
+      return k }
+    BEGIN {
+      k = expand(cpus, l); if (k < n) exit 1
+      g = split(nm, ns, ";")
+      for (x = 1; x <= g; x++) if (ns[x] != "") { split(ns[x], p, ":"); t = expand(p[2], tm); for (y = 0; y < t; y++) nd[tm[y]] = p[1] }
+      G = 0
+      for (j = 0; j < k; j++) { d = (l[j] in nd) ? nd[l[j]] : "-"; if (!(d in gi)) gi[d] = G++; q = gi[d]; gl[q, gc[q]++] = l[j] }
+      u = 0
+      for (q = 0; q < G; q++) { e = n * gc[q] / k; pp[q] = int(e); rm[q] = e - pp[q]; u += pp[q] }
+      while (u < n) { b = -1; for (q = 0; q < G; q++) if (pp[q] < gc[q] && (b < 0 || rm[q] > rm[b])) b = q
+        if (b < 0) exit 1; pp[b]++; rm[b] = -1; u++ }
+      q = 0; s = i; while (s >= pp[q]) { s -= pp[q]; q++ }
+      a = int(s * gc[q] / pp[q]); b = int((s + 1) * gc[q] / pp[q])
+      for (j = a; j < b; j++) printf "%s%s", (j > a ? "," : ""), gl[q, j]; print "" }'
 }
 PORT=${PORT:-18545}; TPS=${TPS:-50000}; DURATION=${DURATION:-90}; PRESET=${PRESET:-tip20}
 READY_TIMEOUT=${READY_TIMEOUT:-1800}
@@ -274,6 +299,11 @@ rm -rf "$dd"; cp -a "$src" "$dd"
 # (default: the cores after CPUS's, off the node's).
 # pipe_dir i: pipeline i's wrappers (pipeline 0's in $out itself)
 pipe_dir() { if [ "$1" = 0 ]; then echo "$out"; else echo "$out/p$1"; fi; }
+# txgen_numa (pipe_cpus): the NUMA nodes of the box txgen runs on
+_nq='for d in /sys/devices/system/node/node[0-9]*; do [ -r "$d/cpulist" ] && printf "%s:%s;" "${d##*node}" "$(cat "$d/cpulist")"; done; :'
+if [ "${TXGEN_NUMA:-1}" != 0 ] && [ -n "$TXGEN_CPUS" ] && [ "$TXGEN_PIPES" -gt 1 ]; then
+  if [ -n "$TXGEN_SSH" ]; then txgen_numa=$(ssh -o BatchMode=yes "$TXGEN_SSH" "$_nq" 2> /dev/null || :); else txgen_numa=$(sh -c "$_nq"); fi
+fi
 i=0
 while [ $i -lt "$TXGEN_PIPES" ]; do
   pd=$(pipe_dir $i); mkdir -p "$pd"
