@@ -13,7 +13,10 @@
 # and node function the check calls is the one the builder links. Runs the
 # lines of src-tl/tests/refck_x3.run (TL_HEAVY=1: and refck_x3.heavy) in
 # scripts/test.sh's .run format ("!N ARGS": exit N expected), each under
-# env TL_XE=3 with the genesis lines of tests/node/val_full's genesis on
+# env TL_XE=3 TL_XE_FIN_W=0 (no filer: the checker forks its reference
+# and its steps, and node/voter.tl vt_rx_save keeps nothing in a child of
+# the process that mapped the RPC's entries shared, so the RPC's view
+# would be empty on both sides) with the genesis lines of tests/node/val_full's genesis on
 # stdin; a line may start with VAR=value words (the engine's canary knobs;
 # RX3_GL=<gas> also sets the genesis's block gas limit).
 #   tests/xe/refck_x3.sh        env: TL0C (default seed/tlc), RK_BIN (a
@@ -78,7 +81,7 @@ while IFS= read -r line <&3; do
   fi
   s0=$(date +%s%N)
   # shellcheck disable=SC2086
-  env TL_XE=3 $(echo "$line" | tr ' ' '\n' | grep '=' | tr '\n' ' ') "$B" $(echo "$line" | tr ' ' '\n' | grep -v '=' | tr '\n' ' ') < "$gen" > "$T/out" 2>&1
+  env TL_XE=3 TL_XE_FIN_W=0 $(echo "$line" | tr ' ' '\n' | grep '=' | tr '\n' ' ') "$B" $(echo "$line" | tr ' ' '\n' | grep -v '=' | tr '\n' ' ') < "$gen" > "$T/out" 2>&1
   code=$?
   ms=$(( ($(date +%s%N) - s0) / 1000000 ))
   if [ "$code" = "$want" ]; then
