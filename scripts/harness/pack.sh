@@ -122,7 +122,7 @@ stub 0000000000 > "$W/stub0"
 L=$(($(wc -c < "$W/stub0") + 1))
 stub "$(printf '%010d' "$L")" > "$W/stub"
 [ "$(wc -c < "$W/stub")" -eq $((L - 1)) ] || { echo "pack.sh: stub length changed" >&2; exit 1; }
-cat "$W/stub" "$W/payload.tgz" > "$OUT.part"
-chmod 0755 "$OUT.part"
-mv "$OUT.part" "$OUT"
+cat "$W/stub" "$W/payload.tgz" > "$OUT.part.$$"
+chmod 0755 "$OUT.part.$$"
+mv "$OUT.part.$$" "$OUT"
 echo "pack.sh: $OUT ($(wc -c < "$OUT") bytes, $(cat "$B/VERSION"), payload $ID, STATE_FILES=$STATE_FILES$([ "$XE_D3" = 1 ] && echo ' XE_COLD=disk3'))"
