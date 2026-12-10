@@ -95,6 +95,10 @@ var vt_dig: [u8; VT_N * 32];            // VT_N * 32
 var vt_par: [u8; VT_N * 32];            // VT_N * 32
 var vt_raw: [u64; VT_N];
 var vt_cap: [u64; VT_N];
+// Each slot's lending token (net/resolver.tl rv_lend: a block served from
+// the slot's buffer instead of a copy): changed by vt_keep_slot before the
+// slot's buffer is written or replaced, the one place either happens.
+var vt_lgen: [u8; VT_N * 8];      // VT_N u64s (mem_ld64), one per slot
 var vt_len: [Len; VT_N];
 var vt_num: [BlockNum; VT_N];
 var vt_ms: [Millis; VT_N];
@@ -639,6 +643,7 @@ fn vt_keep_slot(s: u64, p: u64, n: u64) -> u64 {
         return 0;
     }
     vt_init();
+    mem_st64(bufaddr(vt_lgen), VT_N, s, wadd(mem_ld64(bufaddr(vt_lgen), VT_N, s), 1));
     if vt_tip_sl1 == s + 1 && vt_spare != 0 {
         // the tip keeps the slot's buffer (its bytes), the slot takes the
         // spare (there is one whenever vt_tip_sl1 is set: vt_set_tip)

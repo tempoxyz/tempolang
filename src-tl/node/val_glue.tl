@@ -7360,7 +7360,11 @@ var vg_m_gdx: [u8; 16] = " xin_us=";
         vd_tr_ev('p', view, pr_nsel);
     }
     let sl2 = vt_len[s];
-    rv_store(out, vt_rawb(s, sl2), sl2);
+    // lent, not copied: served from the slot's buffer until vt_keep_slot
+    // writes over it (vt_lgen)
+    rv_lgat = bufaddr(vt_lgen);
+    rv_lgn = VT_N;
+    rv_lend(out, vt_rawb(s, sl2), sl2, s, mem_ld64(bufaddr(vt_lgen), VT_N, s));
     rv_have(out);
     let pt = sk_now_ms();
     vg_my_ep = sx_hook_epoch;

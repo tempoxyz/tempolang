@@ -226,6 +226,18 @@ var rv_nid: u64;
 @range(140737488355328) var rv_sbuf: u64;
 @range(8388608) var rv_slen: [u64; RV_NS];
 var rv_snext: u64;
+// A block lent instead of copied (rv_lend): entry e's bytes are rv_lptr[e]
+// (0: its own, in rv_sbuf), the lender's buffer for its slot rv_lslot[e],
+// held while the lender's token for that slot (the u64 at rv_lgat + 8 *
+// slot, rv_lgn slots, 0: no lender) is still rv_ltok[e]. The lender
+// (node/voter.tl vt_lgen) changes a slot's token before anything else is
+// written into the slot's buffer or another buffer takes its place, so an
+// entry whose token changed is not held (rv_sfind forgets it).
+var rv_lptr: [u64; RV_NS];
+var rv_lslot: [u64; RV_NS];
+var rv_ltok: [u64; RV_NS];
+var rv_lgat: u64;
+var rv_lgn: u64;
 
 var rv_id: u64;
 var rv_kind: u64;
@@ -915,15 +927,49 @@ fn rv_take(ok: BodyOk, e: u64) -> u64 {
 
 // --- the block store (served to peers) -----------------------------------------
 
+// Entry e (below RV_NS) is lent and its lender's token changed.
+@trusted("rv_lgat is 0 or the lender's token array of rv_lgn u64s (node/val_glue.tl sets bufaddr(vt_lgen) and VT_N together, a global never freed); the load is at slot rv_lslot[e] < rv_lgn, checked; e >= RV_NS answers 1 (not held)") fn rv_lgone(e: u64) -> u64 {
+    if e >= RV_NS {
+        return 1;
+    }
+    if rv_lptr[e] == 0 {
+        return 0;
+    }
+    if rv_lgat == 0 || rv_lslot[e] >= rv_lgn {
+        return 1;
+    }
+    if load64(rv_lgat + 8 * rv_lslot[e]) != rv_ltok[e] {
+        return 1;
+    }
+    return 0;
+}
+
 @span(d, 32) fn rv_sfind(d: u64) -> u64 {
     let e = 0;
     while e < RV_NS fuel RV_NS {
         if rv_slen[e] != 0 && mem_eq(rv_sdigg() + 32 * e, d, 32) == 1 {
+            if rv_lgone(e) == 1 {
+                // the lender wrote over it: not held
+                rv_slen[e] = 0;
+                rv_lptr[e] = 0;
+                return U64_ALL;
+            }
             return e;
         }
         e = e + 1;
     }
     return U64_ALL;
+}
+
+// Entry s's bytes (rv_slen[s]): the lender's buffer, else its own.
+@trusted("rv_lend sets rv_lptr[s] to a lender's buffer of rv_slen[s] bytes that stays mapped (node/voter.tl: vt_init maps every slot buffer at VT_SLOTB, never unmapped), and rv_sfind returned s just before (rv_lgone 0: unchanged); otherwise s's own RV_BMAX bytes of rv_sbuf (entry 0's for s >= RV_NS, which no caller passes: rv_sfind's index)") @span(return, RV_BMAX) fn rv_sb(s: u64) -> u64 {
+    if s >= RV_NS {
+        return rv_sbufg();
+    }
+    if rv_lptr[s] != 0 {
+        return rv_lptr[s];
+    }
+    return rv_sbufg() + RV_BMAX * s;
 }
 
 @span(d, 32, b, n) fn rv_store(d: u64, b: u64, n: u64) -> u64 {
@@ -934,20 +980,50 @@ fn rv_take(ok: BodyOk, e: u64) -> u64 {
     rv_snext = mem_inc(rv_snext);
     rv_cpy(rv_sdigg() + 32 * e, d, 32);
     // 8 bytes at a time (net/bstore.tl): the copy of each block received
-    // or proposed runs on the validator's thread
+    // runs on the validator's thread (a proposal is lent: rv_lend)
     bs_mv(rv_sbufg() + RV_BMAX * e, b, n);
+    rv_lptr[e] = 0;
     rv_slen[e] = n;
+    rv_fwait(d, e, n);
+    return 1;
+}
+
+// Keep block b (n bytes, digest d) to serve without copying it: b is the
+// lender's buffer for its slot sl, held while that slot's token is tok
+// (rv_lgat); with no lender (rv_lgat 0) it is copied (rv_store). The
+// proposer's block (~8 MiB at 300k tx/s) took ~1.2 ms of each proposal to
+// copy into rv_sbuf.
+@span(d, 32, b, n) fn rv_lend(d: u64, b: u64, n: u64, sl: u64, tok: u64) -> u64 {
+    if rv_lgat == 0 || sl >= rv_lgn {
+        return rv_store(d, b, n);
+    }
+    if n == 0 || n > RV_BMAX || rv_sfind(d) != U64_ALL {
+        return 0;
+    }
+    let e = rv_snext % RV_NS;
+    rv_snext = mem_inc(rv_snext);
+    rv_cpy(rv_sdigg() + 32 * e, d, 32);
+    rv_lptr[e] = b;
+    rv_lslot[e] = sl;
+    rv_ltok[e] = tok;
+    rv_slen[e] = n;
+    rv_fwait(d, e, n);
+    return 1;
+}
+
+// The finalizations that waited for block d, now entry e (n bytes).
+@span(d, 32) fn rv_fwait(d: u64, e: u64, n: u64) -> u64 {
     // a finalization that waited for this block
     let f = 0;
     while f < RV_NF fuel RV_NF {
         if rv_flen[f] != 0 && mem_eq(rv_fdigg() + 32 * f, d, 32) == 1 {
             let cl = rv_flen[f];
             rv_flen[f] = 0;
-            rv_persist(d, rv_sbufg() + RV_BMAX * e, n, rv_fbufg() + RV_CMAX * f, cl);
+            rv_persist(d, rv_sb(e), n, rv_fbufg() + RV_CMAX * f, cl);
         }
         f = f + 1;
     }
-    return 1;
+    return 0;
 }
 
 // --- the persistent store: finalized blocks ---------------------------------------
@@ -1421,10 +1497,10 @@ fn rv_local() -> u64 {
         if s >= RV_NS {
             return 0;
         }
-        if rv_binfo(rv_sbufg() + RV_BMAX * s, rv_slen[s]) == 0 {
+        if rv_binfo(rv_sb(s), rv_slen[s]) == 0 {
             return 0;
         }
-        if bs_put(rv_bh, rv_aparg(), rv_broot, 0, rv_sbufg() + RV_BMAX * s, rv_slen[s]) == 1 {
+        if bs_put(rv_bh, rv_aparg(), rv_broot, 0, rv_sb(s), rv_slen[s]) == 1 {
             rv_astored = mem_inc(rv_astored);
         }
         rv_cpy(rv_aparg(), rv_bparg(), 32);
@@ -1498,7 +1574,7 @@ fn rv_local() -> u64 {
     }
     let s = rv_sfind(d);
     if s < RV_NS {
-        rv_persist(d, rv_sbufg() + RV_BMAX * s, rv_slen[s], c, cl);
+        rv_persist(d, rv_sb(s), rv_slen[s], c, cl);
         return 1;
     }
     if e != U64_ALL {
@@ -1834,7 +1910,13 @@ fn rv_resp_hdr(len: Len) -> u64 {
             return 0;
         }
         rv_cpy(rv_txg() + k, pre, pl);
-        rv_cpy(rv_txg() + k + pl, rv_sbufg() + RV_BMAX * s, sl);
+        rv_cpy(rv_txg() + k + pl, rv_sb(s), sl);
+        if rv_lgone(s) == 1 {
+            // written over while it was copied: not served
+            rv_slen[s] = 0;
+            rv_lptr[s] = 0;
+            return 0;
+        }
         return k + pl + sl;
     }
     let e = bs_by_dig(d);
