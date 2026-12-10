@@ -3072,6 +3072,12 @@ fn nr_release() -> u64 {
     }
     let r = np_rcur - 1;
     np_rcur = 0;
+    if np_rpcur == NrCur.Ahead {
+        // a priority entry taken ahead of the ring's order: given back
+        // when the in-order cursor reaches it (nr_one)
+        np_rpcur = NrCur.InOrder;
+        return 0;
+    }
     if r >= NR_MAX {
         return 0;
     }
@@ -3113,6 +3119,17 @@ fn nr_any() -> u64 {
     }
     let n = mem_ld64(e, 8, 1);
     let sz = nr_size(n);
+    if np_rpn > 0 && nr_pk_take(r, t) == 1 {
+        // handled already through the priority lane (which checked its
+        // size against the ring): given back now
+        np_rtl[r] = wadd(t, sz);
+        nr_w(nr_hw(r, NR_TAIL), np_rtl[r]);
+        mfence();
+        if nr_r(nr_hw(r, NR_FULL)) != 0 {
+            nr_kick(np_refds[r]);
+        }
+        return 2;
+    }
     let i = (w0 >> 8) & 255;
     let mo = mem_ld64(e, 8, 4);
     let ml = mem_ld64(e, 8, 5);
@@ -3144,9 +3161,94 @@ fn nr_any() -> u64 {
     return 1;
 }
 
-// The next data message from the receivers' rings, round robin: 1, or 0
-// when none waits.
-fn nr_next() -> u64 {
+// ---- the consensus priority lane (TL_RXPRI, default 1) ----
+//
+// Votes (channel 0), certificates (channel 1) and early seed partials
+// (channel 6 messages tagged 0xf8 1, drivers/sx_validator.tl VD_ES_TAG) go
+// ahead of the transaction gossip and block parts queued before them in a
+// receiver's ring: nr_next looks NR_PSCAN entries past each ring's cursor
+// for one first. Such an entry is handled at once and kept (np_rpk_*) until
+// the in-order cursor reaches it, which then steps over it and gives its
+// bytes back (nr_one): the receivers and the wire are unchanged, and the
+// ring's room is given back in order as before. At most NR_PKN entries are
+// taken ahead at a time.
+const NR_PKN = 32;
+const NR_PSCAN = 512;
+const NR_BP_TAG = 0xfb;             // net/bparts.tl BP_TAG (a block part)
+const NR_PKG = 34;                 // NR_PKN + 2: a WRAP and every entry taken ahead
+var np_rxpri: u64;                 // TL_RXPRI (node/val_glue.tl reads it)
+machine NrCur {
+    InOrder, Ahead = 1;
+    * -> InOrder;
+    * -> Ahead;
+}
+var np_rpcur: NrCur;               // Ahead while np_msg is an entry taken ahead
+var np_rpn: u64;                   // entries taken ahead and not yet stepped over
+var np_rpk_r: [u64; NR_PKN];       // their receiver + 1 (0: free slot)
+var np_rpk_t: [u64; NR_PKN];       // their ring position (bytes consumed before them)
+var np_rpri_n: u64;                // messages taken ahead (stats)
+
+// 1 when receiver r's entry at ring position t was taken ahead; its slot
+// freed.
+fn nr_pk_take(r: u64, t: u64) -> u64 {
+    let j = 0;
+    while j < NR_PKN fuel NR_PKN {
+        if np_rpk_r[j] == r + 1 && np_rpk_t[j] == t {
+            np_rpk_r[j] = 0;
+            np_rpn = wsub(np_rpn, 1);
+            return 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// 1 when receiver r's entry at ring position t is taken ahead already.
+fn nr_pk_has(r: u64, t: u64) -> u64 {
+    if np_rpn == 0 {
+        return 0;
+    }
+    let j = 0;
+    while j < NR_PKN fuel NR_PKN {
+        if np_rpk_r[j] == r + 1 && np_rpk_t[j] == t {
+            return 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// A free slot for an entry taken ahead, or NR_PKN when none.
+fn nr_pk_free() -> u64 {
+    let j = 0;
+    while j < NR_PKN fuel NR_PKN {
+        if np_rpk_r[j] == 0 {
+            return j;
+        }
+        j = j + 1;
+    }
+    return NR_PKN;
+}
+
+// 1 when an entry (channel ch, its message's first two bytes b0 b1, ml
+// bytes) is consensus traffic for the priority lane.
+fn nr_is_pri(ch: u64, ml: u64, b0: u64, b1: u64) -> u64 {
+    if ch == 0 || ch == 1 {
+        return 1;
+    }
+    if ch == 6 && ml >= 2 && ml <= 128 && b0 == 0xf8 && b1 == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// The priority lane: the first consensus message behind the cursor of any
+// receiver's ring, set as nr_one sets one (1), or 0 when none waits there
+// (the entry at a ring's cursor itself is left to nr_one).
+fn nr_pri() -> u64 {
+    if np_rpn >= NR_PKN {
+        return 0;
+    }
     let nn = np_rcn;
     if nn == 0 || nn > NR_MAX {
         return 0;
@@ -3154,11 +3256,108 @@ fn nr_next() -> u64 {
     let k = 0;
     while k < nn fuel NR_MAX {
         let r = (np_rrr + k) % nn;
+        if r < NR_MAX && nr_pri1(r) == 1 {
+            return 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+@pre(r < NR_MAX) fn nr_pri1(r: u64) -> u64 {
+    let h = nr_r(nr_hw(r, NR_HEAD));
+    let t = np_rtl[r];
+    let c = 0;
+    while t != h && c < NR_PSCAN fuel NR_PSCAN {
+        let o = t % NR_RING;
+        if NR_RING - o < NR_EH {
+            return 0;
+        }
+        let e = nr_ent(r, o, NR_EH);
+        let w0 = mem_ld64(e, 8, 0);
+        if (w0 & 255) == NR_K_WRAP {
+            t = wadd(t, NR_RING - o);
+        } else {
+            if (w0 & 255) != NR_K_DATA {
+                return 0;
+            }
+            let n = mem_ld64(e, 8, 1);
+            let sz = nr_size(n);
+            let i = (w0 >> 8) & 255;
+            let mo = mem_ld64(e, 8, 4);
+            let ml = mem_ld64(e, 8, 5);
+            if i >= NP_MAX || mo > n || ml > n - mo || sz > NR_RING - o {
+                return 0;
+            }
+            let ch = mem_ld64(e, 8, 2);
+            let p = nr_ent(r, o, sz);
+            let b0 = 0;
+            let b1 = 0;
+            let f0 = wadd(NR_EH, mo);
+            let f1 = wadd(f0, 1);
+            if ml >= 2 && f0 < sz && f1 < sz {
+                b0 = mem_ld8(p, sz, f0);
+                b1 = mem_ld8(p, sz, f1);
+            }
+            let pri = nr_is_pri(ch, ml, b0, b1);
+            if pri == 0 && (ch != 6 || b0 == NR_BP_TAG) {
+                // a block, its parts or a fetch: the consensus messages
+                // behind it keep their order (no vote or certificate
+                // overtakes a block, or its view's notarization would come
+                // before the block and fetch it)
+                return 0;
+            }
+            if c > 0 && pri == 1 && nr_pk_has(r, t) == 0 {
+                let j = nr_pk_free();
+                if j >= NR_PKN {
+                    return 0;
+                }
+                np_rpk_r[j] = r + 1;
+                np_rpk_t[j] = t;
+                np_rpn = wadd(np_rpn, 1);
+                np_rpcur = NrCur.Ahead;
+                np_rcur = r + 1;
+                np_rcsz = sz;
+                np_from = i;
+                np_ch = ch;
+                np_epoch = mem_ld64(e, 8, 3);
+                np_msg = mem_add(mem_add(p, NR_EH), mo);
+                np_len = ml;
+                if ch == 3 {
+                    np_rx3_first = mem_ld64(e, 8, 6);
+                    np_rx3_done = mem_ld64(e, 8, 7);
+                }
+                np_msgs = mem_inc(np_msgs);
+                np_rpri_n = wadd(np_rpri_n, 1);
+                return 1;
+            }
+            t = wadd(t, sz);
+        }
+        c = c + 1;
+    }
+    return 0;
+}
+
+// The next data message from the receivers' rings, round robin: 1, or 0
+// when none waits.
+fn nr_next() -> u64 {
+    let nn = np_rcn;
+    if nn == 0 || nn > NR_MAX {
+        return 0;
+    }
+    if np_rxpri == 1 && nr_pri() == 1 {
+        return 1;
+    }
+    let k = 0;
+    while k < nn fuel NR_MAX {
+        let r = (np_rrr + k) % nn;
         if r < NR_MAX {
-            // at most one WRAP before an entry
+            // WRAPs and entries the priority lane took, stepped over
             let v = nr_one(r);
-            if v == 2 {
+            let g = 0;
+            while v == 2 && g < NR_PKG fuel NR_PKG {
                 v = nr_one(r);
+                g = g + 1;
             }
             if v == 1 {
                 np_rrr = (r + 1) % nn;

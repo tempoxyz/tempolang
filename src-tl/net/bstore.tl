@@ -208,8 +208,16 @@ fn bs_tab(k: u64, i: u64) -> u64 {
 }
 
 // bs_cpy 8 bytes at a time: dst and src do not overlap (a record buffer and
-// the caller's bytes, or two buffers of the resolver).
+// the caller's bytes, or two buffers of the resolver). From 4 KiB on, once
+// the validator built crypto/x86_jit.tl's copy page (xj_cpf), its rep movsb
+// instead: a block is megabytes, copied on the validator's thread (rv_store
+// of each block proposed or received, bs_wput of each finalized one), and
+// the word loop took about 1.7 ms a copy of a 300k tx/s block.
 @span(dst, n, src, n) @pre(n <= 8389632) fn bs_mv(dst: u64, src: u64, n: u64) -> u64 {
+    if n >= 4096 && xj_cpf != 0 {
+        xj_copy(dst, src, n);
+        return n;
+    }
     let i = 0;
     while i < n fuel 1048704 {
         if n - i < 8 {

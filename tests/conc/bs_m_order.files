@@ -8,6 +8,8 @@ lib/layout.tl
 sys.tl
 net/sock.tl
 store/lines.tl
+crypto/jit_map.tl
+crypto/x86_jit.tl
 !net/bstore.tl
 tests/mc.tl
 tests/mc_bs.tl

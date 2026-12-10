@@ -673,3 +673,71 @@ offered, same commit both arms, TL_NETPROF=1:
       TL_ARGS="--tl.vxlog 1" TL_ENV=TL_NETPROF=1 SEND_ARGS="--max-pending 0 --pregen --send-shards 8" sh scripts/netbench/aws.sh
     # per-height timeline on the next block's builder
     python3 scripts/netbench/heights.py results/netbench-<utc>/r1-xe-d3
+
+## c7i.metal-48xl A/Bs at c1195c218: TL_SV_HELD and TL_NRECV on by default, 2026-12-09
+
+**Both go on by default.** Four validators on one c7i.metal-48xl over loopback
+(each pinned to 24 cores, the load on cores 96+), 4G gas limit, 280k tx/s
+offered for 30 s, N=3 interleaved, one FULL_R3=1 binary for every arm (mean
+finalized tx/s; the runs in brackets):
+
+| A/B | a | b | b/a |
+|---|---|---|---|
+| main vs TL_SV_HELD=1 | 52,866 [50,090, 56,373, 52,134] | 55,324 [54,751, 53,706, 57,514] | +4.6% |
+| main vs TL_NRECV=1 TL_SV_HELD=1 | 47,368 [47,696, 46,857, 47,551] | 78,622 [81,954, 76,789, 77,123] | +66% |
+| TL_SV_HELD=1 vs TL_NRECV=1 TL_SV_HELD=1 | 53,811 [43,468, 54,643, 63,322] | 80,831 [81,299, 80,684, 80,511] | +50% |
+
+- TL_SV_HELD=1 roughly doubles the transactions per block (~12k to ~26k): a
+  builder on a streamed parent no longer reselects the parent's entries.
+- Every TL_NRECV=1 run finalized the whole 3M-transaction run (the
+  expiring-nonce ring's cap), with no failed submissions, so 80k is a floor
+  for that arm, not its ceiling.
+- Replays (STATE_FILES=full FULL_R3=0 verifier over validator 0's store,
+  finalized heights only) matched every block hash: 295/295 (NRECV+held),
+  290/290 (NRECV+held), 242/242 (held).
+- The default-on build with no flags (receivers logged, `node: nrecv 1`):
+  78,261 tx/s, 28,665 transactions a block, replay 277/277.
+- The AWS multi-region cost of TL_NRECV (above, 2026-12-08) was measured
+  without TL_SV_HELD on smaller instances; TL_NRECV=0 restores the old path.
+
+## The four-validator loopback number: no regression since 8c335afba, and runs without the ring cap, 2026-12-09
+
+**Nothing between 8c335afba and f2aeae6d1 lowered four-validator loopback
+throughput; with the defaults now on it is 84.5k tx/s uncapped.** Same box
+class and shape as above (c7i.metal-48xl, scripts/netbench/n4.sh, 280k tx/s
+offered for 30 s, 4G gas limit, TL_SLEAD=1 TL_SVER=1 TL_RX3=1 TL_FULL_R3=1).
+
+- **Bimodal, not a regression.** With TL_SV_HELD=0 TL_NRECV=0 every commit in
+  the range runs either near 80k (3M-capped, 1-2 failed proposals) or at
+  43-55k, where one validator fails 10-18 proposals and blocks come every
+  250-370 ms. One run each of the twelve commits after 8c335afba: ten near
+  80k, two (f2a636ae5, afb1616a2) in the slow mode; the next commits back
+  near 80k. 8c335afba itself, interleaved with f2aeae6d1 (defaults off):
+  79.7k / 54.9k / 46.5k against 50.9k / 46.3k / 79.8k.
+- **The defaults avoid the slow mode.** Every run with TL_SV_HELD and
+  TL_NRECV on (this section and the one above, 11 runs) had no failed
+  proposal.
+- **The 3M cap.** The expiring-nonce ring (adm_fast.tl AF_RING_CAP, the
+  precompile's 3M slots) frees a slot only once its valid_before has
+  passed; signed valid 90 s from signing, a run stops including at 3M
+  transfers. n4.sh now signs each transfer valid VW s (20) from the moment
+  it is fed (VW=0: the old way), so no run here reached the cap.
+
+Uncapped (VW=20), N=3 interleaved, finalized tx/s:
+
+| arm | runs | mean | failed proposals |
+|---|---|---|---|
+| f2aeae6d1, defaults (TL_SV_HELD, TL_NRECV on) | 81,449 / 95,960 / 75,994 | 84,468 | 0 / 0 / 0 |
+| f2aeae6d1, TL_SV_HELD=0 TL_NRECV=0 | 52,233 / 44,131 / 77,325 | 57,896 | 12 / 8 / 1 |
+| 8c335afba | 45,456 / 43,211 / 44,136 | 44,268 | 10 / 8 / 10 |
+
+Replay (scripts/netbench/n4_replay.sh, STATE_FILES=full FULL_R3=0 REF over
+validator 0's store, finalized heights only): 324/324 and 323/323 on
+f2aeae6d1 defaults with VW=20.
+
+Head 59b11eae3 with the defaults, VW=20, N=3: 79,287 / 92,198 / 81,353,
+mean 84,279, no failed proposal, about 28.5k transactions a block; replay
+321/321.
+
+The 121.3k recorded at 8c335afba on an earlier box of the same class was not
+reproduced: 8c335afba here peaks at 3M over ~37 s (80k) in its fast mode.

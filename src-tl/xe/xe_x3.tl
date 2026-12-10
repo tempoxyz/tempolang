@@ -315,6 +315,14 @@ var x3_l_fus: u64;                 // us: fill (the records' completion and the 
 var x3_l_kus: u64;
 var x3_l_eus: u64;
 var x3_l_rus: u64;                 // us: emit's receipts (in x3_l_eus)
+// receipt bloom parts x3_tail leaves for x3_bl_or: template x3_tj
+// (xe_bltp's, odd with a memo), the sender's and recipient's bits, the memo's
+var x3_tj: u64;
+var x3_tms: u64;
+var x3_tmr: u64;
+var x3_tmm: u64;
+var x3_bor: [u64; 32];             // the epoch template j was last ORed into the block's bloom
+var x3_bor_ep: u64;                // a block's receipts loop's epoch (bumped at key 0)
 var x3_rtw: u64;                   // bit 0: xe_rt holds a tail x3_tail encoded, bit 1: xe_rt2 (xsl_htail's warm path)
 var x3_l_xus: u64;                 // us: the execution's rest (x3_done): exe less fill, kernel, emit and roots
 var x3_l_rfus: u64;                // us: the ring and seen fills (x3_ring_need) and drops (x3_drop) of this proposal
@@ -737,7 +745,7 @@ const X3_MKN = 131072;             // xe_src.tl's XSV_N
 const X3_MKT = 163840;             // X3_MKN, then PR_MAXTX cells for the verify records (x3_vrecm)
 const X3_MKC = 24;                 // XR_POS, XR_HASH's first word, the mark
 const X3_MKB = 3932160;            // X3_MKT * X3_MKC
-const X3_MKA = 33292288;           // X3_MKB + X3_SRB: the marks, then x3_srm's tables, one mapping
+const X3_MKA = 417292288;          // X3_MKB + X3_SRB + X3_KSB: the marks, x3_srm's tables, then x3_ksm's cells, one mapping
 var x3_mkm_p: u64;
 
 @span(return, X3_MKA) fn x3_mka() -> u64 {
@@ -789,6 +797,24 @@ var x3_n_rkt: u64;                 // ring slot keys x3_keys_at took from the ce
 
 @span(return, X3_RKC) @pre(i < X3_RKW) fn x3_rkc(i: u64) -> u64 {
     return mem_sl(x3_rkm(), X3_RKB, X3_RKC * i, X3_RKC);
+}
+
+// Each ring slot's keys by position, kept by x3_keys_at for the slot's
+// next turn (XE_RN positions later): cell p (X3_KSC bytes) the hash the
+// block wrote there (its XR_REPLAY) and that hash's seen key (its XR_SEEN,
+// keccak256(hash . u(HD_SEEN))), the slot key keccak256(u(p) . u(HD_RING)),
+// p + 1 once that key is set. Each cell holds only a hash with its own seen
+// key and a position with its own slot key, so x3_keys_at takes the evicted
+// hash's seen key while the cell's hash is X3_TOLD, the slot key while the
+// cell names p, and hashes them itself otherwise.
+const X3_KSC = 128;
+const X3_KSB = 384000000;          // XE_RN * X3_KSC (in x3_mka's mapping after x3_srm's tables)
+@span(return, X3_KSB) fn x3_ksm() -> u64 {
+    return mem_sl(x3_mka(), X3_MKA, X3_MKB + X3_SRB, X3_KSB);
+}
+
+@span(return, X3_KSC) @pre(p < XE_RN) fn x3_ksc(p: u64) -> u64 {
+    return mem_sl(x3_ksm(), X3_KSB, X3_KSC * p, X3_KSC);
 }
 
 // The next round's first ring position + 1 over its n entries (x3_rkf
@@ -2378,6 +2404,30 @@ fn x3_spf_old(i: u64, h: u64, nm: u64) -> u64 {
     return x3_spf_tok(i, h, nm, 1, 1);
 }
 
+// x3_put_nonce's slot hashes: each new seen entry and empty ring slot
+// hashed once, at its stage-0 prefetch (x3_spf_new), and the hash kept by
+// position mod X3_HVN for its stage-1 prefetch and its write
+// (xe_nst.tl xn_shv): the pass and position + 1 it is for (x3_hv_t, an
+// entry of another pass or position is not taken), the NonceManager's
+// record it was made under (x3_hv_a: 0 none, the write then hashes), the
+// seen entry's and the ring slot's hashes (x3_hv_s, x3_hv_r: the ring's 0
+// when its slot has a record handle, which the write takes instead).
+const X3_HVN = 64;                 // > X3_PFD: a position's entry outlives its write
+var x3_hv_g: u64;                  // the pass (x3_put_nonce_at's call)
+var x3_hv_t: [u64; 64];
+var x3_hv_a: [u64; 64];
+var x3_hv_s: [u64; 64];
+var x3_hv_r: [u64; 64];
+
+// Position p's entry index when the entry is this pass's for p, else X3_HVN.
+@total fn x3_hv_at(p: u64) -> u64 {
+    let j = p & (X3_HVN - 1);
+    if x3_hv_t[j] != wadd(wmul(x3_hv_g, 1048576), wadd(p, 1)) || x3_hv_a[j] == 0 {
+        return X3_HVN;
+    }
+    return j;
+}
+
 // x3_put_nonce's new seen entries and ring slots.
 fn x3_spf_new(i: u64, h: u64, nm: u64) -> u64 {
     let c = wadd(i, X3_PFK);
@@ -2388,18 +2438,45 @@ fn x3_spf_new(i: u64, h: u64, nm: u64) -> u64 {
     }
     let a = wadd(i, X3_PFD);
     if a < h && a < PR_MAXTX {
-        xn_spf(nm, x3_rec(a) + XR_SEEN, 0);
+        let j = a & (X3_HVN - 1);
+        let ac = xn_sha(nm);
+        x3_hv_t[j] = wadd(wmul(x3_hv_g, 1048576), wadd(a, 1));
+        x3_hv_a[j] = ac;
+        x3_hv_r[j] = 0;
+        if ac != 0 {
+            let hs = xn_shv(ac, x3_rec(a) + XR_SEEN);
+            x3_hv_s[j] = hs;
+            xn_spfh(hs, 0, 1);
+        } else {
+            x3_hv_s[j] = 0;
+            xn_spf(nm, x3_rec(a) + XR_SEEN, 0);
+        }
         let pa = load64(x3_tsp(a) + X3_TPOS);
         if pa < XE_RN {
-            x3_spf_h(x3_hdl(pa), nm, x3_tsp(a) + X3_TRK, 0, 1);
+            if ac != 0 && load64(x3_hdl(pa)) == 0 {
+                let hr = xn_shv(ac, x3_tsp(a) + X3_TRK);
+                x3_hv_r[j] = hr;
+                xn_spfh(hr, 0, 0);
+            } else {
+                x3_spf_h(x3_hdl(pa), nm, x3_tsp(a) + X3_TRK, 0, 1);
+            }
         }
     }
     let b = wadd(i, X3_PFD / 2);
     if b < h && b < PR_MAXTX {
-        xn_spf(nm, x3_rec(b) + XR_SEEN, 1);
+        let jb = x3_hv_at(b);
+        if jb < X3_HVN {
+            xn_spfh(x3_hv_s[jb], 1, 1);
+        } else {
+            xn_spf(nm, x3_rec(b) + XR_SEEN, 1);
+        }
         let pb = load64(x3_tsp(b) + X3_TPOS);
         if pb < XE_RN {
-            x3_spf_h(x3_hdl(pb), nm, x3_tsp(b) + X3_TRK, 1, 1);
+            if jb < X3_HVN && x3_hv_r[jb] != 0 && load64(x3_hdl(pb)) == 0 {
+                xn_spfh(x3_hv_r[jb], 1, 0);
+            } else {
+                x3_spf_h(x3_hdl(pb), nm, x3_tsp(b) + X3_TRK, 1, 1);
+            }
         }
     }
     return 0;
@@ -2939,6 +3016,8 @@ fn x3_keys(h: u64) -> u64 {
 }
 
 // x3_keys over positions h0 .. h (a streamed block's chunk).
+const X3_TKPF = 12;                // x3_keys_at's prefetch distance for admission's trie keys (xe_src_tkpf)
+var x3_n_atk: u64;                 // seen trie keys x3_keys_at took from admission (xe_src_tk)
 fn x3_keys_at(h0: u64, h: u64) -> u64 {
     if h > PR_MAXTX || h0 > h {
         return 0;
@@ -2953,7 +3032,15 @@ fn x3_keys_at(h0: u64, h: u64) -> u64 {
         let x = x3_tsp(i);
         let pi = load64(x + X3_TPOS);
         let rc = x3_rkc(pi & (X3_RKW - 1));
-        if x3_rkp[i] != wadd(pi, 1) {
+        let got = 0;
+        if x3_rkp[i] != wadd(pi, 1) && pi < XE_RN {
+            let sc = x3_ksc(pi);
+            if load64(sc + 96) == wadd(pi, 1) {
+                hd_copy(x + X3_TRK, mem_sl(sc, X3_KSC, 64, 32), 32);
+                got = 1;
+            }
+        }
+        if x3_rkp[i] != wadd(pi, 1) && got == 0 {
             if load64(rc) == wadd(pi, 1) {
                 hd_copy(x + X3_TRK, mem_sl(rc, X3_RKC, 8, 32), 32);
                 x3_n_rkt = wadd(x3_n_rkt, 1);
@@ -2976,7 +3063,19 @@ fn x3_keys_at(h0: u64, h: u64) -> u64 {
         store64(x2 + X3_TFL, 0);
         if std_bytes_is_zero32(x2 + X3_TOLD) == 0 {
             store64(x2 + X3_TFL, 1);
-            if x3_okp[i2] != wadd(load64(x2 + X3_TPOS), 1) {
+            let p2 = load64(x2 + X3_TPOS);
+            let got2 = 0;
+            if x3_okp[i2] == wadd(p2, 1) {
+                got2 = 1;
+            }
+            if got2 == 0 && p2 < XE_RN {
+                let sc2 = x3_ksc(p2);
+                if mem_eq(mem_sl(sc2, X3_KSC, 0, 32), x2 + X3_TOLD, 32) == 1 {
+                    hd_copy(x2 + X3_TOK, mem_sl(sc2, X3_KSC, 32, 32), 32);
+                    got2 = 1;
+                }
+            }
+            if got2 == 0 {
                 if j2 >= XE_KB {
                     xe_kmany(XE_KB);
                     j2 = 0;
@@ -2992,6 +3091,23 @@ fn x3_keys_at(h0: u64, h: u64) -> u64 {
     if j2 <= XE_KB {
         xe_kmany(j2);
     }
+    // each slot's keys kept for its next turn (x3_rsc)
+    let ia = h0;
+    while ia < h fuel PR_MAXTX {
+        let xa = x3_tsp(ia);
+        let pa = load64(xa + X3_TPOS);
+        if pa < XE_RN {
+            let ca = x3_ksc(pa);
+            let ra = x3_rec(ia);
+            hd_copy(mem_sl(ca, X3_KSC, 0, 32), ra + XR_REPLAY, 32);
+            hd_copy(mem_sl(ca, X3_KSC, 32, 32), ra + XR_SEEN, 32);
+            if load64(ca + 96) != wadd(pa, 1) {
+                hd_copy(mem_sl(ca, X3_KSC, 64, 32), xa + X3_TRK, 32);
+                store64(ca + 96, wadd(pa, 1));
+            }
+        }
+        ia = ia + 1;
+    }
     // the trie keys of the records the writes make (xe_nb.tl xe_gnonce's:
     // each seen entry's, and the ring slot's where it was empty), offered
     // to the state at the write (xn_offer) so it hashes none of them alone;
@@ -3006,6 +3122,10 @@ fn x3_keys_at(h0: u64, h: u64) -> u64 {
             xe_kmany(j3);
             j3 = 0;
         }
+        let ip3 = wadd(i3, X3_TKPF);
+        if ip3 < h && ip3 < PR_MAXTX && x3_vm == 0 {
+            xe_src_tkpf(x3_ref(ip3));
+        }
         let x3 = x3_tsp(i3);
         let r3 = x3_rec(i3);
         let si = x3_mki(r3);
@@ -3015,6 +3135,12 @@ fn x3_keys_at(h0: u64, h: u64) -> u64 {
             if mem_eq(mem_sl(st, 64, 0, 32), r3 + XR_SEEN, 32) == 1 {
                 hd_copy(x3 + X3_TSTR, mem_sl(st, 64, 32, 32), 32);
                 x3_n_stk = wadd(x3_n_stk, 1);
+                hit = 1;
+            }
+        }
+        if hit == 0 && x3_vm == 0 {
+            if xe_src_tk(x3_ref(i3), r3, x3 + X3_TSTR) == 1 {
+                x3_n_atk = wadd(x3_n_atk, 1);
                 hit = 1;
             }
         }
@@ -3734,6 +3860,8 @@ fn x3_r3_tick(n: u64) -> u64 {
         }
         i = i + 1;
     }
+    // a new pass: no hash kept from an earlier one is taken (x3_hv_at)
+    x3_hv_g = wadd(x3_hv_g, 1) & 0xFFFFFFFFFFF;
     let i2 = h0;
     while i2 < h fuel PR_MAXTX {
         x3_spf_new(i2, h, nm);
@@ -3746,12 +3874,16 @@ fn x3_r3_tick(n: u64) -> u64 {
         }
         let hd = x3_hdl(p2);
         hd_u64_32(v, load64(r + XR_VB));
-        let ws = 0;
-        if load64(x2 + X3_TCF) == 1 {
-            ws = xn_wr_hz(nm, r + XR_SEEN, x2 + X3_TSTR, v);
-        } else {
-            ws = xn_wr_h(nm, r + XR_SEEN, x2 + X3_TSTR, v);
+        let j2 = x3_hv_at(i2);
+        let ha = 0;
+        let hs = 0;
+        let hr = 0;
+        if j2 < X3_HVN {
+            ha = x3_hv_a[j2];
+            hs = x3_hv_s[j2];
+            hr = x3_hv_r[j2];
         }
+        let ws = xn_wr_hv(nm, r + XR_SEEN, x2 + X3_TSTR, v, load64(x2 + X3_TCF) & 1, ha, hs);
         if ws == 0 {
             rt_fatal(99);
             return 0;
@@ -3759,7 +3891,10 @@ fn x3_r3_tick(n: u64) -> u64 {
         store64(hd + 8, ws);
         let wr = 0;
         if load64(x2 + X3_TFL) == 0 {
-            wr = xn_wr_hz(nm, x2 + X3_TRK, x2 + X3_TRTR, r + XR_REPLAY);
+            if hr == 0 {
+                ha = 0;
+            }
+            wr = xn_wr_hv(nm, x2 + X3_TRK, x2 + X3_TRTR, r + XR_REPLAY, 1, ha, hr);
         } else {
             wr = xn_ring_wr(p2, nm, x2 + X3_TRK, load64(hd), r + XR_REPLAY);
         }
@@ -3811,6 +3946,28 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
     return 0;
 }
 
+// The receipt x3_tail just encoded, its bloom ORed into the block's bl:
+// its template once a block (the 256 bytes every receipt of that template
+// shares), then its accounts' and memo's bits: the bits ORing its tail's
+// 256 bytes sets.
+@span(bl, 256) fn x3_bl_or(bl: u64) -> u64 {
+    let j = x3_tj;
+    if j >= 32 {
+        rt_fatal(98);
+        return 0;
+    }
+    if x3_bor[j] != x3_bor_ep {
+        xsl_bor(bl, mem_sl(xe_bltm(), XE_BLTB, 256 * j, 256));
+        x3_bor[j] = x3_bor_ep;
+    }
+    xsl_bits(bl, x3_tms);
+    xsl_bits(bl, x3_tmr);
+    if (j & 1) == 1 {
+        xsl_bits(bl, x3_tmm);
+    }
+    return 0;
+}
+
 @pre(i < PR_MAXTX) fn x3_tail(i: u64) -> u64 {
     let ref = x3_ref(i);
     let r = x3_srec(ref);
@@ -3826,6 +3983,8 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
     }
     let ms = load64(xi_rec(si) + XA_BLOOM);
     let mr = load64(xi_rec(ti) + XA_BLOOM);
+    x3_tms = ms;
+    x3_tmr = mr;
     let ta = mem_sl(xi_trec(tok), XT_REC, 12, 20);
     let fa = mem_sl(xi_trec(ftk), XT_REC, 12, 20);
     let fee = xe_res_fee(xe_mm(), r, cw);
@@ -3847,6 +4006,8 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
             let b2 = xe_rt2m();
             let q2 = mem_sl(b2, XE_RT2, 8, XE_RT2 - 8);
             rlp_copy_s(mem_sl(q2, XE_RT2 - 8, 3, 256), xe_bltp(tok, ftk, 1, fm), 256);
+            x3_tj = (XE_NTOK * tok + ftk) * 2 + 1;
+            x3_tmm = xe_bl3(md);
             e = xsl_htail(q2, XE_RT2 - 8, XSL_H_OK | XSL_H_MEMO | XSL_H_FEE, (x3_rtw >> 1) & 1, ms, mr, xe_bl3(md), r, ta, memo, fa, fee);
             x3_rtw = x3_rtw | 2;
             if_logs = b2 + 267;
@@ -3857,6 +4018,7 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
         let b = xe_rtm();
         let q = mem_sl(b, XE_RT, 8, XE_RT - 8);
         rlp_copy_s(mem_sl(q, XE_RT - 8, 3, 256), xe_bltp(tok, ftk, 0, fm), 256);
+        x3_tj = (XE_NTOK * tok + ftk) * 2;
         e = xsl_htail(q, XE_RT - 8, XSL_H_OK | XSL_H_FEE, x3_rtw & 1, ms, mr, 0, r, ta, x3_s(X3_SK2), fa, fee);
         x3_rtw = x3_rtw | 1;
         if_logs = b + 267;
@@ -3906,10 +4068,15 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
             let g = load64(x3_cell(q)) >> 8;
             cum = wadd(cum, g);
             let e = 0;
-            if x3_tail(q) == xe_rtm() {
-                e = imp_receipt_tail(0x76, q, 1, cum, mem_sl(b, XE_RT, 8, XE_RT - 8), XE_RT - 8, bl);
+            if q == 0 {
+                x3_bor_ep = wadd(x3_bor_ep, 1);   // a block's first receipt: its bloom starts empty
+            }
+            let rt = x3_tail(q);
+            x3_bl_or(bl);
+            if rt == xe_rtm() {
+                e = imp_receipt_t76(q, cum, mem_sl(b, XE_RT, 8, XE_RT - 8), XE_RT - 8);
             } else {
-                e = imp_receipt_tail(0x76, q, 1, cum, mem_sl(b2, XE_RT2, 8, XE_RT2 - 8), XE_RT2 - 8, bl);
+                e = imp_receipt_t76(q, cum, mem_sl(b2, XE_RT2, 8, XE_RT2 - 8), XE_RT2 - 8);
             }
             if e != 0 {
                 return XE_U64;       // a receipt that did not encode: the stream ends
@@ -4004,10 +4171,15 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
         let g = load64(x3_cell(i)) >> 8;
         cum = wadd(cum, g);
         let e = 0;
-        if x3_tail(i) == xe_rtm() {
-            e = imp_receipt_tail(0x76, i, 1, cum, mem_sl(b, XE_RT, 8, XE_RT - 8), XE_RT - 8, bl);
+        if i == 0 {
+            x3_bor_ep = wadd(x3_bor_ep, 1);   // a block's first receipt: its bloom starts empty
+        }
+        let rt = x3_tail(i);
+        x3_bl_or(bl);
+        if rt == xe_rtm() {
+            e = imp_receipt_t76(i, cum, mem_sl(b, XE_RT, 8, XE_RT - 8), XE_RT - 8);
         } else {
-            e = imp_receipt_tail(0x76, i, 1, cum, mem_sl(b2, XE_RT2, 8, XE_RT2 - 8), XE_RT2 - 8, bl);
+            e = imp_receipt_t76(i, cum, mem_sl(b2, XE_RT2, 8, XE_RT2 - 8), XE_RT2 - 8);
         }
         if e != 0 {
             rt_fatal(98);
@@ -4275,7 +4447,7 @@ fn x3_done(exe: u64) -> u64 {
 
 // ---- counters ----------------------------------------------------------------------
 
-var x3_w: [u8; 384] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_rest_us x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n x3_asm_us x3_imp_us x3_aft_us x3_r3s_us x3_r3w_us x3_root_us x3_gn x3_gh x3_cov x3_esk x3_gclean x3_gexp x3_gxc x3_gxp x3_gxn x3_keep x3_hk x3_hkt x3_sp x3_spl x3_stk x3_rkt ";
+var x3_w: [u8; 384] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_rest_us x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n x3_asm_us x3_imp_us x3_aft_us x3_r3s_us x3_r3w_us x3_root_us x3_gn x3_gh x3_cov x3_esk x3_gclean x3_gexp x3_gxc x3_gxp x3_gxn x3_keep x3_hk x3_hkt x3_sp x3_spl x3_stk x3_rkt x3_atk ";
 
 // Word k of x3_w, then "=" v.
 fn x3_kv(k: u64, v: u64) -> u64 {
@@ -4450,6 +4622,7 @@ fn x3_result() -> u64 {
     x3_kv(40, xn_sp_late());
     x3_kv(41, x3_n_stk);
     x3_kv(42, x3_n_rkt);
+    x3_kv(43, x3_n_atk);
     x3_wprint(1);
     x4_print(1);
     x3r_print(1);

@@ -726,6 +726,7 @@ fn vg_rpc_anchor() -> u64 {
 // (proposal sent, a = its transactions), v/w (verify start/end, a = the
 // result), f (finalization seen), c (committed)).
 var vg_tr_k: [u8; 16] = "TL_TRACE=";
+var vg_rxpri_k: [u8; 16] = "TL_RXPRI=";
 fn vg_tr_init() -> u64 {
     let t = imp_env(bufaddr(vg_tr_k), 9, 0);
     if t > 8 {
@@ -734,6 +735,7 @@ fn vg_tr_init() -> u64 {
     mp_tr = t;
     vd_tr = t;
     vd_es_on = imp_env(bufaddr(vd_es_k), 6, 1);
+    np_rxpri = imp_env(bufaddr(vg_rxpri_k), 9, 1);
     vg_pace_on = imp_env(bufaddr(vg_pace_k), 12, 1);
     vd_rx3_on = imp_env(bufaddr(vd_rx3_k), 7, 0);
     vg_ew_ms = imp_env(bufaddr(vg_ew_k), 14, 0);
@@ -1653,9 +1655,10 @@ var vg_m_intr: [u8; 40] = "node: input over IN_CAP: tail dropped\n";
 // run.
 var vg_k_ns: [u8; 16] = "TL_NSEND=";
 var vg_k_nsn: [u8; 16] = "TL_NSEND_N=";
-// TL_NRECV=1: receiver processes read and open every peer's records
+// TL_NRECV: receiver processes read and open every peer's records
 // beside the senders (net/peers.tl np_nr_start; docs/engine/receiver.md),
-// TL_NRECV_N=<n> of them (default: as many as senders, at most NR_MAX)
+// on by default with the senders (TL_NRECV=0 turns them off), TL_NRECV_N=<n>
+// of them (default: as many as senders, at most NR_MAX)
 var vg_k_nr: [u8; 16] = "TL_NRECV=";
 var vg_k_nrn: [u8; 16] = "TL_NRECV_N=";
 var vg_m_nr: [u8; 16] = "node: nrecv ";
@@ -1800,7 +1803,7 @@ fn vg_nsend() -> u64 {
     }
     ly_use(LY_NSEND, q);
     let rq = 0;
-    if q > 0 && imp_env(bufaddr(vg_k_nr), 9, 0) != 0 {
+    if q > 0 && imp_env(bufaddr(vg_k_nr), 9, 1) != 0 {
         let rn = imp_env(bufaddr(vg_k_nrn), 11, 0);
         if rn == 0 {
             rn = q;

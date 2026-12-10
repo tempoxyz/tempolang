@@ -373,6 +373,10 @@ var nm_fn: u64;
 var nm_d: [u8; NM_FMAX];
 var nm_dn: u64;
 var nm_rpos: u64;
+var nm_wany: u64;                 // 1 when bytes were written since the last fdatasync
+var nm_ws: u64;                   // the lowest offset of them
+var nm_we: u64;                   // and the end of the bytes written since
+var nm_x: [u8; NM_FMAX];          // a crash state's file being put together
 var nm_ops: u64;                  // seam operations so far in this run
 var nm_failop: u64;               // the operation (1-based) that fails (EIO), 0 none
 var nm_failkind: u64;             // the kind of the one that failed
@@ -426,6 +430,29 @@ fn sys_write_all(fd: u64, addr: u64, n: u64) -> u64 {
     nm_cp(NM_OP_WRITE);
     return 0;
 }
+// pwrite: the bytes at off (at most the file's end: no holes), the file
+// extended when they pass it. The bytes written since the last fdatasync
+// are one run [nm_ws, nm_we) (pipe_cand writes a record's header and body
+// in order, at the end of the records before it).
+fn sys_pwrite_all(fd: u64, addr: u64, n: u64, off: u64) -> u64 {
+    if fd != NM_WFD || nm_fn > NM_FMAX || off > nm_fn || n > NM_FMAX - off {
+        return 1;
+    }
+    if nm_failing(NM_OP_WRITE) == 1 {
+        return 1;
+    }
+    mem_copy(mem_sl(bufaddr(nm_f), NM_FMAX, off, n), addr, n);
+    if wadd(off, n) > nm_fn {
+        nm_fn = wadd(off, n);
+    }
+    if nm_wany == 0 || nm_we != off {
+        nm_ws = off;
+    }
+    nm_wany = 1;
+    nm_we = wadd(off, n);
+    nm_cp(NM_OP_WRITE);
+    return 0;
+}
 fn dkx_fdatasync(fd: u64) -> u64 {
     if fd == NM_DFD {
         nm_dirsync = 1;
@@ -438,6 +465,7 @@ fn dkx_fdatasync(fd: u64) -> u64 {
         mem_copy(bufaddr(nm_d), bufaddr(nm_f), nm_fn);
         nm_dn = nm_fn;
     }
+    nm_wany = 0;
     nm_cp(NM_OP_SYNC);
     return 0;
 }
@@ -450,6 +478,12 @@ fn bs_sys_trunc(fd: u64, off: u64) -> u64 {
     }
     if off < nm_fn {
         nm_fn = off;
+    }
+    if nm_ws != U64_ALL && nm_we > off {
+        nm_we = off;
+        if nm_ws >= off {
+            nm_wany = 0;
+        }
     }
     nm_cp(NM_OP_TRUNC);
     return 0;
@@ -964,11 +998,12 @@ world node_mc_host { host: p3_state; }
     return 0;
 }
 
-// A crash now. The files it can leave: the durable bytes (nm_d); those plus
-// a prefix of the bytes written since when the page cache extends them (cut
-// at every byte of the next 64-byte header, then the body's first, middle
-// and last bytes); the page cache (nm_f: a killed process); and, until a
-// directory fsync, no file at all.
+// A crash now. The files it can leave: the durable bytes (nm_d); those with
+// a prefix of the bytes written since put over them, when the page cache
+// agrees with them below those bytes (cut at every byte of the next
+// record's header, then the body's first, middle and last bytes: a record
+// written over older ones, past the durable end or not); the page cache
+// (nm_f: a killed process); and, until a directory fsync, no file at all.
 fn nm_cp(op: u64) -> u64 {
     let dn = nm_dn;
     let fnn = nm_fn;
@@ -978,23 +1013,34 @@ fn nm_cp(op: u64) -> u64 {
     if p3_count == 1 {
         nm_add(8, 1);
     }
-    let c = 0;
-    while c < dn && c < fnn && c < NM_FMAX && nm_d[c] == nm_f[c] fuel NM_FMAX {
-        c = c + 1;
-    }
     p3_state(op, mem_sl(bufaddr(nm_d), NM_FMAX, 0, dn), dn, 0);
-    if c == dn && fnn > dn {
-        let rest = fnn - dn;
+    let ws = nm_ws;
+    let we = nm_we;
+    let wa = nm_wany;
+    let c = 0;
+    if wa == 1 && ws < we && we <= fnn {
+        while c < ws && c < dn && nm_d[c] == nm_f[c] fuel NM_FMAX {
+            c = c + 1;
+        }
+    }
+    if wa == 1 && ws < we && we <= fnn && ws <= dn && c == ws {
+        let rest = we - ws;
         let off = 1;
         let g = 0;
         while off < rest && g < 4096 fuel 4096 {
             g = g + 1;
-            let k = dn + off;
-            p3_state(op, mem_sl(bufaddr(nm_f), NM_FMAX, 0, k), k, 0);
-            if off < 65 {
+            let k = ws + off;
+            mem_copy(mem_sl(bufaddr(nm_x), NM_FMAX, 0, dn), mem_sl(bufaddr(nm_d), NM_FMAX, 0, dn), dn);
+            mem_copy(mem_sl(bufaddr(nm_x), NM_FMAX, ws, off), mem_sl(bufaddr(nm_f), NM_FMAX, ws, off), off);
+            if k > dn {
+                p3_state(op, mem_sl(bufaddr(nm_x), NM_FMAX, 0, k), k, 0);
+            } else {
+                p3_state(op, mem_sl(bufaddr(nm_x), NM_FMAX, 0, dn), dn, 0);
+            }
+            if off < PPC_HDR + 1 {
                 off = off + 1;
-            } else if rest > 64 && off < 64 + (rest - 64) / 2 {
-                off = 64 + (rest - 64) / 2;
+            } else if rest > PPC_HDR && off < PPC_HDR + (rest - PPC_HDR) / 2 {
+                off = PPC_HDR + (rest - PPC_HDR) / 2;
             } else if off < rest - 1 {
                 off = rest - 1;
             } else {
@@ -1002,7 +1048,7 @@ fn nm_cp(op: u64) -> u64 {
             }
         }
     }
-    if fnn != dn || c != dn {
+    if fnn != dn || mem_eq(mem_sl(bufaddr(nm_d), NM_FMAX, 0, dn), mem_sl(bufaddr(nm_f), NM_FMAX, 0, dn), dn) == 0 {
         p3_state(op, mem_sl(bufaddr(nm_f), NM_FMAX, 0, fnn), fnn, 0);
     }
     if nm_created == 1 && nm_dirsync == 0 {
@@ -1134,6 +1180,7 @@ fn p3_restart(path: u64, i: u64) -> u64 {
     nm_fn = n;
     mem_copy(bufaddr(nm_d), bufaddr(nm_f), n);
     nm_dn = n;
+    nm_wany = 0;
     // the finalized blocks, from the block store (taken as durable once
     // finalized: JOURNAL.blocks, vg_store_replay)
     let k = 0;

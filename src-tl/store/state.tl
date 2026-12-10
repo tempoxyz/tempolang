@@ -805,16 +805,16 @@ var st_n_far: u64;               // probes continued past ST_MAXP cells
 
 // st_probe over a slots table (the big one, the overlay or a small one: a
 // 40-byte key, the account record and the slot).
+// hv the key's hash (st_shv), which the probe starts from.
 @insns(72820)
-@span(tab, cap * 8, key, 40, slab, sb) fn st_ps(tab: u64, cap: u64, key: u64, slab: u64, sb: u64) -> u64 {
+@span(tab, cap * 8, key, 40, slab, sb) fn st_ps(tab: u64, cap: u64, key: u64, slab: u64, sb: u64, hv: u64) -> u64 {
     let k0 = load64(key);
     let k1 = load64(key + 8);
     let k2 = load64(key + 16);
     let k3 = load64(key + 24);
     let k4 = load64(key + 32);
     let m = wsub(cap, 1);
-    let h = wmul(st_h4(k0, k1, k2, k3) ^ k4, 0x9E3779B97F4A7C15);
-    h = st_hfold(h ^ (h >> 29)) & m;
+    let h = hv & m;
     let n = 0;
     while n < ST_MAXP fuel ST_MAXP {
         if h >= cap {
@@ -838,10 +838,25 @@ var st_n_far: u64;               // probes continued past ST_MAXP cells
 }
 
 @span(tab, cap * 8, key, 40) fn st_probe_s(tab: u64, cap: u64, key: u64) -> u64 {
+    return st_probe_sh(tab, cap, key, st_shv(load64(key), key + 8));
+}
+
+// st_probe_s of a key whose hash hv (st_shv) the caller has.
+@span(tab, cap * 8, key, 40) fn st_probe_sh(tab: u64, cap: u64, key: u64, hv: u64) -> u64 {
     if st_sslab == 0 {
         exit(81);
     }
-    return st_ps(tab, cap, key, st_sslab, st_sbytes);
+    return st_ps(tab, cap, key, st_sslab, st_sbytes, hv);
+}
+
+// The slots tables' hash of slot slot32 of account record a (the 40-byte
+// key st_skey makes), before a table's mask: every slots table's probe
+// starts from it (st_ps), so a caller that hashed a slot once (TL_XE=3's
+// nonce writes, src-tl/xe/xe_nst.tl xn_shv) gives it to the prefetch and
+// the write instead of each hashing it again.
+@total @span(slot32, 32) fn st_shv(a: u64, slot32: u64) -> u64 {
+    let h = wmul(st_h4(a, load64(slot32), load64(slot32 + 8), load64(slot32 + 16)) ^ load64(slot32 + 24), 0x9E3779B97F4A7C15);
+    return st_hfold(h ^ (h >> 29));
 }
 
 @span(addr20, 20) fn st_akey(addr20: u64) -> u64 {
@@ -962,11 +977,34 @@ var st_hint_n: u64;   // offers taken
     if a == 0 {
         return 0;
     }
-    let h = wmul(st_h4(a, load64(slot32), load64(slot32 + 8), load64(slot32 + 16)) ^ load64(slot32 + 24), 0x9E3779B97F4A7C15);
-    h = st_hfold(h ^ (h >> 29));
-    st_spf_tab(st_stab, st_scap, h, stage);
-    if st_xon == StXOverlay.On && st_xmem != 0 {
-        st_spf_tab(st_xmem, ST_XCAP, h, stage);
+    return bk_state_sprefetch_h(st_shv(a, slot32), stage, 1);
+}
+
+// The account record of addr20 for st_shv's hash (bk_state_shv), 0 when
+// there is none or the store is not the in-memory one: a hint, which a
+// write given it checks (bk_state_sstore_hv).
+@span(addr20, 20) fn bk_state_sacct(addr20: u64) -> u64 {
+    if st_ready == StReady.Unset || st_stab == 0 || st_fetch != 0 || st_scap == 0 {
+        return 0;
+    }
+    return st_aget(addr20);
+}
+
+// st_shv: slot slot32's hash under account record a (bk_state_sacct's).
+@total @span(slot32, 32) fn bk_state_shv(a: u64, slot32: u64) -> u64 {
+    return st_shv(a, slot32);
+}
+
+// bk_state_sprefetch of the slot whose hash is hv (st_shv); ov 1 the
+// overlay's cell too while new entries go there, 0 the big table's only
+// (src-tl/xe/xe_nst.tl xn_spfb's). Hints only.
+fn bk_state_sprefetch_h(hv: u64, stage: u64, ov: u64) -> u64 {
+    if st_ready == StReady.Unset || st_stab == 0 || st_fetch != 0 || st_scap == 0 {
+        return 0;
+    }
+    st_spf_tab(st_stab, st_scap, hv, stage);
+    if ov == 1 && st_xon == StXOverlay.On && st_xmem != 0 {
+        st_spf_tab(st_xmem, ST_XCAP, hv, stage);
     }
     return 1;
 }
@@ -1298,15 +1336,21 @@ var st_qn: [u64; 2];       // log entries of each table
 // The cell of slot key k: its entry's in the big table or a small one,
 // else (mk 1) where a new entry goes.
 @span(k, 40, return, 8) fn st_sfind(k: u64, mk: u64) -> u64 {
+    return st_sfind_h(k, mk, st_shv(load64(k), k + 8));
+}
+
+// st_sfind of a key whose hash hv (st_shv) the caller has: each table's
+// probe starts from it, none hashes k again.
+@span(k, 40, return, 8) fn st_sfind_h(k: u64, mk: u64, hv: u64) -> u64 {
     if st_stab == 0 {
         exit(81);
     }
-    let c = st_cell(st_stab, st_scap, st_probe_s(st_stab, st_scap, k));
+    let c = st_cell(st_stab, st_scap, st_probe_sh(st_stab, st_scap, k, hv));
     if load64(c) != 0 || (st_qmem == 0 && st_xon == StXOverlay.Off) {
         return c;
     }
     if st_xon == StXOverlay.On && st_xmem != 0 {
-        let x = st_cell(st_xmem, ST_XCAP, st_probe_s(st_xmem, ST_XCAP, k));
+        let x = st_cell(st_xmem, ST_XCAP, st_probe_sh(st_xmem, ST_XCAP, k, hv));
         if load64(x) != 0 && st_nocow != 2 {
             return x;
         }
@@ -1325,7 +1369,7 @@ var st_qn: [u64; 2];       // log entries of each table
     while t < 2 fuel 2 {
         if st_qn[t] != 0 && (st_canary != 5 || t != st_qo) {
             let qt = st_q_tab(t);
-            let q = st_cell(qt, ST_QCAP, st_probe_s(qt, ST_QCAP, k));
+            let q = st_cell(qt, ST_QCAP, st_probe_sh(qt, ST_QCAP, k, hv));
             if load64(q) != 0 {
                 return q;
             }
@@ -1339,7 +1383,7 @@ var st_qn: [u64; 2];       // log entries of each table
     let qn = st_qn[t];
     if mk == 1 && st_qon == StQTables.On && qn < ST_QMAX {
         let nt = st_q_tab(t);
-        let nq = st_cell(nt, ST_QCAP, st_probe_s(nt, ST_QCAP, k));
+        let nq = st_cell(nt, ST_QCAP, st_probe_sh(nt, ST_QCAP, k, hv));
         store64(st_q_log(t) + 8 * qn, nq);
         st_qn[t] = qn + 1;
         return nq;
@@ -1564,10 +1608,11 @@ fn st_q_flush() -> u64 {
     return e;
 }
 
-// st_smk with the slot's trie key hslot32 given (not hashed again).
-@span(a, ST_A_SIZE, slot32, 32, hslot32, 32) fn st_smk_h(a: u64, slot32: u64, hslot32: u64) -> u64 {
+// st_smk with the slot's trie key hslot32 given (not hashed again), and
+// its slots-table hash hv (st_shv of a and slot32).
+@span(a, ST_A_SIZE, slot32, 32, hslot32, 32) fn st_smk_h(a: u64, slot32: u64, hslot32: u64, hv: u64) -> u64 {
     let k = st_skey(a, slot32);
-    let c = st_sfind(k, 1);
+    let c = st_sfind_h(k, 1, hv);
     let e = load64(c);
     if e != 0 {
         return e;
@@ -1891,6 +1936,13 @@ fn st_begin_any(number: BlockNum) -> u64 {
 // xn_wr_h): the record st_smk_h makes takes it, where bk_state_sstore
 // would take it from bk_state_hslot_offer's memo; no record hint.
 @span(addr20, 20, slot32, 32, val32, 32, hslot32, 32) fn bk_state_sstore_h(addr20: u64, slot32: u64, val32: u64, hslot32: u64) -> u64 {
+    return bk_state_sstore_hv(addr20, slot32, val32, hslot32, 0, 0);
+}
+
+// bk_state_sstore_h with the slot's slots-table hash hv as hashed under
+// account record ha (bk_state_sacct, bk_state_shv): taken when ha is
+// addr20's record, else the slot hashed here.
+@span(addr20, 20, slot32, 32, val32, 32, hslot32, 32) fn bk_state_sstore_hv(addr20: u64, slot32: u64, val32: u64, hslot32: u64, ha: u64, hv: u64) -> u64 {
     if st_ready == StReady.Unset {
         return IfRes.Unavailable;
     }
@@ -1899,7 +1951,12 @@ fn st_begin_any(number: BlockNum) -> u64 {
     if a0 == ST_FULL {
         return IfRes.Unavailable;
     }
-    if_rec = st_smk_h(st_ar(a0), slot32, hslot32);
+    let ar = st_ar(a0);
+    let h = hv;
+    if ha == 0 || ha != ar {
+        h = st_shv(ar, slot32);
+    }
+    if_rec = st_smk_h(ar, slot32, hslot32, h);
     if if_rec == ST_FULL {
         return IfRes.Unavailable;
     }
@@ -3648,7 +3705,7 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
 // st_delta_slot with the slot's trie key hslot32 given.
 @span(slot32, 32, hslot32, 32, val32, 32) fn st_delta_slot_h(a: u64, slot32: u64, hslot32: u64, val32: u64) -> u64 {
     let ar = st_ar(a);
-    let s0 = st_smk_h(ar, slot32, hslot32);
+    let s0 = st_smk_h(ar, slot32, hslot32, st_shv(ar, slot32));
     if s0 == ST_FULL {
         return 0;
     }

@@ -140,6 +140,28 @@ fn xn_hk_on() -> u64 {
     return if_rec;
 }
 
+// x3_put_nonce's slot hashes (xe_nst.tl's): none over disk3, whose
+// record table hashes its own keys: xn_sha 0, so x3 keeps no hash, and
+// xn_wr_hv is xn_wr_h or xn_wr_hz.
+@total @span(a20, 20) fn xn_sha(a20: u64) -> u64 {
+    return 0;
+}
+
+@total @span(k32, 32) fn xn_shv(a: u64, k32: u64) -> u64 {
+    return 0;
+}
+
+@total fn xn_spfh(hv: u64, stage: u64, ov: u64) -> u64 {
+    return 0;
+}
+
+@span(a20, 20, k32, 32, t32, 32, v32, 32) fn xn_wr_hv(a20: u64, k32: u64, t32: u64, v32: u64, z: u64, ha: u64, hv: u64) -> u64 {
+    if z == 1 {
+        return xn_wr_hz(a20, k32, t32, v32);
+    }
+    return xn_wr_h(a20, k32, t32, v32);
+}
+
 // Cache prefetches (xe_nst.tl's): none over disk3, whose reads go
 // through its own prefetch seam (xn_pf).
 @total @span(a20, 20, k32, 32) fn xn_spf(a20: u64, k32: u64, stage: u64) -> u64 {

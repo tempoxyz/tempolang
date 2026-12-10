@@ -149,15 +149,27 @@ trie_mark() { echo "$1/.rr_trie_ok-$(sha256sum < "$2" | cut -c1-16)"; }
 base_bin() { if [ "${RR_INCR:-0}" = 1 ]; then echo "${RR_STOCK:-$SD/bin/tempo-reth}"; else echo "$RETH"; fi; }
 base_dir() { echo "${RR_BASE:-$SD/dd/rr-$(sha256sum "$(base_bin)" | cut -c1-16)-$DS}"; }
 # RR_INIT=genesis: the base is GENESIS alone (init, no dump)
+# Bases are shared by every replay on the box (each replay copies one into
+# its own OUT/dd), so concurrent replays (xe_box.sh verify of several runs at
+# once) must not build the same base together: one holds $b.lock and builds
+# into a private $b.tmp.<pid>, renamed into place when complete; the others
+# wait on the lock and then reuse it.
+base_lock() { # base: fd 8 locked on base.lock (released when the caller's subshell exits)
+  mkdir -p "$(dirname "$1")"
+  exec 8> "$1.lock" && flock -w 7200 8 || die "another replay holds $1.lock (building $1)"
+}
 make_gen_base() { # GENESIS
   bb=$(base_bin)
   b=${RR_BASE:-$SD/dd/rr-$(sha256sum "$bb" | cut -c1-16)-gen-$(sha256sum < "$1" | cut -c1-16)}
   [ -n "$(ls -A "$b" 2> /dev/null)" ] && [ -f "$b/.rr_ok" ] && { echo "$b"; return 0; }
   [ -x "$bb" ] || die "no tempo-reth at $bb"
+  base_lock "$b"
+  [ -n "$(ls -A "$b" 2> /dev/null)" ] && [ -f "$b/.rr_ok" ] && { echo "$b"; return 0; }
+  t=$b.tmp.$$
   log "init $1 into $b with $("$bb" --version | head -n 1)"
-  rm -rf "$b"; mkdir -p "$b"
-  "$bb" init --chain "$1" --datadir "$b" > "$b.init.log" 2>&1 || { tail -5 "$b.init.log" >&2; die "init failed"; }
-  touch "$b/.rr_ok"; echo "$b"
+  rm -rf "$t"; mkdir -p "$t"
+  "$bb" init --chain "$1" --datadir "$t" > "$b.init.log" 2>&1 || { tail -5 "$b.init.log" >&2; rm -rf "$t"; die "init failed"; }
+  touch "$t/.rr_ok"; rm -rf "$b"; mv "$t" "$b"; echo "$b"
 }
 hdr_hash() { # datadir spec height: Rust's hash of the header it holds there
   "$RETH" db --datadir "$1" --chain "$2" --color never get static-file headers "$3" 2>> "${HDR_ERR:-/dev/null}" |
@@ -169,12 +181,15 @@ make_base() {
   [ -n "$(ls -A "$b" 2> /dev/null)" ] && [ -f "$b/.rr_ok" ] && { echo "$b"; return 0; }
   [ -x "$bb" ] || die "no tempo-reth at $bb"
   [ -f "$SD/$DS/state_bloat.bin" ] && [ -f "$SD/$DS/genesis.json" ] || die "no dataset $SD/$DS (stage100.sh data)"
+  base_lock "$b"
+  [ -n "$(ls -A "$b" 2> /dev/null)" ] && [ -f "$b/.rr_ok" ] && { echo "$b"; return 0; }
+  t=$b.tmp.$$
   log "importing $DS into $b with $("$bb" --version | head -n 1)"
-  rm -rf "$b"; mkdir -p "$b"
-  "$bb" init --chain "$SD/$DS/genesis.json" --datadir "$b" > "$b.init.log" 2>&1 || { tail -5 "$b.init.log" >&2; die "init failed"; }
-  "$bb" init-from-binary-dump --chain "$SD/$DS/genesis.json" --datadir "$b" "$SD/$DS/state_bloat.bin" > "$b.dump.log" 2>&1 ||
-    { tail -5 "$b.dump.log" >&2; die "init-from-binary-dump failed"; }
-  touch "$b/.rr_ok"; echo "$b"
+  rm -rf "$t"; mkdir -p "$t"
+  "$bb" init --chain "$SD/$DS/genesis.json" --datadir "$t" > "$b.init.log" 2>&1 || { tail -5 "$b.init.log" >&2; rm -rf "$t"; die "init failed"; }
+  "$bb" init-from-binary-dump --chain "$SD/$DS/genesis.json" --datadir "$t" "$SD/$DS/state_bloat.bin" > "$b.dump.log" 2>&1 ||
+    { tail -5 "$b.dump.log" >&2; rm -rf "$t"; die "init-from-binary-dump failed"; }
+  touch "$t/.rr_ok"; rm -rf "$b"; mv "$t" "$b"; echo "$b"
 }
 
 case $cmd in

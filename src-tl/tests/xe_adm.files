@@ -1,6 +1,8 @@
 rt.tl
 lib/os.tl
 sys.tl
+crypto/keccak.tl
+crypto/keccak_f.tl
 xe/xe_rec.tl
 xe/xe_sys.tl
 xe/xe_mem.tl

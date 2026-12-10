@@ -1137,6 +1137,60 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
     return 0;
 }
 
+// v's canonical RLP (enc_u64's bytes, no fault) at p: its length (up
+// to 9 bytes written, a long one's last 8 - n zeros past it).
+@total @span(p, 9) fn imp_rlp_u64_at(p: u64, v: u64) -> u64 {
+    if v == 0 {
+        store8(p, 0x80);
+        return 1;
+    }
+    if v < 0x80 {
+        store8(p, v);
+        return 1;
+    }
+    let n = be_len(v);
+    store8(p, (0x80 + n) & 255);
+    // its n big-endian bytes, one word store (then 8 - n zero bytes)
+    let sh = 0;
+    if n < 8 {
+        sh = (8 - n) * 8;
+    }
+    store64(p + 1, bswap(v << (sh & 63)));
+    return n + 1;
+}
+
+// imp_receipt_tail for a successful 0x76 receipt k whose bloom the caller
+// ORed into the block's: its key and header stored straight into the
+// encoder's buffer (the bytes enc_u64 and enc_hdr write); with a fault
+// armed (the canonicality canaries), imp_receipt_tail itself.
+@span(q, tl) @pre(tl >= 259) fn imp_receipt_t76(k: u64, cum: u64, q: u64, tl: u64) -> u64 {
+    if enc_fault != 0 || tl > 65535 {
+        return imp_receipt_tail(0x76, k, 1, cum, q, tl, imp_bloom_m());
+    }
+    enc_init();
+    let p = enc_at(0, 40);
+    let kl = imp_rlp_u64_at(mem_sl(p, 40, 0, 9), k);
+    store8(mem_sl(p, 40, kl, 1), 0x76);
+    let cl = 1;
+    if cum >= 128 {
+        cl = 1 + be_len(cum);
+    }
+    let len = 1 + cl + tl;          // the status byte, cum, the tail
+    let o = kl + 1;
+    // len > 255 (tl >= 259): 0xf7 + nl, then len's nl bytes; 0x01; cum
+    o = o + imp_rlp_u64_at(mem_sl(p, 40, o, 9), len);
+    store8(mem_sl(p, 40, kl + 1, 1), (0xf7 + be_len(len)) & 255);
+    store8(mem_sl(p, 40, o, 1), 1);
+    o = o + 1;
+    o = o + imp_rlp_u64_at(mem_sl(p, 40, o, 9), cum);
+    wp = o;
+    let vl = wsub(o, kl);
+    if trie_put2(enc_at(0, kl), kl, enc_at(kl, vl), vl, q, tl) != IfRes.Ok {
+        return ImpErr.UnavTrie;
+    }
+    return 0;
+}
+
 // Receipt k (typ: its 2718 type byte, 256 legacy; status ok, cumulative gas
 // cum, RLP log list logs of ll bytes) into the open trie, its bloom ORed
 // into bloom; with lb 0 its bloom is already in imp_rbloom.

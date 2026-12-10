@@ -29,7 +29,7 @@ var sys_envp: [u8; 8];
 // The determinism world (tl0c/det.tl): files, processes and arguments are
 // the OS's.
 world os {
-    disk: sys_open, sys_close, sys_read_file, sys_write_part, sys_write_all, sys_write_file, sys_load_src;
+    disk: sys_open, sys_close, sys_read_file, sys_write_part, sys_write_all, sys_pwrite_all, sys_write_file, sys_load_src;
     spawn: sys_fork_capture, sys_collect, sys_spawn_pipes, sys_wait, sys_execve, sys_run_capture;
     env: sys_argv_raw, sys_argv;
 }
@@ -330,6 +330,27 @@ fn sys_spawn_pipes(av: u64) -> u64 {
     sys_wfd = in_w;
     sys_rfd = out_r;
     return pid;
+}
+
+// Write n bytes at addr to fd at file offset off (pwrite64); 1 on failure.
+@span(addr, n) fn sys_pwrite_all(fd: u64, addr: u64, n: u64, off: u64) -> u64 {
+    let k = 0;
+    if n > 1073741824 {
+        rt_fatal(1);
+    }
+    let it = 0;
+    while k < n && it < 1073741824 fuel 1073741824 {
+        it = it + 1;
+        let r = syscall6(18, fd, addr + k, n - k, wadd(off, k), 0, 0);
+        if slt(r, 0) == 1 || r == 0 || r > n - k {
+            return 1;
+        }
+        k = k + r;
+    }
+    if k < n {
+        return 1;
+    }
+    return 0;
 }
 
 // Write n bytes at addr to fd; 1 on failure.
