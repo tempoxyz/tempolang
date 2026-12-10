@@ -7,7 +7,7 @@
 // vt_node_propose, as node_mc's pp_propose is), so what the glue does around
 // it (the proposal kept in JOURNAL.cand before the voter journals its vote,
 // the kept blocks restored at the first call after a start) is what is
-// checked. P3's paths there: 0 and 2 a lone validator (xe's lone path), 1 a
+// checked. P3's paths there: 0, 2 and 3 a lone validator (xe's lone path), 1 a
 // validator of several (TL_XE_MULTI on: xe's path too).
 
 @deterministic;
