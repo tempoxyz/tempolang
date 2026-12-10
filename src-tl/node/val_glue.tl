@@ -717,7 +717,7 @@ fn vg_rpc_anchor() -> u64 {
         return 0;
     }
     vg_rpc_anch = 1;
-    return vgl_vr_anchor(vt_tip_raw, vt_tip_len);
+    return vgl_vr_anchor(vt_tip_bytes(), vt_tip_len);
 }
 
 // TL_TRACE=<n> (1..8) in the environment: trace lines on stdout, off by

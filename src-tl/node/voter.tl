@@ -168,6 +168,10 @@ var vt_tip: [u8; 32];            // 32: the finalized tip's digest
 var vt_tip_raw: u64;
 var vt_tip_cap: u64;
 var vt_tip_len: Len;
+// vt_set_tip's slot + 1 while the tip's bytes are still only in that slot
+// (0: vt_tip_raw holds them): vt_tip_bytes copies them over before any
+// read of vt_tip_raw, and vt_keep_slot before that slot is written again.
+var vt_tip_ls: u64;
 var vt_tip_num: BlockNum;
 var vt_tip_ms: Millis;         // its header's timestamp (ms)
 var vt_ts: [u8; 16];        // clock_gettime(2)'s timespec
@@ -405,14 +409,19 @@ world voter_os { clock: vt_now_ms; }
 }
 
 @total fn vt_free_slot() -> u64 {
+    // the lazy tip's slot (vt_tip_ls) last, so its bytes are rarely copied
+    let z = VT_NONE;
     let i = 0;
     while i < VT_N fuel VT_N {
         if vt_st[i] == VtSt.Empty {
-            return i;
+            if vt_tip_ls != i + 1 {
+                return i;
+            }
+            z = i;
         }
         i = i + 1;
     }
-    return VT_NONE;
+    return z;
 }
 
 // Every slot taken: frees the one holding the greatest height when that
@@ -618,6 +627,9 @@ fn vt_keep_slot(s: u64, p: u64, n: u64) -> u64 {
     if p != 0 && p == vt_raw[s] && n <= vt_cap[s] {
         return p;
     }
+    if vt_tip_ls == s + 1 {
+        vt_tip_bytes();
+    }
     if vt_cap[s] < n || vt_raw[s] == 0 {
         return p;               // never: n <= VT_SLOTB (vt_node_block)
     }
@@ -635,6 +647,19 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
         return p;               // never: a kept block's n <= VT_SLOTB
     }
     mem_copy(vt_tip_raw, p, n);
+    return vt_tip_raw;
+}
+
+// The finalized tip's bytes (vt_tip_len of them) at vt_tip_raw: copied
+// there from vt_set_tip's slot first while they are still only in it.
+fn vt_tip_bytes() -> u64 {
+    if vt_tip_ls != 0 {
+        let s = vt_tip_ls - 1;
+        vt_tip_ls = 0;
+        if s < VT_N {
+            vt_keep_tip(vt_raw[s], vt_tip_len);
+        }
+    }
     return vt_tip_raw;
 }
 
@@ -1817,7 +1842,7 @@ fn vt_rewind_lazy() -> u64 {
     if rec == 1 && vt_ad_take(bufaddr(vt_tip)) == 1 {
         return 0;
     }
-    if vt_decode(vt_tip_raw, vt_tip_len) != 0 {
+    if vt_decode(vt_tip_bytes(), vt_tip_len) != 0 {
         imp_have_parent = 0;
         return 0;
     }
@@ -2648,7 +2673,7 @@ fn vt_ad_save() -> u64 {
     }
     let e = 0;
     if k == 0 {
-        e = vt_decode(vt_tip_raw, vt_tip_len);
+        e = vt_decode(vt_tip_bytes(), vt_tip_len);
     } else {
         e = vt_decode(vt_raw[vt_link(k - 1)], vt_len[vt_link(k - 1)]);
     }
@@ -3254,7 +3279,9 @@ var vt_pd: [u8; 32];             // vt_prune: an overlay digest
         rt_fatal(70);
         return 0;
     }
-    let b = vt_keep_tip(vt_raw[s], vt_len[s]);
+    // the copy into vt_tip_raw waits for a reader (vt_tip_bytes) or for
+    // slot s's next write (vt_keep_slot): finalization copies nothing
+    vt_tip_ls = s + 1;
     vt_tip_len = vt_len[s];
     vt_tip_num = vt_num[s];
     vt_tip_ms = vt_ms[s];
@@ -3270,6 +3297,7 @@ var vt_pd: [u8; 32];             // vt_prune: an overlay digest
     if len > VT_SLOTB || vt_decode(bytes, len) != 0 {
         return 1;               // past the tip's buffer (vt_keep_tip), or no block
     }
+    vt_tip_ls = 0;
     let b = vt_keep_tip(bytes, len);
     vt_tip_len = len;
     vt_tip_num = imp_u(fld(0, 0), I_NUMBER);
