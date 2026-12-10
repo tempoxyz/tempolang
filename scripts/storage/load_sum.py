@@ -7,8 +7,8 @@
 # early when one of its transactions misses inclusion): tps and mgas_s (the
 # kept blocks after the first, over the first-to-last kept timestamp span),
 # block time p50/p99, read_b_per_tx (<read bytes> over the kept transactions),
-# and span_s, the window measured. LOAD_TRIM_IDLE=1 (load.sh's WORKLOAD=cold)
-# first drops the blocks before the first with a transaction, so a phase whose
+# and span_s, the window measured. LOAD_TRIM_IDLE=1 (load.sh's default; 0 keeps
+# them) first drops the blocks before the first with a transaction, so a phase whose
 # txgen spends its first seconds deriving keys is measured from its first
 # transfer (without it those empty blocks past the 5 count in the span).
 # LOAD_CPU=<file> ("<ms> <usage_usec>" lines: the node cgroup's cpu.stat over
@@ -90,7 +90,7 @@ print("missing_blocks", miss)
 if st is not None:
     print("store_blocks", nst)
 k = bl
-if os.environ.get("LOAD_TRIM_IDLE") == "1":
+if os.environ.get("LOAD_TRIM_IDLE", "1") != "0":
     k = bl[next((i for i, b in enumerate(bl) if b["txs"]), len(bl)):]
 k = k[5:]
 while k and k[-1]["txs"] == 0:

@@ -76,10 +76,7 @@
 # senders from LOAD_ACCOUNTS (default SIGNABLE / 2: 5,000 of a dump's
 # 10,000) of the signable holders per phase. The same spec and seed drive
 # both implementations. Its metrics are axes coldload, coldload_cold and
-# coldload_warm, and its phases are measured from the first block with a
-# transaction (LOAD_TRIM_IDLE=1: txgen derives each sender's key, ~2 ms
-# apiece, before sending, so the first blocks after the phase starts are
-# empty for ~10 s).
+# coldload_warm.
 # WORKLOAD=disk: the load that makes the store use the device
 # (docs/engine/disk_budget.md): WORKLOAD=cold's uniform recipients, its
 # senders spread over every signable holder (LOAD_ACCOUNTS defaults to
@@ -168,6 +165,13 @@ pipe_cpus() {
 }
 PORT=${PORT:-18545}; TPS=${TPS:-50000}; DURATION=${DURATION:-90}; PRESET=${PRESET:-tip20}
 READY_TIMEOUT=${READY_TIMEOUT:-1800}
+# Every workload's phases are measured from the first block with a
+# transaction (LOAD_TRIM_IDLE=1, load_sum.py; 0 keeps the empty blocks): txgen
+# derives each sender's key and reads its nonce before sending, so the first
+# ~3-10 s of blocks after a phase starts are empty, and counting them puts
+# the generator's startup time (which varies run to run and box to box) in
+# the node's tps.
+export LOAD_TRIM_IDLE=${LOAD_TRIM_IDLE:-1}
 WORKLOAD=${WORKLOAD:-hot}; ax=load; [ "$WORKLOAD" != cold ] || ax=coldload; [ "$WORKLOAD" != disk ] || ax=diskload
 LOAD_DROP=${LOAD_DROP:-$([ "$WORKLOAD" = disk ] && echo 1 || echo 0)}; LOAD_DROP_S=${LOAD_DROP_S:-1}
 # the bench box's data device (m4-metal-large: 2 x Micron 7450 3.84 TB, md
@@ -410,7 +414,6 @@ cold | disk)
   printf 'include:\n  - %s\nmerge:\n  address_pools:\n    bloat_holders:\n      fast:\n        seed: "test test test test test test test test test test test junk"\n        range:\n          - %s\n          - %s\n  templates:\n    tip20_transfer:\n      call:\n        args:\n          - address_pool:\n              pool: bloat_holders\n              select: random\n          - %s\n' \
     "$spec" "$sg" "$HOLDERS" "$LOAD_AMOUNT" > "$out/cold/$(basename "$spec")"
   spec=$out/cold/$(basename "$spec")
-  export LOAD_TRIM_IDLE=${LOAD_TRIM_IDLE:-1}
   ;;
 kv)
   # WORKLOAD=kv: exactly two keyed state reads and two keyed writes a
@@ -449,7 +452,6 @@ kv)
     "$spec" "$rlo" "$rhi" "$ssel" "$rsel" > "$out/kv/$(basename "$spec")"
   spec=$out/kv/$(basename "$spec")
   echo "storage: load $impl $ds WORKLOAD=kv KV_DIST=$KV_DIST: senders $LOAD_ACCOUNTS a pipeline ($ssel), recipients [$rlo, $rhi) ($rsel)" >&2
-  export LOAD_TRIM_IDLE=${LOAD_TRIM_IDLE:-1}
   ;;
 *) sb_die "load: WORKLOAD is hot, cold, disk or kv" ;;
 esac

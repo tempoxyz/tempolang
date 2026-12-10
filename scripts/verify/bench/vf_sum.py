@@ -38,7 +38,7 @@ for ph in ('cold', 'warm'):
     d['all_txs_in_phase_blocks'] = sum(b['txs'] for b in bl)
     # load_sum.py's window: (LOAD_TRIM_IDLE: from the first block with a tx) drop 5, trim trailing empties; txs after the first kept block
     k = bl
-    if os.environ.get('WORKLOAD') == 'cold':
+    if os.environ.get('LOAD_TRIM_IDLE', '1') != '0':
         k = bl[next((i for i, b in enumerate(bl) if b['txs']), len(bl)):]
     k = k[5:]
     while k and k[-1]['txs'] == 0: k.pop()
