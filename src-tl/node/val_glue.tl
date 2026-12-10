@@ -726,6 +726,7 @@ fn vg_rpc_anchor() -> u64 {
 // (proposal sent, a = its transactions), v/w (verify start/end, a = the
 // result), f (finalization seen), c (committed)).
 var vg_tr_k: [u8; 16] = "TL_TRACE=";
+var vg_rxpri_k: [u8; 16] = "TL_RXPRI=";
 fn vg_tr_init() -> u64 {
     let t = imp_env(bufaddr(vg_tr_k), 9, 0);
     if t > 8 {
@@ -734,6 +735,7 @@ fn vg_tr_init() -> u64 {
     mp_tr = t;
     vd_tr = t;
     vd_es_on = imp_env(bufaddr(vd_es_k), 6, 1);
+    np_rxpri = imp_env(bufaddr(vg_rxpri_k), 9, 1);
     vg_pace_on = imp_env(bufaddr(vg_pace_k), 12, 1);
     vd_rx3_on = imp_env(bufaddr(vd_rx3_k), 7, 0);
     vg_ew_ms = imp_env(bufaddr(vg_ew_k), 14, 0);

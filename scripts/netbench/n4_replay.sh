@@ -14,7 +14,7 @@ cp "$D/keep.blocks" "$V/journal.blocks"
 end=$(( $(date +%s) + 1800 ))
 while ! grep -q "^node: caught up to " "$V/out" && kill -0 $p 2> /dev/null && [ "$(date +%s)" -lt $end ]; do sleep 0.5; done
 grep -aE "^node: (from the block store|caught up|block store replay stopped)" "$V/out" | head -5
-grep -aE "^F [0-9]+ [0-9a-f]{64} " "$D/validator-0/tempo-node.log" | sed -E "s/^F [0-9]+ ([0-9a-f]{64}) .* n=([0-9]+) .*/\2 \1/" | sort -n -u > "$V/fin"
+grep -aE "^F [0-9]+ [0-9a-f]{64} " "$D/validator-0/tempo-node.log" | sed -E "s/^F [0-9]+ ([0-9a-f]{64}) (.* )?n=([0-9]+) .*/\3 \1/" | sort -n -u > "$V/fin"
 ok=0; bad=0; first=""; last=""
 while read -r n d; do
   h=$(printf '{"jsonrpc":"2.0","id":1,"method":"eth_getBlockByNumber","params":["0x%x",false]}' "$n" | curl -sf -m 10 -X POST -H "content-type: application/json" --data-binary @- "http://127.0.0.1:$P" | jq -r ".result.hash // empty")
