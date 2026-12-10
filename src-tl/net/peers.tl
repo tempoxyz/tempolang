@@ -3282,7 +3282,6 @@ fn nr_pri() -> u64 {
     let h = nr_r(nr_hw(r, NR_HEAD));
     let t = np_rtl[r];
     let c = 0;
-    let blk = 0;                       // members whose order holds from here
     while t != h && c < NR_PSCAN fuel NR_PSCAN {
         let o = t % NR_RING;
         if NR_RING - o < NR_EH {
@@ -3316,12 +3315,13 @@ fn nr_pri() -> u64 {
             }
             let pri = nr_is_pri(ch, ml, b0, b1);
             if pri == 0 && (ch != 6 || b0 == BP_TAG) {
-                // a block, its parts or a fetch: that member's consensus
-                // messages behind it keep their order (its proposal vote
-                // never overtakes its block)
-                blk = blk | (1 << i);
+                // a block, its parts or a fetch: the consensus messages
+                // behind it keep their order (no vote or certificate
+                // overtakes a block, or its view's notarization would come
+                // before the block and fetch it)
+                return 0;
             }
-            if c > 0 && pri == 1 && (blk & (1 << i)) == 0 && nr_pk_has(r, t) == 0 {
+            if c > 0 && pri == 1 && nr_pk_has(r, t) == 0 {
                 let m = mem_add(mem_add(p, NR_EH), mo);
                 if pri == 1 {
                     let j = nr_pk_free();
