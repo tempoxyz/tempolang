@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# ab.sh: the standard single-validator A/B bench (docs/BENCH.md). One recipe,
+# one host setup, one steady-state window, interleaved pairs, a CI.
+#
+#   sudo bash scripts/bench/ab.sh host                 host setup + its line
+#   bash scripts/bench/ab.sh pack LABEL REF            bundle of REF at $SD/ab/bundle-LABEL
+#   sudo -E bash scripts/bench/ab.sh ab "A=BUNDLE [VAR=v ...]" "B=BUNDLE [VAR=v ...]"
+#   bash scripts/bench/ab.sh sum [RUNID]               re-print a run's summary
+#
+# ab runs N (6) rounds; each round runs every arm once, the order reversed
+# every other round (A B, B A, ...) so drift and warm-up hit both arms alike.
+# Before each run: drop_caches, REST (15) seconds idle. Each run is
+# "xe_box.sh run" with the standard recipe STD below (an arm's VAR=v words
+# override it), turbostat sampling the node's CPUs for the run's real clock
+# (run_mhz), then scripts/bench/steady.py's window over its blocks. Two arms
+# on one bundle are an A/A: their spread is the noise floor.
+#
+# Output: $SD/ab/RUNID/{runs.tsv,sum.txt,host.txt,ARM-ROUND.log}; sum.txt is
+# steady.py sum: per arm tps (the primary number), eq_block_ms (ms per block
+# of the mean fill at that tps), p50/p90, sd/CV, 95% CI, run_mhz, and B - A
+# paired by round with a verdict (win/loss only when its CI excludes 0).
+# VERIFY_LAST=1 adds one run of the first arm with VERIFY=1 (the Rust replay
+# of the chain it built) and records its verdict in verify.txt.
+#
+# Env: N (6), REST (15), RUNID (UTC date), BENCH_ENV (extra VAR=v for every
+# arm), WARM_S/DRAIN_S (steady.py's window, 10/5), SD (/data/storage).
+set -u
+R=$(cd "$(dirname "$0")/../.." && pwd); cd "$R" || exit 1
+export SD=${SD:-/data/storage}
+N=${N:-6}; REST=${REST:-15}
+# the standard recipe: the node on 24 cores of socket 0 (CPUs 0-23, their SMT
+# siblings 96-119 left idle), txgen on socket 1 alone (on socket 0 it pulls
+# the node's cores from ~3550 to ~2890 MHz under load), the 1 GiB-bloat
+# dataset, the r3 root engine, no verify (VERIFY_LAST for one). Offered
+# 420k tps, above the node's capacity, so the pool never runs dry and the
+# window measures the node, not txgen (at 300k offered the steady tps is
+# txgen's own rate, which differs box to box by ~4%); 12 pipes x 400
+# accounts is the dump's 9,600 senders, whose funds last 34 s at 420k
+STD=(DS=bloat1gf TPS=420000 DURATION=34 PHASES=cold COLD=1 CPUS=0-23 MEM_CAP=64G
+  TXGEN_CPUS=48-95,144-191 TXGEN_PIPES=12 LOAD_ACCOUNTS=400
+  TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 GATE_MIN=${GATE_MIN:-3700} VERIFY=0)
+NODE_CPUS=0-23
+die() { echo "ab.sh: $*" >&2; exit 1; }
+
+host_line() {
+  local gov cs thp nb irqb fs mhz
+  gov=$(sort -u /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor 2> /dev/null | tr '\n' ',')
+  cs=$(for s in /sys/devices/system/cpu/cpu0/cpuidle/state*; do [ -d "$s" ] && printf '%s:%s ' "$(cat "$s/name")" "$(cat "$s/disable")"; done)
+  thp=$(sed 's/.*\[\(.*\)\].*/\1/' /sys/kernel/mm/transparent_hugepage/enabled 2> /dev/null)
+  nb=$(cat /proc/sys/kernel/numa_balancing 2> /dev/null)
+  irqb=$(systemctl is-active irqbalance 2> /dev/null)
+  fs=$(stat -f -c %T "$SD" 2> /dev/null)
+  mhz=$(cat /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq 2> /dev/null)
+  echo "host=$(hostname) cpu=\"$(lscpu | sed -n 's/^Model name: *//p' | head -1)\" kernel=$(uname -r) max_khz=$mhz governor=$gov cstates=\"$cs\" thp=$thp numa_balancing=$nb irqbalance=$irqb sd_fs=$fs no_turbo=$(cat /sys/devices/system/cpu/intel_pstate/no_turbo 2> /dev/null)"
+}
+
+host_setup() {
+  [ "$(id -u)" = 0 ] || die "host: run as root"
+  [ "$(stat -f -c %T "$SD" 2> /dev/null)" = tmpfs ] || die "host: $SD is not tmpfs (an EBS-backed datadir is slower: docs/BENCH.md)"
+  for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo performance > "$g"; done
+  [ ! -w /sys/devices/system/cpu/intel_pstate/no_turbo ] || echo 0 > /sys/devices/system/cpu/intel_pstate/no_turbo
+  # every idle state on, C6 included: with C6 off the idle cores sit in C1E
+  # and eat the package's turbo budget (the 8-core gate on an 8488C drops
+  # from 3797 to 3200 MHz: docs/BENCH.md)
+  for s in /sys/devices/system/cpu/cpu*/cpuidle/state*/disable; do echo 0 > "$s"; done
+  echo madvise > /sys/kernel/mm/transparent_hugepage/enabled
+  echo 0 > /proc/sys/kernel/numa_balancing
+  # device interrupts off the node's cores and their SMT siblings
+  systemctl stop irqbalance 2> /dev/null || :
+  local keep; keep=$(python3 -c '
+import os
+n = os.cpu_count(); node = set(range(0, 24)) | set(range(96, 120))
+m = 0
+for c in range(n):
+    if c not in node: m |= 1 << c
+s = "%x" % m; s = s.zfill((len(s) + 7) // 8 * 8)
+print(",".join(s[i:i + 8] for i in range(0, len(s), 8)))')
+  for f in /proc/irq/*/smp_affinity; do echo "$keep" > "$f" 2> /dev/null || :; done
+  host_line
+}
+
+case "${1:-}" in
+host) host_setup ;;
+pack)
+  l=${2:?pack LABEL REF}; ref=${3:?pack LABEL REF}
+  wt=$SD/ab/wt/$l; b=$SD/ab/bundle-$l
+  rm -rf "$wt"; git worktree prune; git worktree add --detach "$wt" "$ref" > /dev/null || die "pack: no worktree of $ref"
+  (cd "$wt" && STATE_FILES=xe bash scripts/engine/xe_box.sh pack "$b") || die "pack: $ref failed"
+  echo "ab.sh: $l = $(git rev-parse --short "$ref") -> $b" ;;
+ab)
+  shift; [ $# -ge 1 ] || die "ab ARM=BUNDLE [VAR=v ...] ..."
+  [ "$(id -u)" = 0 ] || die "ab: run as root (sudo -E): drop_caches, turbostat, xe_box run"
+  [ "$(stat -f -c %T "$SD" 2> /dev/null)" = tmpfs ] || die "$SD is not tmpfs: run host first"
+  RUNID=${RUNID:-$(date -u +%Y%m%d-%H%M%S)}; O=$SD/ab/$RUNID; mkdir -p "$O"
+  { host_line; echo "N=$N REST=$REST STD=${STD[*]} BENCH_ENV=${BENCH_ENV:-} head=$(git rev-parse --short HEAD 2> /dev/null)"; } > "$O/host.txt"
+  arms=("$@"); : > "$O/runs.tsv"
+  for a in "${arms[@]}"; do echo "arm $a" >> "$O/host.txt"; done
+  cat "$O/host.txt"
+  for ((r = 1; r <= N; r++)); do
+    ord=("${arms[@]}")
+    if [ $((r % 2)) = 0 ]; then ord=(); for ((i = ${#arms[@]} - 1; i >= 0; i--)); do ord+=("${arms[$i]}"); done; fi
+    for spec in "${ord[@]}"; do
+      read -r -a w <<< "$spec"; arm=${w[0]%%=*}; bundle=${w[0]#*=}; extra=("${w[@]:1}")
+      tag=ab-$RUNID-$arm-$r
+      sync; echo 3 > /proc/sys/vm/drop_caches; sleep "$REST"
+      tsf=$O/$arm-$r.turbostat
+      turbostat --quiet --cpu "$NODE_CPUS" --show Busy%,Bzy_MHz --interval 2 > "$tsf" 2>&1 & tp=$!
+      # shellcheck disable=SC2086
+      env FORCE=1 "${STD[@]}" ${BENCH_ENV:-} "${extra[@]}" bash scripts/engine/xe_box.sh run "$tag" "$bundle" > "$O/$arm-$r.log" 2>&1
+      kill "$tp" 2> /dev/null; wait "$tp" 2> /dev/null
+      # run_mhz: the median Bzy_MHz of the node CPUs' summary rows while busy
+      mhz=$(awk '$1 ~ /^[0-9.]+$/ && $1 + 0 > 5 { print $2 }' "$tsf" | sort -n | awk '{ v[NR] = $1 } END { print (NR ? v[int((NR + 1) / 2)] : 0) }')
+      j=$SD/results/$tag.jsonl
+      gate=$(grep -ho '"metric":"gate_mhz","value":[0-9.]*' "$j" 2> /dev/null | tail -1 | sed 's/.*://')
+      valid=$(grep -ho '"metric":"valid","value":[0-9]*' "$j" 2> /dev/null | tail -1 | sed 's/.*://')
+      bl=$(cat "$SD/results/$tag.logname" 2> /dev/null).d/blocks-cold.jsonl
+      st=$(python3 scripts/bench/steady.py run "$bl" 2> /dev/null)
+      g() { echo "$st" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
+      [ -n "$st" ] || valid=0
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$r" "$arm" "$tag" "$(g tps)" "$(g eq_block_ms)" "$(g block_p50_ms)" "$(g block_p90_ms)" "${gate:-0}" "${valid:-0}" "$mhz" >> "$O/runs.tsv"
+      echo "ab.sh: round $r $arm: $st gate=${gate:-?} run_mhz=$mhz valid=${valid:-0}"
+    done
+  done
+  if [ "${VERIFY_LAST:-0}" = 1 ]; then
+    read -r -a w <<< "${arms[0]}"; arm=${w[0]%%=*}; bundle=${w[0]#*=}
+    tag=ab-$RUNID-$arm-verify
+    # shellcheck disable=SC2086
+    env FORCE=1 "${STD[@]}" ${BENCH_ENV:-} "${w[@]:1}" VERIFY=1 bash scripts/engine/xe_box.sh run "$tag" "$bundle" > "$O/$arm-verify.log" 2>&1
+    GATE_MIN=${GATE_MIN:-3700} bash scripts/engine/xe_box.sh show "$tag" | tee "$O/verify.txt"
+  fi
+  python3 scripts/bench/steady.py sum "$O/runs.tsv" | tee "$O/sum.txt"
+  echo "ab.sh: $O" ;;
+sum)
+  RUNID=${2:-$(ls -t "$SD/ab" | grep -v '^wt$' | grep -v '^bundle-' | head -1)}
+  python3 scripts/bench/steady.py sum "$SD/ab/$RUNID/runs.tsv" ;;
+*) sed -n '2,25p' "$0"; exit 2 ;;
+esac
