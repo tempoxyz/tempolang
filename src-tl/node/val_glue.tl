@@ -5676,6 +5676,12 @@ fn vg_sv_idle() -> u64 {
     }
     let t0 = sk_now_us();
     let k0 = vg_sv_k;
+    // TL_VTR: the slot's transactions root on its worker while the tail runs
+    let tq = 0;
+    let s0 = vt_find(digest);
+    if s0 < VT_N && vg_sv_s < BP_NS {
+        tq = vtr_post_at(s0, vg_bp_rxk[vg_sv_s], 1);
+    }
     let r = 0;
     while vg_sv_st == VgSvSt.Run && r < 64 fuel 64 {
         if vg_sv_pump(VG_SV_KMAX) == 0 {
@@ -5694,7 +5700,10 @@ fn vg_sv_idle() -> u64 {
         return vg_sv_stop(VG_SV_W_SLOT);
     }
     let t1 = sk_now_us();
-    let e = vt_sv_finish(s, vg_sv_k);
+    if s != s0 {
+        tq = 0;                  // not the slot posted (vtr_finish never waits on it)
+    }
+    let e = vt_sv_finish(s, vg_sv_k, tq);
     let t2 = sk_now_us();
     let ok = 0;
     if e == 0 {
