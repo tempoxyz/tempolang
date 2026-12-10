@@ -77,6 +77,12 @@ const SF_NONE = 18446744073709551615;
 const SF_OV_MAX = 1024;
 const SF_REC = 240;           // kind, rec, before (nonce, exists, balance 32, code hash 32, commitment 32), after (same)
 const SF_SIDE = 112;          // one side of a record
+// ovl_seal prefetch distances: set/table probes SF_PFD entries ahead,
+// journal entries SF_PFJ ahead, and the record SF_PFR slots past
+// sf_pn (its 4 lines) so the record writes stop missing
+const SF_PFD = 16;
+const SF_PFJ = 40;
+const SF_PFR = 6;
 // record pool bytes (mmap, touched as used); 64 MiB in wasm's static
 // memory, and the capture sets 512Ki cells (2 * store/state.tl's
 // ST_J_CAP there): tl0c/parse.tl TL_WASM
@@ -897,7 +903,19 @@ fn sf_seal_pf(j: u64, jn: u64) -> u64 {
     let rs = sf_pn;
     let j = 0;
     while j < jn fuel ST_J_CAP {
-        sf_seal_pf(wadd(j, 16), jn);
+        sf_seal_pf(wadd(j, SF_PFD), jn);
+        if wadd(j, SF_PFJ) < jn {
+            let jq = st_jent(j + SF_PFJ);
+            prefetch(jq);
+            prefetch(jq + 64);
+        }
+        if SF_PFR != 0 && wadd(sf_pn, SF_PFR) < SF_RECS {
+            let rq = sf_rec(wadd(sf_pn, SF_PFR));
+            prefetch(rq);
+            prefetch(rq + 64);
+            prefetch(rq + 128);
+            prefetch(rq + 192);
+        }
         let jr = st_jent(j);
         let e = load64(jr + 8);
         if sf_set_add(e) == 1 {
