@@ -3,7 +3,8 @@
 # (W/keep.blocks) on a STATE_FILES=full validator (REF) from genesis, every
 # block executed and its roots checked, then compare every height validator
 # 0 finalized (its F lines) with REF's block hash over RPC. Prints "REPLAY OK"
-# or "REPLAY MISMATCH".
+# or "REPLAY MISMATCH". F lines without n= (pending, "F <n> <hash> pend ...")
+# carry no finalized height and are skipped.
 # usage: REF=<STATE_FILES=full validator ELF> bash scripts/netbench/n4_replay.sh <W>
 set -uo pipefail
 D=${1:?}; REF=${REF:?}; V=$D/vs; P=${PORT:-19490}
@@ -14,7 +15,7 @@ cp "$D/keep.blocks" "$V/journal.blocks"
 end=$(( $(date +%s) + 1800 ))
 while ! grep -q "^node: caught up to " "$V/out" && kill -0 $p 2> /dev/null && [ "$(date +%s)" -lt $end ]; do sleep 0.5; done
 grep -aE "^node: (from the block store|caught up|block store replay stopped)" "$V/out" | head -5
-grep -aE "^F [0-9]+ [0-9a-f]{64} " "$D/validator-0/tempo-node.log" | sed -E "s/^F [0-9]+ ([0-9a-f]{64}) (.* )?n=([0-9]+) .*/\3 \1/" | sort -n -u > "$V/fin"
+grep -aE "^F [0-9]+ [0-9a-f]{64} " "$D/validator-0/tempo-node.log" | sed -nE "s/^F [0-9]+ ([0-9a-f]{64}) (.* )?n=([0-9]+)( .*)?$/\3 \1/p" | sort -n -u > "$V/fin"
 ok=0; bad=0; first=""; last=""
 while read -r n d; do
   h=$(printf '{"jsonrpc":"2.0","id":1,"method":"eth_getBlockByNumber","params":["0x%x",false]}' "$n" | curl -sf -m 10 -X POST -H "content-type: application/json" --data-binary @- "http://127.0.0.1:$P" | jq -r ".result.hash // empty")
