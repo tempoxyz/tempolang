@@ -9,10 +9,11 @@ store/lines.tl
 !node/import.tl
 tests/mc.tl
 tests/mc_voter.tl
-# the real vs_* functions of node/voter.tl at their own lines (with the ring's
+# the real vs_* functions of node/voter.tl at their own lines (vs_recip_xk,
+# vs_rc_make and vs_xic_ahead too: TL_XK, mc_voter.tl's XK) (with the ring's
 # const and var lines), node/rlp.tl's mem_copy, lib/mem.tl's mem_sl and
 # mem_eq and node/import.tl's imp_px_futex; the rest of each file blanked
-edit node/voter.tl my %k=map{$_,1}qw(vs_job vs_wakew vs_worker vs_one vs_post vs_wake vs_take); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } $o .= ($in==1 || (!$in && /^(?:const|var) (?:VS_|vs_|vt_n_vsw_)/)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
+edit node/voter.tl my %k=map{$_,1}qw(vs_job vs_wakew vs_worker vs_one vs_recip_xk vs_rc_make vs_post vs_wake vs_xic_ahead vs_take); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } $o .= ($in==1 || (!$in && /^(?:const|var) (?:VS_|vs_|vt_n_vsw_)/)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
 edit node/rlp.tl my %k=map{$_,1}qw(mem_copy); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } $o .= ($in==1 || (!$in && /^\$^/)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
 edit lib/mem.tl my %k=map{$_,1}qw(mem_bad mem_sl mem_eq); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } $o .= ($in==1 || (!$in && /^const MEM_BAD /)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
 edit node/import.tl my %k=map{$_,1}qw(imp_px_futex); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } $o .= ($in==1 || (!$in && /^var imp_px_fts:/)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
