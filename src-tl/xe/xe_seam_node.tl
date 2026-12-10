@@ -839,9 +839,12 @@ fn xsn_ap_on() -> u64 {
 // show yet, 32 bytes: lo @0, hi @8, the fin ring index + 1 of the last
 // one @16 (0: none held); the fill head + 1 a refusal waits for @24
 // (xsn_refused; 0: none).
+// Every caller checks xsn_dl0 != 0 and idx < xsn_baln first; one that
+// did not gets xsn_dlz, 32 bytes nothing reads as an account's.
+var xsn_dlz: [u8; 32];
 @span(return, 32) fn xsn_dlc(idx: u64) -> u64 {
     if xsn_dl0 == 0 || idx >= xsn_baln {
-        rt_fatal(97);
+        return bufaddr(xsn_dlz);
     }
     return xsn_dl0 + idx * 32;
 }
@@ -904,6 +907,7 @@ fn xsn_fin(idx: u64, q: u64, lo: u64, hi: u64) -> u64 {
 // Admission: account idx's held debits (xsn_fin) off the balance at out
 // (16 bytes, at least 0), for a cell stamped st; held debits a cell
 // stamped at or past the last of them shows are dropped.
+unitless xsn_fin_off "a store into out: its result is a status (0), not an offset";
 @span(out, 16) fn xsn_fin_off(idx: u64, st: u64, out: u64) -> u64 {
     if xsn_dl0 == 0 || idx >= xsn_baln {
         return 0;
