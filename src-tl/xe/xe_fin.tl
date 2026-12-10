@@ -158,6 +158,8 @@ var xfw_n_filed: u64;
 var xfw_n_put: u64;
 var xfw_n_jdrop: u64;            // blocks past a largest job (not stored)
 var xfw_n_wait: u64;             // naps for room in the job ring
+var xfw_rx_pid: u64;              // node/voter.tl vt_rx_pid at the fork: the receipts entries both processes share (0 none)
+var xfw_n_inpl: u64;             // jobs whose receipts the filer read in their shared entry (node/voter.tl vt_init)
 var xfw_post_us: u64;
 var xfw_put_us: u64;
 var xfw_post_max: u64;           // the largest post's and rs_put's us
@@ -175,6 +177,8 @@ var xfw_k_pum: [u8; 16] = "put_max_us";
 var xfw_k_jd: [u8; 8] = "jdrop";
 var xfw_k_rd: [u8; 8] = "rdrop";
 var xfw_k_w: [u8; 8] = "waits";
+var xfw_k_ip: [u8; 8] = "inpl";
+var xfw_k_rw: [u8; 8] = "rxwait";
 var xfw_m_dead: [u8; 48] = "node: xfw filer process died, status ";
 var xfw_m_on: [u8; 40] = "node: xfw filer process ";
 var xfw_m_lzw: [u8; 8] = " lzw ";      // then node/rpc_logz.tl lzw_pid: 0, no encoder process (rpc_init)
@@ -379,6 +383,9 @@ fn xfw_start() -> u64 {
     // the finalize stage: the filer the store's only writer when its
     // mappings are shared (xfs_ready), decided once for both processes
     xfs_on = xfs_ready();
+    // the receipts entries mapped shared before this fork (node/voter.tl
+    // vt_init): a committed block's job names its entry (xfw_post)
+    xfw_rx_pid = vt_rx_pid;
     let pp = xo_getpid();
     flush();
     na_eflush();
@@ -470,17 +477,47 @@ fn xfw_loop() -> u64 {
     if n > XFW_EMAX || kn > IMP_MAX_TX || used > IMP_KEPT_CAP {
         return xfw_rnone();          // never: xfw_post's bounds
     }
+    let fl = load64(q + 40);
+    // bit 1: the receipts are shared entry ie's rows (node/voter.tl
+    // vt_init), held for this job, not in it
+    let ie = (fl >> 8) & 255;
+    let sh = (fl >> 1) & 1;
+    if sh == 1 && (ie >= VT_RXN || xfw_rx_pid == 0 || xfw_rx_pid != vt_rx_pid) {
+        return xfw_rnone();          // never: xfw_post names a shared entry
+    }
     let pad = (n + 7) & 18446744073709551608;
     let k = kn * 32;
+    let kb = k;
+    let ub = used;
+    if sh == 1 {
+        kb = 0;
+        ub = 0;
+    }
     let o = XFW_JH + pad;
-    let ko = o + k;
-    let fo = ko + k;
-    let lo = fo + k;
-    let lu = lo + used;
+    let ko = o + kb;
+    let fo = ko + kb;
+    let lo = fo + kb;
+    let lu = lo + ub;
     if lu > nb || XFW_JH + n > nb {
         return xfw_rnone();          // never: xfw_post sized it
     }
-    if (load64(q + 40) & 1) == 1 {
+    if (fl & 1) == 1 && sh == 1 {
+        if k > 0 {
+            vt_copy(mem_sl(imp_senders_m(), IMP_KEPT_REC, 0, k), vtx_rxm(ie, 0, k), k, k);
+            vt_copy(mem_sl(imp_kept_m(), IMP_KEPT_REC, 0, k), vtx_rxm(ie, IMP_KEPT_REC, k), k, k);
+            if imp_kept_fp != ImpFp.Off {
+                vt_copy(mem_sl(bufaddr(imp_kept_fpb), IMP_KEPT_REC, 0, k), vtx_rxm(ie, 2 * IMP_KEPT_REC, k), k, k);
+            }
+        }
+        if used > 0 {
+            vt_copy(mem_sl(imp_kept_logs_m(), IMP_KEPT_CAP, 0, used), vtx_rxm(ie, 3 * IMP_KEPT_REC, used), used, used);
+        }
+        imp_kept_num = load64(q + 8);
+        imp_kept_n = kn;
+        imp_kept_used = used;
+        imp_kept_over = 0;
+        imp_reach_set(load64(q + 32));
+    } else if (fl & 1) == 1 {
         if k > 0 {
             vt_copy(mem_sl(imp_senders_m(), IMP_KEPT_REC, 0, k), mem_sl(q, nb, o, k), k, k);
             vt_copy(mem_sl(imp_kept_m(), IMP_KEPT_REC, 0, k), mem_sl(q, nb, ko, k), k, k);
@@ -615,12 +652,29 @@ fn xfw_rnone() -> u64 {
         xfw_n_jdrop = wadd(xfw_n_jdrop, 1);
         return 1;
     }
+    // the receipts in place in their shared entry (node/voter.tl
+    // vt_rx_inplace): the job names it, held until the filer took the job
+    xfw_rx_release();
+    let ie = VT_RXN;
+    if fl == 1 && xfw_rx_pid != 0 && xfw_rx_pid == vt_rx_pid {
+        ie = vt_rx_inplace();
+    }
+    let sh = 0;
+    if ie < VT_RXN {
+        sh = 1;
+    }
     let pad = (n + 7) & 18446744073709551608;
     let k = kn * 32;
+    let kb = k;
+    let ub = used;
+    if sh == 1 {
+        kb = 0;
+        ub = 0;
+    }
     let o = XFW_JH + pad;
-    let ko = o + k;
-    let fo = ko + k;
-    let lo = fo + k;
+    let ko = o + kb;
+    let fo = ko + kb;
+    let lo = fo + kb;
     let hn0 = 0;
     if xfh_n != XFH_NONE && xfh_n <= IMP_MAX_TX {
         hn0 = xfh_n;
@@ -630,7 +684,7 @@ fn xfw_rnone() -> u64 {
         return 1;                    // never: hn0's bound
     }
     let hb = hn * 32;
-    let tot = lo + used + hb;
+    let tot = lo + ub + hb;
     if tot > XFW_EMAX {
         // never at xe's block caps: not stored (counted)
         xfw_n_jdrop = wadd(xfw_n_jdrop, 1);
@@ -647,27 +701,32 @@ fn xfw_rnone() -> u64 {
     store64(q + 16, kn);
     store64(q + 24, used);
     store64(q + 32, imp_reach_word());
-    store64(q + 40, fl);
+    store64(q + 40, fl | (sh << 1) | ((ie & 255) << 8));
     store64(q + 48, hn);
     store64(q + 56, xfh_num);
     vt_copy(mem_sl(q, tot, XFW_JH, n), raw, n, n);
-    if k > 0 {
+    if k > 0 && sh == 0 {
         vt_copy(mem_sl(q, tot, o, k), imp_senders_m(), IMP_KEPT_REC, k);
         vt_copy(mem_sl(q, tot, ko, k), imp_kept_m(), IMP_KEPT_REC, k);
         if imp_kept_fp != ImpFp.Off {
             vt_copy(mem_sl(q, tot, fo, k), bufaddr(imp_kept_fpb), IMP_KEPT_REC, k);
         }
     }
-    if used > 0 {
+    if used > 0 && sh == 0 {
         vt_copy(mem_sl(q, tot, lo, used), imp_kept_logs_m(), IMP_KEPT_CAP, used);
     }
     if hb > 0 {
-        vt_copy(mem_sl(q, tot, lo + used, hb), mem_sl(bufaddr(mp_hx), MP_HXALL, (xfh_slot & 7) * MP_HXBYTES, MP_HXBYTES), MP_HXBYTES, hb);
+        vt_copy(mem_sl(q, tot, lo + ub, hb), mem_sl(bufaddr(mp_hx), MP_HXALL, (xfh_slot & 7) * MP_HXBYTES, MP_HXBYTES), MP_HXBYTES, hb);
     }
     store64(s, tot);
     store64(s + 8, xfw_n_post);
     // the entry's bytes are stored before the head (x86 keeps stores in order)
     xfw_jhd = wadd(hd, xfw_need(tot));
+    if sh == 1 && ie < VT_RXN {
+        // held until the filer released this job (node/voter.tl vt_rx_pick)
+        vt_rx_pin[ie] = xfw_jhd;
+        xfw_n_inpl = wadd(xfw_n_inpl, 1);
+    }
     xfw_cw(XFW_C_JH, xfw_jhd);
     xo_wake(xfw_cword(XFW_C_JH), 1);
     xfw_n_post = wadd(xfw_n_post, 1);
@@ -677,6 +736,26 @@ fn xfw_rnone() -> u64 {
         xfw_post_max = dt;
     }
     return 1;
+}
+
+// The shared receipts entries xfw_post held for jobs the filer took
+// (the job ring's tail past their position) free again for node/voter.tl
+// vt_rx_pick: how many.
+fn xfw_rx_release() -> u64 {
+    if xfw_on != XfwRole.Leader {
+        return 0;
+    }
+    let jt = xfw_cr(XFW_C_JT);
+    let k = 0;
+    let e = 0;
+    while e < VT_RXN fuel VT_RXN {
+        if vt_rx_pin[e] != 0 && wsub(jt, vt_rx_pin[e]) <= 9223372036854775807 {
+            vt_rx_pin[e] = 0;
+            k = k + 1;
+        }
+        e = e + 1;
+    }
+    return k;
 }
 
 // The records the filer returned, filed in order (node/rpc.tl rs_put):
@@ -809,6 +888,8 @@ fn xfw_line() -> u64 {
     vg_kv(bufaddr(xfw_k_jd), 8, xfw_n_jdrop);
     vg_kv(bufaddr(xfw_k_rd), 8, xfw_cr(XFW_C_RDROP));
     vg_kv(bufaddr(xfw_k_w), 8, wadd(xfw_n_wait, xfw_cr(XFW_C_WAIT)));
+    vg_kv(bufaddr(xfw_k_ip), 8, xfw_n_inpl);
+    vg_kv(bufaddr(xfw_k_rw), 8, vt_n_rxwait);
     if xfs_on == 1 {
         vg_kv(bufaddr(xfw_k_sto), 16, xfw_cr(XFW_C_FUS) / r);
         vg_kv(bufaddr(xfw_k_aw), 8, xfw_cr(XFW_C_AWAIT));

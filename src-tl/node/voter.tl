@@ -379,13 +379,27 @@ const VT_SLOTB = 134217728;     // a block's bytes at most (node/vectors.tl RAW_
     }
     // the builder's (vt_bld_buf)
     vt_bld = nd_mmap(VT_SLOTB);
+    // under xe's filer (TL_XE_FIN_W=1, before its fork: xe/xe_fin.tl
+    // xfw_start) the entries are shared with it, so a committed block's job
+    // names its entry instead of carrying its receipts (xfw_post)
+    let sh = 0;
+    if VT_RX == 1 && imp_env(bufaddr(vt_k_fw), 12, 1) == 1 {
+        sh = 1;
+    }
     let e = 0;
     while e < VT_RXN fuel VT_RXN {
         if vt_rx_cap[e] < VT_RXCAP {
-            vt_rx_mem[e] = nd_mmap(VT_RXCAP);
+            if sh == 1 {
+                vt_rx_mem[e] = nd_mmap_shared(VT_RXCAP);
+            } else {
+                vt_rx_mem[e] = nd_mmap(VT_RXCAP);
+            }
             vt_rx_cap[e] = VT_RXCAP;
         }
         e = e + 1;
+    }
+    if sh == 1 {
+        vt_rx_pid = nd_getpid();
     }
     vt_ready = 1;
     return 0;
@@ -3459,12 +3473,23 @@ var vt_rx_next: u64;               // unused: kept for the line printers' layout
 var vt_n_rxsave: u64;
 var vt_n_rxhit: u64;
 var vt_n_rxevict: u64;             // saves that took an unfinalized block's entry
+// xe's filer (src-tl/xe/xe_fin.tl, TL_XE_FIN_W=1): vt_init maps every
+// entry shared before the filer's fork (vt_rx_pid: the process that mapped
+// them, 0 when private), so a committed block's job names its entry
+// instead of carrying its receipts; the entry is held (vt_rx_pin: the job
+// ring's position the filer must release, 0 none) until the filer took
+// that job.
+var vt_rx_pid: u64;
+var vt_k_fw: [u8; 16] = "TL_XE_FIN_W=";
+var vt_rx_pin: [u64; 32];
+var vt_rx_cur: u64;                // vt_rx_commit's entry + 1 while it files (0 none)
+var vt_n_rxwait: u64;              // saves skipped: every entry held for the filer
 
 // An entry's mapping: import.tl's buffers in a row (3 * IMP_KEPT_REC +
 // IMP_KEPT_CAP: the senders, the kept words, the fee payers, the logs) and
 // 8 bytes; its pages are touched only as used.
 const VT_RXCAP = 73400328;
-@trusted("vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init, to nd_mmap(VT_RXCAP) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e]") @span(return, k) fn vtx_rxm(e: u64, off: u64, k: u64) -> u64 {
+@trusted("vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init, to nd_mmap(VT_RXCAP) or nd_mmap_shared(VT_RXCAP) (each halts when the mapping fails) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e]") @span(return, k) fn vtx_rxm(e: u64, off: u64, k: u64) -> u64 {
     if e >= VT_RXN || vt_rx_mem[e] == 0 || off > vt_rx_cap[e] || k > vt_rx_cap[e] - off { rt_fatal(70); return 0; }
     return vt_rx_mem[e] + off;
 }
@@ -3498,27 +3523,60 @@ const VT_RXCAP = 73400328;
         return f;
     }
     let low = VT_RXN;
+    let held = VT_RXN;
     let e = 0;
     while e < VT_RXN fuel VT_RXN {
         if vt_rx_ok[e] == 0 {
-            return e;
-        }
-        if low >= VT_RXN || vt_rx_num[e] < vt_rx_num[low] {
+            if vt_rx_pin[e] == 0 {
+                return e;
+            }
+            held = e;           // the filer's still (xe/xe_fin.tl xfw_rx_release frees it)
+        } else if low >= VT_RXN || vt_rx_num[e] < vt_rx_num[low] {
             low = e;
         }
         e = e + 1;
     }
+    if low >= VT_RXN && held < VT_RXN {
+        // every entry free but still the filer's (xfw_post): none kept
+        // (never at the filer's lag; its block executes again at its
+        // finalization, vt_fin_ovl, as one evicted would)
+        vt_n_rxwait = wadd(vt_n_rxwait, 1);
+        return VT_RXN;
+    }
     vt_n_rxevict = wadd(vt_n_rxevict, 1);
     return low;
+}
+
+// xe/xe_fin.tl xfw_post: entry e1 - 1 (vt_rx_commit's) when the receipts
+// it files are that shared entry's rows in place (vt_rx_alias), else
+// VT_RXN.
+fn vt_rx_inplace() -> u64 {
+    if vt_rx_pid == 0 || vt_rx_cur == 0 || vt_rx_cur > VT_RXN || imp_kv == 0 {
+        return VT_RXN;
+    }
+    let e = vt_rx_cur - 1;
+    if imp_kv != vtx_rxm(e, IMP_KEPT_REC, IMP_KEPT_REC) || imp_kvl != vtx_rxm(e, 3 * IMP_KEPT_REC, IMP_KEPT_CAP) || imp_senders != vtx_rxm(e, 0, IMP_KEPT_REC) {
+        return VT_RXN;
+    }
+    if vt_rx_n[e] != imp_kept_n || vt_rx_used[e] != imp_kept_used {
+        return VT_RXN;
+    }
+    return e;
 }
 
 @span(d32, 32) fn vt_rx_save(d32: u64, reached: u64) -> u64 {
     if VT_RX == 0 || vt_wants_receipts() == 0 || imp_kept_over == 1 || imp_exec_reached == ImpReach.None || imp_exec_reached == ImpReach.Senders {
         return 0;
     }
+    if vt_rx_pid != 0 && nd_getpid() != vt_rx_pid {
+        return 0;           // a child of the process that mapped the entries shared (vt_init): its writes would be theirs
+    }
     let n = imp_kept_n;
     let u = imp_kept_used;
     let e = vt_rx_pick(d32);
+    if e == VT_RXN && vt_rx_pid != 0 {
+        return 0;           // every entry the filer's (vt_rx_pick)
+    }
     if n > IMP_MAX_TX || u > IMP_KEPT_CAP || e >= VT_RXN {
         rt_fatal(70);       // past imp_kept's and imp_kept_logs' mappings (node/import.tl), or vt_rx_*'s
         return 0;
@@ -3703,7 +3761,9 @@ var vt_fus_rpc: u64;
 // freed: its block is final.
 @effect(final) fn vt_rx_commit(c: u64, e1: u64) -> u64 {
     let t = imp_now_us();
+    vt_rx_cur = e1;
     let r = vt_committed(c);
+    vt_rx_cur = 0;
     vt_rx_unalias();
     vt_fus_rpc = wadd(vt_fus_rpc, wsub(imp_now_us(), t));
     if e1 > 0 && e1 <= VT_RXN {
