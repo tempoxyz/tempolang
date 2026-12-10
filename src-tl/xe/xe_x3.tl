@@ -737,7 +737,7 @@ const X3_MKN = 131072;             // xe_src.tl's XSV_N
 const X3_MKT = 163840;             // X3_MKN, then PR_MAXTX cells for the verify records (x3_vrecm)
 const X3_MKC = 24;                 // XR_POS, XR_HASH's first word, the mark
 const X3_MKB = 3932160;            // X3_MKT * X3_MKC
-const X3_MKA = 33292288;           // X3_MKB + X3_SRB: the marks, then x3_srm's tables, one mapping
+const X3_MKA = 417292288;          // X3_MKB + X3_SRB + X3_KSB: the marks, x3_srm's tables, then x3_ksm's cells, one mapping
 var x3_mkm_p: u64;
 
 @span(return, X3_MKA) fn x3_mka() -> u64 {
@@ -800,14 +800,9 @@ var x3_n_rkt: u64;                 // ring slot keys x3_keys_at took from the ce
 // hash's seen key while the cell's hash is X3_TOLD, the slot key while the
 // cell names p, and hashes them itself otherwise.
 const X3_KSC = 128;
-const X3_KSB = 384000000;          // XE_RN * X3_KSC
-var x3_ksm_p: u64;
+const X3_KSB = 384000000;          // XE_RN * X3_KSC (in x3_mka's mapping after x3_srm's tables)
 @span(return, X3_KSB) fn x3_ksm() -> u64 {
-    if x3_ksm_p == 0 {
-        x3_ksm_p = nd_mmap(X3_KSB);
-    }
-    if x3_ksm_p == 0 { exit(99); }
-    return x3_ksm_p;
+    return mem_sl(x3_mka(), X3_MKA, X3_MKB + X3_SRB, X3_KSB);
 }
 
 @span(return, X3_KSC) @pre(p < XE_RN) fn x3_ksc(p: u64) -> u64 {

@@ -481,13 +481,14 @@ fn xsv_sh_def() -> u64 {
 }
 
 // Ref r's seen trie key (keccak256 of its record x's XR_SEEN) into out
-// while admission's raw cell keeps it beside that key, marked (xe_adm.tl
-// xad_tkput): 1, else 0 (out untouched).
+// while admission's raw cell keeps it beside that key, marked with x's raw
+// length + 1 (xe_adm.tl xad_tkput): 1, else 0 (out untouched).
 @span(x, XR_SZ, out, 32) fn xe_src_tk(r: u64, x: u64, out: u64) -> u64 {
     if XSV_ADM == 1 {
-        if xin_src_on() == 1 && xr_raw_len(x) <= XAD_TKT {
+        let n = xr_raw_len(x);
+        if xin_src_on() == 1 && n <= XAD_TKT {
             let c = xe_src_rawc(r, XAD_RAWC);
-            if load64(c + XAD_TKT) == 1 && mem_eq(mem_sl(c, XAD_RAWC, XAD_TKO, 32), mem_sl(x, XR_SZ, XR_SEEN, 32), 32) == 1 {
+            if load64(c + XAD_TKT) == n + 1 && mem_eq(mem_sl(c, XAD_RAWC, XAD_TKO, 32), mem_sl(x, XR_SZ, XR_SEEN, 32), 32) == 1 {
                 hd_copy(out, mem_sl(c, XAD_RAWC, XAD_TKO + 32, 32), 32);
                 return 1;
             }
