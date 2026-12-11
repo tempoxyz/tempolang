@@ -11,11 +11,29 @@
 # The expiring-nonce ring holds 3M entries (adm_fast.tl AF_RING_CAP, the
 # precompile's capacity) and a slot frees only once its valid_before has
 # passed. Signing every transfer with valid_before 90 s after signing caps a
-# run at 3M included transfers, whatever its rate. VW=<s> (default 20)
-# instead signs each transfer as if at the moment it is fed (the feed starts
-# at a fixed time, LEAD s after signing starts) and valid for VW s, so
-# slots free as the run goes and the ring never fills below ~3M / VW tx/s.
+# run at 3M included transfers, whatever its rate. VW=<s> instead signs each
+# transfer as if at the moment it is fed (the feed starts at a fixed time,
+# LEAD s after signing starts) and valid for VW s, so slots free as the run
+# goes and the ring never fills below ~3M / VW tx/s. VW defaults to 10, cut
+# so that RATE * VW stays under 80% of the ring (2.4M: 8 s at 300k), and a
+# VW with RATE * VW over 90% of it is refused (VW_OVER=1 runs it anyway):
+# at 20 s the ring capped n4 at 150k tx/s, under the nodes' own ~170k. A
+# shorter VW expires a transfer that waits longer than VW in a backlog, so
+# RATE above what the nodes include loses transfers (lost= below), and full
+# blocks with lost=0 need RATE at about the nodes' rate.
 # VW=0: the old way (valid for VALID s, default 90, from signing).
+#
+# Host (the single-node recipe, scripts/bench/ab.sh host): sudo bash
+# scripts/netbench/n4.sh host sets the performance governor, every idle state
+# on, THP madvise, NUMA balancing off and every device interrupt on CPUs
+# 96-191 (the validators run on 0-95); W must be on tmpfs (TMPFS=0 skips the
+# check). The feed (the slices' appends to the four mempool files, every
+# validator's, and the head polls) runs on FEED_CPUS (188-191), the signers
+# on 96-191 before it.
+#
+# At the end it prints scripts/netbench/n4_steady.py's line: steady.py's
+# window over validator 0's finalized blocks (tps, fill, full=<blocks at
+# 32392>/<window blocks>) and lost=<fed - included>.
 #
 # usage: W=<dir> VAL=<xe validator ELF> bash scripts/netbench/n4.sh
 # VAL built as the bench builds xe (r3's roots linked):
@@ -25,14 +43,37 @@
 # thread (n4, 23k-transaction blocks: the leader's root wait ~85 ms against
 # ~8 ms with r3, 73.0k tx/s against 119.9k), so a VAL_ENV with TL_FULL_R3=1
 # refuses such an ELF unless ROOT_INLINE=1.
-# env: RATE (280000), SECS (30), TAIL (15), VAL_ENV (TL_XE=3 TL_XE_MULTI=1
+# env: RATE (190000: above the nodes' ~154k on c7i.metal-48xl, so the pools
+#      never run dry, and its backlog stays under VW, so none expire), SECS (30), TAIL (15), FEED_CPUS (188-191), VAL_ENV (TL_XE=3 TL_XE_MULTI=1
 #      TL_SVER=1 TL_RX3=1 TL_FULL_R3=1 TL_STAGES=1), VAL_K (a build deadline,
-#      the node input's "K <ms>"), VW (20), LEAD (75), VALID (90), PREP
+#      the node input's "K <ms>"), VW (10, cut to the ring), LEAD (75), VALID (90), PREP
 #      (/data/storage/n4prep), GAS (0xee6b2800)
 set -uo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd -P)
+if [ "${1:-}" = host ]; then
+  [ "$(id -u)" = 0 ] || { echo "n4 host: run as root" >&2; exit 2; }
+  for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo performance > "$g"; done 2> /dev/null
+  [ ! -w /sys/devices/system/cpu/intel_pstate/no_turbo ] || echo 0 > /sys/devices/system/cpu/intel_pstate/no_turbo
+  for s in /sys/devices/system/cpu/cpu*/cpuidle/state*/disable; do echo 0 > "$s"; done 2> /dev/null
+  echo madvise > /sys/kernel/mm/transparent_hugepage/enabled
+  echo 0 > /proc/sys/kernel/numa_balancing
+  systemctl stop irqbalance 2> /dev/null || :
+  keep=$(python3 -c '
+m = 0
+for c in range(96, 192): m |= 1 << c
+s = "%x" % m; s = s.zfill((len(s) + 7) // 8 * 8)
+print(",".join(s[i:i + 8] for i in range(0, len(s), 8)))')
+  for f in /proc/irq/*/smp_affinity; do echo "$keep" > "$f" 2> /dev/null || :; done
+  echo "n4 host: governor $(sort -u /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor 2> /dev/null | tr '\n' ' ')irqs $keep numa_balancing $(cat /proc/sys/kernel/numa_balancing)"
+  exit 0
+fi
 PREP=${PREP:-/data/storage/n4prep}; VAL=${VAL:?}; W=${W:?}
-RATE=${RATE:-280000}; SECS=${SECS:-30}; VW=${VW:-20}; B=19480
+RATE=${RATE:-190000}; SECS=${SECS:-30}; B=19480
+RING=3000000
+if [ -z "${VW:-}" ]; then VW=$(( RING * 8 / 10 / RATE )); [ "$VW" -le 10 ] || VW=10; [ "$VW" -ge 1 ] || VW=1; fi
+if [ "$VW" != 0 ] && [ $(( RATE * VW )) -gt $(( RING * 9 / 10 )) ] && [ "${VW_OVER:-0}" != 1 ]; then
+  echo "n4: refused: RATE $RATE x VW $VW s = $(( RATE * VW )) is over 90% of the expiring-nonce ring ($RING): the ring, not the nodes, would cap the run (VW_OVER=1 runs it)" >&2; exit 2
+fi
 VAL_ENV=${VAL_ENV:-TL_XE=3 TL_XE_MULTI=1 TL_SVER=1 TL_RX3=1 TL_FULL_R3=1 TL_STAGES=1}
 # r3 linked: store/state_r3.tl's knob names are in the ELF (state_r3_none.tl has none)
 case " $VAL_ENV " in *" TL_FULL_R3=1 "*)
@@ -51,6 +92,7 @@ if [ ! -s "$PREP/keys.all" ]; then
   "$PREP/keys" 0 1000 | awk '{ $4 = 1; print }' > "$PREP/keys.all"
 fi
 rm -rf "$W"; mkdir -p "$W/sig"
+[ "${TMPFS:-1}" = 0 ] || [ "$(stat -f -c %T "$W")" = tmpfs ] || { echo "n4: refused: $W is not on tmpfs (sudo mount -t tmpfs; TMPFS=0 skips this)" >&2; exit 2; }
 for f in genesis.json g.lines keys.all load; do cp "$PREP/$f" "$W/"; done
 for i in 2 3 4 5; do cp "$PREP/key$i" "$PREP/share$i" "$W/"; done
 cd "$W" || exit 1
@@ -76,12 +118,17 @@ for j in $(seq 0 $((J - 1))); do
     taskset -c $((96 + j)) ./load | awk '$1 == "X" { print "T", $4 }' > sig/s$j &
 done
 wait
-echo "n4: signed $(cat sig/s* | wc -l) in $(( $(date +%s) - t0 )) s"
-cat sig/s* | split -l $((RATE / 10)) -d -a 4 - sig/f
+NS=$(cat sig/s* | wc -l)
+echo "n4: signed $NS in $(( $(date +%s) - t0 )) s"
+# in signing order: s0 s1 ... s95 (a glob gives s0 s1 s10 ... s19 s2 ..., so
+# s5..s9 went out ~14-28 s in, past their valid_before at VW 10: ~300k of a
+# 4.8M run expired at admission, and their gaps emptied blocks)
+for j in $(seq 0 $((J - 1))); do cat sig/s$j; done | split -l $((RATE / 10)) -d -a 4 - sig/f
 if [ "$VW" != 0 ]; then
   [ "$(date +%s)" -le "$TF" ] || echo "n4: signing ran past LEAD ($(( $(date +%s) - TF )) s late): raise LEAD"
   while [ "$(date +%s)" -lt "$TF" ]; do sleep 0.2; done
 fi
+taskset -pc "${FEED_CPUS:-188-191}" $$ > /dev/null
 h0=$(head_of 2); ts=$(date +%s%3N)
 k=0
 for f in sig/f*; do
@@ -94,4 +141,6 @@ sleep "${TAIL:-15}"
 echo "n4: heads $(head_of 2) $(head_of 3) $(head_of 4) $(head_of 5)"
 for p in $(pgrep -x "$(basename "$VAL")"); do kill -9 "$p" 2> /dev/null; done
 for i in 2 3 4 5; do v=$((i - 2)); mkdir -p validator-$v; { echo 'Started tempo-node.service'; cat o$i e$i; } > validator-$v/tempo-node.log; done
-cp j2.blocks keep.blocks 2> /dev/null; rm -rf sig j? m?
+# the journals (j<i>.blocks, ~2 GB a validator a run) go, keep.blocks stays
+cp j2.blocks keep.blocks 2> /dev/null; rm -rf sig j? j?.* m?
+echo "n4: RATE $RATE VW $VW: $(python3 "$R/scripts/netbench/n4_steady.py" "$W" "$NS")"
