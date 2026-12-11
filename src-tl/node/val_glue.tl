@@ -3302,7 +3302,11 @@ fn vg_svf_init() -> u64 {
         return 0;
     }
     let b = bufaddr(vga_bp_tx);
-    let n = bp_put_part(b, VG_BP_SCAP, vg_bp_so, fl, vg_bp_sep, vg_bp_sv, vg_bp_si, bufaddr(vga_bp_env), bufaddr(vga_bp_sx), xn, vg_bp_sk, d, vg_bp_stot);
+    let n0 = bp_put_part(b, VG_BP_SCAP, vg_bp_so, fl, vg_bp_sep, vg_bp_sv, vg_bp_si, bufaddr(vga_bp_env), bufaddr(vga_bp_sx), xn, vg_bp_sk, d, vg_bp_stot);
+    if n0 == 0 || n0 > VG_BP_SCAP {
+        return 0;
+    }
+    let n = vgb_bp_fh_put(fin, b, n0, d);
     if n == 0 || n > VG_BP_SCAP {
         return 0;
     }
@@ -3314,6 +3318,40 @@ fn vg_svf_init() -> u64 {
     vg_bp_sk = 0;
     vg_bp_sb = 0;
     return 1;
+}
+
+// TL_BP_FH=1, fin 1: the final part at b (n bytes) gains the block's header bytes
+// and those after its transaction list (net/bparts.tl bp_put_skel) when the
+// sealed block (digest d) is in its voter slot already, and vga_bp_fhd
+// names it (its channel 3 copy may then be left out: vg_bp2_skip). Its
+// length.
+@span(b, VG_BP_SCAP, d, 32) fn vgb_bp_fh_put(fin: u64, b: u64, n: u64, d: u64) -> u64 {
+    if fin != 1 || vg_bp_fh != 1 || n > VG_BP_SCAP {
+        return n;
+    }
+    let s = vt_find(d);
+    if s >= VT_N {
+        return n;
+    }
+    let bl = vt_len[s];
+    let raw = vt_rawb(s, bl);
+    if vgb_bp_parse(raw, bl) == 0 {
+        return n;
+    }
+    let hs = vg_bp_phs;
+    let he = vg_bp_phe;
+    let te = vg_bp_pte;
+    if hs > he || he > bl || te > bl {
+        return n;
+    }
+    let pn = he - hs;
+    let qn = bl - te;
+    let n2 = bp_put_skel(b, VG_BP_SCAP, n, mem_sl(raw, bl, hs, pn), pn, mem_sl(raw, bl, te, qn), qn);
+    if n2 == 0 || n2 > VG_BP_SCAP {
+        return n;
+    }
+    mem_copy(bufaddr(vga_bp_fhd), d, 32);
+    return n2;
 }
 
 // Appends one executed transaction (raw bytes t, m of them: a typed one's
@@ -3757,6 +3795,7 @@ const VG_BP2_FK = 262144;            // the final parts' block bytes kept, BP_SK
 const VG_BP2_LOW = 4294967295;       // a pending entry's position (its bit 32: taken as missing)
 var vg_k_bpv: [u8; 16] = "TL_BP_V=";
 var vg_k_bpc3: [u8; 16] = "TL_BP_CH3=";
+var vg_k_bpfh: [u8; 16] = "TL_BP_FH=";
 var vg_k_bpf: [u8; 16] = "TL_BP2_FULL=";
 var vg_k_bpm: [u8; 16] = "TL_BP2_MISS=";
 var vg_k_bpg: [u8; 16] = "TL_BP2_GRACE_MS=";
@@ -3766,6 +3805,8 @@ var vg_k_bphx: [u8; 16] = "TL_FIN_HX=";
 var vg_k_bpa: [u8; 16] = "TL_BP2_ADAPT=";
 var vg_bp_v: u64;                    // 2: version 2 parts
 var vg_bp_c3: u64;                   // 0: no channel 3 block to v2 peers
+var vg_bp_fh: u64;                   // TL_BP_FH (1: version 1's final part carries the header, vgb_bp_fh_put)
+var vga_bp_fhd: [u8; 32];            // the last block whose final part carried it
 var vg_bp2_fe: u64;                  // TL_BP2_FULL
 var vg_bp2_me: u64;                  // TL_BP2_MISS
 var vg_bp2_mc: u64;                  // its count
@@ -3873,6 +3914,10 @@ var vg_m_bp2f: [u8; 64] = " bp2f late/req/rsp/got/fbad/ftmo/hxr/rqin ";
 fn vg_bp2_init() -> u64 {
     vg_bp_v = imp_env(bufaddr(vg_k_bpv), 8, 1);
     vg_bp_c3 = imp_env(bufaddr(vg_k_bpc3), 10, 1);
+    vg_bp_fh = imp_env(bufaddr(vg_k_bpfh), 9, 0);
+    if vg_bp_fh == 1 {
+        vg_bp_pid = nd_getpid();
+    }
     vg_bp2_fe = imp_env(bufaddr(vg_k_bpf), 12, 0);
     vg_bp2_me = imp_env(bufaddr(vg_k_bpm), 12, 0);
     vg_bp2_gr = imp_env(bufaddr(vg_k_bpg), 16, VG_BP2_GRACE_MS);
@@ -3935,7 +3980,7 @@ fn vg_bp2_stats() -> u64 {
 // node_idle: the pending ids (vg_bp2_poll), and a HELLO to the gossip
 // peers every VG_BP2_HELLO_MS.
 fn vg_bp2_idle(now: u64) -> u64 {
-    if vg_bp_v != 2 || vg_inrun == VgInRun.Off || nd_getpid() != vg_bp_pid {
+    if (vg_bp_v != 2 && vg_bp_fh != 1) || vg_inrun == VgInRun.Off || nd_getpid() != vg_bp_pid {
         return 0;
     }
     vg_bp2_poll(now);
@@ -3954,7 +3999,7 @@ fn vg_bp2_idle(now: u64) -> u64 {
 // The peers channel 3 leaves out (bit i: peer i sent a HELLO within
 // VG_BP2_FRESH_MS), with TL_BP_V=2 and TL_BP_CH3=0; else 0.
 fn vg_bp2_skip(now: u64) -> u64 {
-    if vg_bp_v != 2 || vg_bp_c3 != 0 {
+    if (vg_bp_v != 2 && vg_bp_fh != 1) || vg_bp_c3 != 0 {
         return 0;
     }
     let m = 0;
@@ -4689,6 +4734,139 @@ fn vgb_bp2_build(s: u64) -> u64 {
     node_block(bufaddr(vga_bp2_d), mem_sl(bb, VG_BP2_BCAP, 0, tot), tot);
     np_ch = ch;
     return 1;
+}
+
+// Slot s's version 1 stream ended with a final part carrying the block's
+// header bytes and those after its list (net/bparts.tl BP_F_SKEL, bpd_pre
+// and bpd_post into p, n bytes): the block rebuilt from its records in
+// order (as vgb_bp2_build: a legacy one's list as it is, a typed one's
+// bytes as a string) and handed to node_block as its channel 3 copy would
+// be (vg_bp_blk finds the stream a hit; vt_node_block checks the header
+// against the digest, the import every root). Its channel 3 copy, when it
+// still comes, is a block known already. 1 handed on.
+@span(p, n) fn vgb_bp_fh_build(s: u64, p: u64, n: u64) -> u64 {
+    if s >= BP_NS || vg_bp_rxbad[s] == VgBpRxBad.Bad {
+        return 0;
+    }
+    let pre = bpd_pre;
+    let pn = bpd_pren;
+    let post = bpd_post;
+    let qn = bpd_postn;
+    if pn > BP_SKMAX || qn > BP_SKMAX - pn || pre > n || pn > n - pre || post > n || qn > n - post {
+        return 0;
+    }
+    let k = vg_bp_rxk[s];
+    let rn = vg_bp_rxn[s];
+    if k != bps_n || k > VG_BP2_MAXTX || rn > VG_BP_RCAP {
+        return 0;
+    }
+    let rx = mem_sl(bufaddr(vga_bp_rx), VG_BP_RCAP2, s * VG_BP_RCAP, VG_BP_RCAP);
+    // the transaction list's payload
+    let pl = 0;
+    let o = 0;
+    let i = 0;
+    while i < k fuel VG_BP2_MAXTX {
+        if o >= rn {
+            return 0;
+        }
+        let r = rn - o;
+        if r < 8 {
+            return 0;
+        }
+        let m = load64(mem_sl(rx, VG_BP_RCAP, o, 8));
+        if m == 0 || m > r - 8 {
+            return 0;
+        }
+        let f = load8(mem_sl(rx, VG_BP_RCAP, o + 8, 1));
+        if f >= 0xc0 || (m == 1 && f < 0x80) {
+            pl = wadd(pl, m);
+        } else {
+            pl = wadd(pl, wadd(rlp_hlen(m), m));
+        }
+        o = o + 8 + m;
+        i = i + 1;
+    }
+    if o != rn || pl > VG_BP_RCAP + 4 * VG_BP2_MAXTX {
+        return 0;
+    }
+    let ob = wadd(wadd(pn, wadd(rlp_hlen(pl), pl)), qn);
+    let tot = wadd(rlp_hlen(ob), ob);
+    if tot > VG_BP2_BCAP {
+        return 0;
+    }
+    let bb = bufaddr(vga_bp2_blk);
+    let w = rlp_put_hdr_s(bb, VG_BP2_BCAP, 0, 0xc0, ob);
+    if w > VG_BP2_BCAP || pn > VG_BP2_BCAP - w {
+        return 0;
+    }
+    mem_copy(mem_sl(bb, VG_BP2_BCAP, w, pn), mem_sl(p, n, pre, pn), pn);
+    w = w + pn;
+    w = w + rlp_put_hdr_s(bb, VG_BP2_BCAP, w, 0xc0, pl);
+    o = 0;
+    i = 0;
+    while i < k fuel VG_BP2_MAXTX {
+        if w > VG_BP2_BCAP || o >= rn {
+            return 0;
+        }
+        let r = rn - o;
+        if r < 8 {
+            return 0;
+        }
+        let m = load64(mem_sl(rx, VG_BP_RCAP, o, 8));
+        if m == 0 || m > r - 8 {
+            return 0;
+        }
+        let t = mem_sl(rx, VG_BP_RCAP, o + 8, m);
+        let f = load8(t);
+        if f < 0xc0 && (m != 1 || f >= 0x80) {
+            w = w + rlp_put_hdr_s(bb, VG_BP2_BCAP, w, 0x80, m);
+        }
+        if w > VG_BP2_BCAP || m > VG_BP2_BCAP - w {
+            return 0;
+        }
+        mem_copy(mem_sl(bb, VG_BP2_BCAP, w, m), t, m);
+        w = w + m;
+        o = o + 8 + m;
+        i = i + 1;
+    }
+    if w > VG_BP2_BCAP || qn > VG_BP2_BCAP - w {
+        return 0;
+    }
+    mem_copy(mem_sl(bb, VG_BP2_BCAP, w, qn), mem_sl(p, n, post, qn), qn);
+    w = w + qn;
+    if w != tot {
+        return 0;
+    }
+    vg_n_bp2_built = wadd(vg_n_bp2_built, 1);
+    bp_cp32(bufaddr(vga_bp2_d), bufaddr(bps_dig));
+    // held for the driver, which hands it on as its channel 3 copy
+    // (drivers/sx_validator.tl vg_bp_fh_take, then vd_on_block: the block
+    // store, the epoch's logs, and consensus stepped at once by
+    // sx_on_block; node_block alone left the view waiting on its next
+    // message or timer)
+    vga_bp_fhn = tot;
+    return 1;
+}
+
+var vga_bp_fhn: u64;                 // TL_BP_FH: bytes of the block vgb_bp_fh_build rebuilt into vga_bp2_blk, 0 once taken
+
+// The block vgb_bp_fh_build rebuilt, its length (0 for none), taken once:
+// the driver passes vga_bp2_blk's first that many bytes to vd_on_block
+// right after the part that ended it, with np_ch 3.
+fn vg_bp_fh_take() -> u64 {
+    let n = vga_bp_fhn;
+    vga_bp_fhn = 0;
+    if n > VG_BP2_BCAP {
+        return 0;
+    }
+    if n > 0 {
+        np_rx3_done = sk_now_us();
+    }
+    return n;
+}
+
+@span(return, VG_BP2_BCAP) fn vg_bp_fh_base() -> u64 {
+    return bufaddr(vga_bp2_blk);
 }
 
 // Slot s's pending ids looked up again (all but those taken as missing):
@@ -6115,6 +6293,8 @@ fn vg_bp_view(now: u64) -> u64 {
         vgb_sx_end(s, bufaddr(bps_dig), bps_n);
         if bpd_ver == BP_VER2 {
             vgb_bp2_end(s, p, n, now);
+        } else if (bpd_fraw & BP_F_SKEL) != 0 {
+            vgb_bp_fh_build(s, p, n);
         }
     }
     if vg_sv == VgSvOn.On && (a & BP_A_BEGIN) != 0 && vg_sv_st == VgSvSt.None {
@@ -7309,7 +7489,11 @@ var vg_m_gdx: [u8; 16] = " xin_us=";
     vg_inf_note(out, pr_nsel);
     vg_wait_noted();
     let p3 = np_pf_ib(NP_PF_CH3S);
-    let c3k = vg_bp2_skip(sk_now_ms());
+    // TL_BP_FH=1: only a block whose final part carried its header
+    let c3k = 0;
+    if vg_bp_v == 2 || mem_eq(bufaddr(vga_bp_fhd), out, 32) == 1 {
+        c3k = vg_bp2_skip(sk_now_ms());
+    }
     if c3k != 0 {
         vg_n_bp2_skip = wadd(vg_n_bp2_skip, 1);
     }

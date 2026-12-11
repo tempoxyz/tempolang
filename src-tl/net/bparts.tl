@@ -65,6 +65,7 @@ const BP_F_ABORT = 2;
 const BP_F_HELLO = 4;           // version 2 only, alone: the sender reads version 2
 const BP_F_REQ = 8;             // version 2 only, alone: a receiver asks a part's transactions of its leader
 const BP_F_RSP = 16;            // version 2 only, alone: the leader's answer
+const BP_F_SKEL = 32;           // version 1 only, with BP_F_FINAL: the block's header and trailer bytes follow the count
 const BP_HDR = 27;              // tag, version, flags, epoch, view, index
 const BP_ENV = 132;             // part 0's env record (before the extra data)
 const BP_FIN = 40;              // the final part's digest and count
@@ -135,6 +136,7 @@ var bpd_txn: u64;               // the records' bytes
 var bpd_dig: u64;               // final: the digest's offset
 var bpd_total: u64;             // final: the stream's transaction count
 var bpd_ver: u64;               // BP_VER or BP_VER2
+var bpd_fraw: u64;              // the flags byte as sent (version 1, final with BP_F_SKEL: bpd_pre/bpd_post below hold its bytes)
 // version 2 (bpd_ver == BP_VER2): bpd_k entries, bpd_tx/bpd_txn the full
 // entries' records (bpd_nf of them), and:
 var bpd_bm: u64;                // the bitmap's offset (bit i set: entry i is full)
@@ -213,6 +215,9 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
     bpd_dig = 0;
     bpd_total = 0;
     bpd_ver = BP_VER;
+    bpd_fraw = 0;
+    bpd_pren = 0;
+    bpd_postn = 0;
     if n < BP_HDR || n > BP_PMAX {
         return BpErr.Short;
     }
@@ -221,7 +226,10 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
         return BpErr.Tag;
     }
     let f = load8(h + 2);
-    if f >= 3 {
+    bpd_fraw = f;
+    if f == (BP_F_FINAL | BP_F_SKEL) {
+        f = BP_F_FINAL;
+    } else if f >= 3 {
         return BpErr.Flags;
     }
     bpd_flags = f;
@@ -275,6 +283,38 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
         bpd_dig = q;
         bpd_total = load64(mem_sl(p, n, q + 32, 8));
         e = q + BP_FIN;
+        if (bpd_fraw & BP_F_SKEL) != 0 {
+            // the header's bytes (length word, bytes), then those after the list
+            let e1 = q + BP_FIN;
+            if e1 > n {
+                return BpErr.Fin;
+            }
+            let r1 = n - e1;
+            if r1 < 8 {
+                return BpErr.Fin;
+            }
+            let pn = load64(mem_sl(p, n, e1, 8));
+            if pn > BP_SKMAX || pn > r1 - 8 {
+                return BpErr.Fin;
+            }
+            bpd_pre = e1 + 8;
+            bpd_pren = pn;
+            let e2 = e1 + 8 + pn;
+            if e2 > n {
+                return BpErr.Fin;
+            }
+            let r2 = n - e2;
+            if r2 < 8 {
+                return BpErr.Fin;
+            }
+            let qn = load64(mem_sl(p, n, e2, 8));
+            if qn > BP_SKMAX - pn || qn > r2 - 8 {
+                return BpErr.Fin;
+            }
+            bpd_post = e2 + 8;
+            bpd_postn = qn;
+            e = e2 + 8 + qn;
+        }
     }
     if e != n {
         return BpErr.Trail;
@@ -769,6 +809,31 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
         e = e + BP_FIN;
     }
     return e;
+}
+
+// Version 1's final part at b (cap bytes, e of them so far) marked
+// BP_F_SKEL, with the block's header bytes (pre, pn) and those after its
+// transaction list (post, qn) after the count: a receiver rebuilds the
+// block from the stream without its channel 3 copy. Its new length, 0 when
+// it does not fit (the part is unchanged).
+@span(b, cap, pre, pn, post, qn) fn bp_put_skel(b: u64, cap: u64, e: u64, pre: u64, pn: u64, post: u64, qn: u64) -> u64 {
+    if cap > BP_PMAX || e < BP_HDR || e > cap || pn > BP_SKMAX || qn > BP_SKMAX - pn {
+        return 0;
+    }
+    if cap - e < 16 + pn + qn || load8(mem_sl(b, cap, 2, 1)) != BP_F_FINAL {
+        return 0;
+    }
+    store64(mem_sl(b, cap, e, 8), pn);
+    if pn > 0 {
+        bp_copy(mem_sl(b, cap, e + 8, pn), pre, pn);
+    }
+    let o = e + 8 + pn;
+    store64(mem_sl(b, cap, o, 8), qn);
+    if qn > 0 {
+        bp_copy(mem_sl(b, cap, o + 8, qn), post, qn);
+    }
+    store8(mem_sl(b, cap, 2, 1), BP_F_FINAL | BP_F_SKEL);
+    return o + 8 + qn;
 }
 
 // An abort part for view at b (cap bytes): BP_HDR.

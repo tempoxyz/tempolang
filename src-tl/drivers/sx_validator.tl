@@ -3661,6 +3661,14 @@ fn main() -> u64 {
                 vd_es_in(now, m, mn);
             } else if np_ch == 6 {
                 vd_node_tx_in(m, mn);
+                // TL_BP_FH: a block its final part let the node rebuild,
+                // handled as its channel 3 copy
+                let fl = vg_bp_fh_take();
+                if fl > 0 {
+                    np_ch = 3;
+                    vd_on_block(now, mem_sl(vg_bp_fh_base(), VG_BP2_BCAP, 0, fl), fl);
+                    np_ch = 6;
+                }
             } else {
                 vd_choth = wadd(vd_choth, 1);
             }
