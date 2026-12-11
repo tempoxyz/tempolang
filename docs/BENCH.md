@@ -18,7 +18,9 @@ replay and lone-node runs on a localnet.
 
 An arm is `LABEL=BUNDLE` followed by any `VAR=value` words that override the
 recipe for that arm only (`"x=$B TL_XE=2"`); `BENCH_ENV` overrides it for
-every arm. Two arms on one bundle are an A/A, the noise floor. `N` (6)
+every arm. The recipe runs TL_XE=4 (the leader orders, its sealer builds the
+receipts); `"old=$B TL_XE=3"` or `BENCH_ENV=TL_XE=3` runs the mode it ran
+before Dec 11 2026. Two arms on one bundle are an A/A, the noise floor. `N` (6)
 rounds; the order flips every other round (A B, B A, ...); each run starts
 after `drop_caches` and `REST` (15) idle seconds. One run takes ~2.5 min,
 so N=6 with two arms is ~30 min. `VERIFY_LAST=1` adds one run of the first
@@ -50,7 +52,7 @@ tps, eq_block_ms, p50, p90, gate MHz, valid, run MHz), `sum.txt`, `host.txt`
 ## The recipe, and why
 
 `DS=bloat1gf TPS=420000 DURATION=34 CPUS=0-23 TXGEN_CPUS=48-95,144-191
-TXGEN_PIPES=12 LOAD_ACCOUNTS=400 TXGEN_VALID_SECS=4 TL_XE=3 TL_XE_SRC=1
+TXGEN_PIPES=12 LOAD_ACCOUNTS=400 TXGEN_VALID_SECS=4 TL_XE=4 TL_XE_SRC=1
 TL_FULL_R3=1 MEM_CAP=64G GATE_MIN=3700 VERIFY=0`, on a tmpfs `$SD`.
 
 Each choice comes from a measurement on three boxes running the same
@@ -65,6 +67,7 @@ bundle (main 86da0b1, Dec 10 2026):
 | Storage | An EBS-backed datadir ran slower than tmpfs (Dec 10 2026, main 8c2aee7); the boxes have no local NVMe. | `host` and `ab` refuse a non-tmpfs $SD. |
 | Window | load_sum's whole-run tps includes ramp, drain and startup empty blocks; one figure reported as 121 ms was a p50 of such a window, against ~110.7 ms steady. | Time window, tps primary. |
 | Expiring window | tip20's preset signs with `valid_for_secs: 10`, and the expiring-nonce ring (3,000,000 hashes) then admits at most 300k tx/s (docs/ENGINE.md section 10): at 10 s about one block a second came back empty with ~32k ring refusals (invalid 17) while 157-189k transfers sat ready in the pool. N=3 A/B on one box, main 30dca0727 (Dec 10 2026): 10 s gave 304.7k tps (105.9 ms/block, 7-10 empty blocks a window), 4 s gave 344.4k (93.7 ms, every block full), +13.0%, 95% [+12.3%, +13.8%]. | TXGEN_VALID_SECS=4: a 750k cap. |
+| Mode | TL_XE=4 (the leader orders; its sealer Z builds the receipts and their root, the filer files the RPC store, the state and receipts roots are taken at the seal): ab.sh N=6 on one box, main e8bfb41 (Dec 11 2026): 375.1k with TL_XE=4 (sd 0.7k), 347.7k with TL_XE=3 (sd 1.2k); TL_XE=3 is -7.3%, 95% [-7.6%, -7.0%], every pair. | TL_XE=4 (the harness's default for an in-memory xe bundle too). |
 | Senders | 2 x pipes x accounts may not exceed the dump's 10,000 funded senders, and their funds last ~15.4M transfers. | 12 x 400 = 9,600 senders; 34 s at 420k. |
 
 The noise figures below were measured at the 10 s window, so their

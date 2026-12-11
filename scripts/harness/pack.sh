@@ -77,6 +77,10 @@ chmod 0755 "$B/bin/datadir_tool"
 if [ "$STATE_FILES" = disk3 ] || [ "$XE_D3" = 1 ]; then
   echo 3 > "$B/bin/DATADIR_V2"
 fi
+# an in-memory xe bundle (bin/XE_MEM): the front's TL_XE default is 4 there
+if [ "$STATE_FILES" = xe ] && [ "$XE_D3" != 1 ]; then
+  echo 1 > "$B/bin/XE_MEM"
+fi
 cp "$R/scripts/harness/tempo" "$R/scripts/harness/tl-datadir" "$B/"
 cp "$R/src-tl/node/genesis.sh" "$R/src-tl/node/forks.sh" "$B/node/"
 SHA=$(cd "$R" && git rev-parse --short=12 HEAD 2> /dev/null || echo unknown)
