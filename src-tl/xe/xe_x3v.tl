@@ -692,6 +692,9 @@ fn x3v_end(e: u64) -> u64 {
     let t0 = imp_now_us();
     x3_arm = X3Arm.Off;
     let h = x3_vskip;                // the segment the import wrote (0: none)
+    if e == 0 && h > 0 && x3_cf() == 1 {
+        x3_cf_mark(h);               // xe_x3.tl's conflict counter
+    }
     x3v_l_hot = h;
     x3v_l_nb = x3v_nb;
     x3v_l_num = wsub(imp_kept_num, 1);

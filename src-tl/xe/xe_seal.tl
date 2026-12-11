@@ -238,6 +238,33 @@ const XSL_S_RERR = 384;           // xsl_root's result over them
 const XSL_S_RROOT = 448;          // their root (32 bytes)
 const XSL_S_RL = 4194304;         // the receipts trie's entry k's value length at XSL_S_RL + 8 k
 const XSL_S_RV = 5242880;         // XSL_S_RL + 8 * XSL_MAXN: its values, in order
+// TL_XE_BLKH (xe_pipe.tl xpp_th_start, before the fork: xsl_bbwant): the
+// block's transactions list on the helper as well. With XSL_S_BON XSL_BB (the buffer's bytes) the
+// helper writes each post's items, after its root, into the shared block
+// buffer xsl_bb from XSL_BODY (xsl_blist), and answers which post the list
+// is (XSL_S_BOK, 0: none) and its bytes (XSL_S_BT) before XSL_S_DONE; the
+// seal writes the block's list header, the header and the list's header
+// in front of it (xe_pipe.tl xpp_bh_block), so L never copies the raws.
+const XSL_S_BON = 48;             // the caller's: XSL_BB, the helper writes each post's transactions list (0: off)
+const XSL_S_BOK = 80;             // the helper's: the sequence number whose list xsl_bb holds (0: none)
+const XSL_S_BT = 88;              // the helper's: that list's items' bytes, from XSL_BODY
+const XSL_BODY = 131072;          // where the items start: room for the block's header before them
+const XSL_BB = 8519680;           // XSL_BODY + xe_pipe.tl's XPP_CAP
+const XSL_NOLIST = 18446744073709551615;
+machine XslBbWant {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var xsl_bbwant: XslBbWant;        // On: xsl_start maps xsl_bb and asks for the lists
+var xsl_bb: u64;                  // the block buffer (XSL_BB bytes, shared; 0: none)
+machine XslBz {
+    Gone, Held = 1;
+    * -> Gone;
+    * -> Held;
+}
+var xsl_bz: XslBz;                // Held while the last sealed block is in xsl_bb at xsl_bs (xe_x4.tl x4_bkp)
+var xsl_bs: u64;
 var xsl_sh: u64;                  // the shared region (0: no helper)
 var xsl_hpid: u64;
 var xsl_seq: u64;
@@ -1705,12 +1732,89 @@ fn xsl_serve(ppid: u64) -> u64 {
             }
             std_bytes_cp32(sh + XSL_S_ROOT, bufaddr(xsl_hroot));
             store64(sh + XSL_S_ERR, e);
+            // TL_XE_BLKH: the list, answered before the root is
+            let bok = 0;
+            let bt = 0;
+            if e == 0 && n <= XSL_MAXN && load64(sh + XSL_S_BON) == XSL_BB && xsl_bb != 0 {
+                bt = xsl_blist(n);
+                if bt != XSL_NOLIST {
+                    bok = r;
+                }
+            }
+            store64(sh + XSL_S_BT, bt);
+            store64(sh + XSL_S_BOK, bok);
             store64(sh + XSL_S_DONE, r);
             xo_wake(sh + XSL_S_DONE, 1);
             last = r;
         }
     }
     return 0;
+}
+
+@span(return, XSL_BB) fn xsl_bbm() -> u64 {
+    if xsl_bb == 0 {
+        return xsl_halt();
+    }
+    return xsl_bb;
+}
+
+// The helper (TL_XE_BLKH): raw transaction k's block item at o of xsl_bb,
+// as xe_pipe.tl xpp_item writes it (a legacy transaction's list as it is,
+// a typed one's bytes as an RLP string): its length, 0 past the buffer.
+@span(raw, rl) fn xsl_bitem(o: u64, raw: u64, rl: u64) -> u64 {
+    if rl == 0 {
+        return 0;
+    }
+    let b0 = load8(raw);
+    let hl = 0;
+    if b0 < 0xc0 && (rl != 1 || b0 >= 0x80) {
+        hl = rlp_hlen(rl);
+    }
+    if hl > 9 {
+        return 0;
+    }
+    let len = wadd(hl, rl);
+    if o > XSL_BB - 9 || len > XSL_BB - o {
+        return 0;
+    }
+    let hd = mem_sl(xsl_bbm(), XSL_BB, o, 9);
+    if hl == 1 {
+        store8(hd, wadd(0x80, rl) & 255);
+    } else if hl > 1 {
+        let k = hl - 1;
+        store8(hd, wadd(0xb7, k) & 255);
+        let v = rl;
+        let j = k;
+        while j > 0 && j <= 8 fuel 8 {
+            store8(mem_sl(hd, 9, j, 1), v & 255);
+            v = v >> 8;
+            j = j - 1;
+        }
+    }
+    mem_copy(mem_sl(xsl_bbm(), XSL_BB, wadd(o, hl), rl), raw, rl);
+    return len;
+}
+
+// The helper (TL_XE_BLKH): the post's n transactions' items into xsl_bb
+// from XSL_BODY: their bytes, XSL_NOLIST when one does not fit.
+fn xsl_blist(n: u64) -> u64 {
+    let o = XSL_BODY;
+    let k = 0;
+    while k < n && k < XSL_MAXN fuel XSL_MAXN {
+        if k + 8 < n && k + 8 < XSL_MAXN {
+            prefetch(xsl_tp[k + 8]);
+            prefetch(wadd(xsl_tp[k + 8], 64));
+            prefetch(wadd(xsl_tp[k + 8], 128));
+        }
+        let l = xsl_tl[k];
+        let w = xsl_bitem(o, xsl_tsrc(k, l), l);
+        if w == 0 {
+            return XSL_NOLIST;
+        }
+        o = wadd(o, w);
+        k = k + 1;
+    }
+    return wsub(o, XSL_BODY);
 }
 
 // Values 0..n-1 of the next xsl_root from the shared region's receipts
@@ -1954,11 +2058,20 @@ fn xsl_start() -> u64 {
         store64(sh + XSL_S_R2DONE, 0);
     }
     store64(sh + XSL_S_R2ON, 0);
+    // TL_XE_BLKH's block buffer, mapped before the fork as well
+    store64(sh + XSL_S_BON, 0);
+    store64(sh + XSL_S_BOK, 0);
+    xsl_bb = 0;
+    if xsl_bbwant == XslBbWant.On {
+        xsl_bb = xo_map(XSL_BB, 0);
+        store64(sh + XSL_S_BON, XSL_BB);
+    }
     let me = xo_getpid();
     let pid = xsl_fork(me, 1);
     if sk_bad(pid) == 1 {
         xsl_sh = 0;
         xsl_sh2 = 0;
+        xsl_bb = 0;
         return 1;
     }
     xsl_hpid = pid;

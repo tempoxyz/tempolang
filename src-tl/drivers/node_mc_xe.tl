@@ -96,6 +96,9 @@ var xpp_l_rchw: u64;
 var xpp_l_rq: u64;
 var xpp_l_rc: u64;
 var xpp_l_r2: u64;
+// xe_x3.tl's conflict counter (TL_XE_CF), off here
+var x3_cf_l: [u64; 4];
+fn x3_cf() -> u64 { return 0; }
 // xe_pipe.tl's TL_XE_SRD state, read by xe_glue.tl's XP line
 enum XppSrd {
     Unread,
