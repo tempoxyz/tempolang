@@ -5312,12 +5312,12 @@ fn vg_sv_ended() -> u64 {
 // takes them as hints (vg_sv_hints) instead of x3_prep recovering them on
 // this thread.
 const VG_SVP = 65536;              // positions kept a slot (PR_MAXTX)
-const VG_SVPH = 2097152;           // BP_NS * VG_SVP * 32
-const VG_SVPS = 1376256;           // BP_NS * VG_SVP * 21
+const VG_SVPH = 4194304;           // BP_NS * VG_SVP * 32
+const VG_SVPS = 2752512;           // BP_NS * VG_SVP * 21
 var vg_svp_n: [u64; 2];            // per slot (BP_NS): positions made
 var vga_svp_h: [u8; VG_SVPH];      // per position: its transaction's hash
 var vga_svp_s: [u8; VG_SVPS];      // per position: 0 and its sender, 1 none, 2 a job
-var vg_svp_j: [u64; 65536];        // per position: its job (vs_post's position + 1)
+var vg_svp_j: [u64; 131072];       // per position (BP_NS * VG_SVP): its job (vs_post's position + 1)
 var vg_n_svp_pool: u64;            // senders the mempool gave as the parts came
 var vg_n_svp_job: u64;             // jobs posted
 var vg_n_svp_took: u64;            // jobs' senders taken at the chunks
@@ -5476,7 +5476,7 @@ var vg_svk_off: [u8; VG_SVKW];     // each record's bytes' offset in recs
             let hp = mem_sl(bufaddr(vga_svp_h), VG_SVPH, wmul(x, 32), 32);
             let sp = mem_sl(bufaddr(vga_svp_s), VG_SVPS, wmul(x, 21), 21);
             let f = load8(sp);
-            if f == 2 && x < 65536 && vs_take(vg_svp_j[x], hp, mem_sl(sp, 21, 1, 20), until) == 1 {
+            if f == 2 && x < 131072 && vs_take(vg_svp_j[x], hp, mem_sl(sp, 21, 1, 20), until) == 1 {
                 f = 0;
                 vg_n_svp_took = wadd(vg_n_svp_took, 1);
             } else if f != 0 && vg_sv_pool(hp, hf1, mem_sl(sp, 21, 1, 20)) == 1 {

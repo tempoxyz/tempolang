@@ -918,7 +918,7 @@ var vt_vs_wus: u64;                // and the time spent waiting for jobs
 // TL_XK=1, the default; vs_take and vs_peek hand them to xic_put), from
 // VS_ITEM the transaction as a block's list item (a typed one inside its
 // string header).
-const VS_N = 65536;                // three blocks of ~21,000 (one verifying, one posted ahead, one arriving)
+const VS_N = 131072;               // three blocks of ~42,000 (one verifying, one posted ahead, one arriving)
 const VS_JOB = 1024;
 const VS_XK = 96;                  // XIC_E bytes
 const VS_XK2 = 224;                // VS_XK + XIC_E
@@ -926,7 +926,7 @@ const VS_RC = 352;                 // VS_XK2 + XIC_E: the replay-cache entry (xe
 const VS_ITEM = 512;               // VS_RC + XRC_E
 const VS_MAXB = 509;               // VS_JOB - VS_ITEM - 3: its bytes after a 3-byte header
 const VS_ROOM = 512;               // VS_JOB - VS_ITEM: a job's bytes from VS_ITEM
-const VS_RING = 67112960;          // VS_N * VS_JOB + 4096: the ring, then the wake word
+const VS_RING = 134221824;         // VS_N * VS_JOB + 4096: the ring, then the wake word
 const VS_MAXW = 32;
 const VS_B = 64;
 var vs_k: [u8; 8] = "TL_VSW=";
