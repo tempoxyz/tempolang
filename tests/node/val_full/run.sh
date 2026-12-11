@@ -302,8 +302,16 @@ r0=$(grep -c "^node: from the block store 200 blocks 1..200$\|^node: caught up t
 st "$OUT/in120.txt"
 r1=$(grep -c "^node: from the block store 80 blocks 121..200$\|^node: caught up to 200 $H$" "$OUT/o")
 if [ "$r0" = 2 ] && [ "$r1" = 2 ]; then echo "restart from the block store: ok"; else echo "restart from the block store: FAIL ($r0 $r1)"; fail=1; fi
-# canary: a torn last record is cut at open, and the restart stops below it
-sz=$(wc -c < "$OUT/r.blocks"); truncate -s $((sz - 10)) "$OUT/r.blocks"
+# canary: a torn last record is cut at open, and the restart stops below it.
+# The store's file is pre-zeroed past its records (TL_BS_PREALLOC), so cutting
+# the file's end would only cut zeros: zero the last record's last 10 bytes
+# in place instead (its checksum fails), found by walking the records'
+# headers (64 bytes: magic "TLBS", certlen, blocklen; net/bstore.tl).
+off=0
+while [ "$(od -An -tu4 -j$off -N4 "$OUT/r.blocks" | tr -d ' ')" = 1396855892 ]; do
+  off=$((off + 64 + $(od -An -tu4 -j$((off + 4)) -N4 "$OUT/r.blocks" | tr -d ' ') + $(od -An -tu4 -j$((off + 8)) -N4 "$OUT/r.blocks" | tr -d ' ')))
+done
+dd if=/dev/zero of="$OUT/r.blocks" bs=1 seek=$((off - 10)) count=10 conv=notrunc 2> /dev/null
 st "$OUT/in0.txt"
 if grep -q '^node: from the block store 199 blocks 1..199$' "$OUT/o" && grep -q '^node: caught up to 199 ' "$OUT/o"; then echo "canary torn store: caught"; else echo "canary torn store: NOT caught"; fail=1; fi
 # 8: STATE_FILES=disk3 over a datadir, with the stager
