@@ -7232,7 +7232,7 @@ var vg_m_gdx: [u8; 16] = " xin_us=";
             let g0 = imp_fast_us();
             let k = vr_fr_drain_gd(wadd(g0, VR_GD_PRE_US), 1);
             let g1 = imp_fast_us();
-            xin_drain();
+            xin_drain_prop();
             let g2 = imp_fast_us();
             vr_n_gdpre = wadd(vr_n_gdpre, k);
             // one line a proposal while the switch is on (the A/B reads it)

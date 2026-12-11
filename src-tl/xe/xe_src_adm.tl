@@ -60,6 +60,8 @@ var xsa_n_lin: u64;            // the consensus process's own refs queued, freed
 var xsa_n_lout: u64;
 var xsa_tb: [u64; XSA_N];      // a flush's fin ring words (u32: ref | XIN_FINC) | shard << 32, in queue order
 var xsa_rr: u64;               // the ready ring the next step drains first (round robin over the shards)
+var xsa_held: u64;             // 1: a proposal's step left the flush to the next (xe_in.tl xin_pdefer)
+var xsa_n_held: u64;           // flushes a proposal's step left
 
 // A held ref onto the queue's tail (XSA_READY).
 @insns(31)
@@ -248,7 +250,17 @@ fn xsa_pump() -> u64 {
     if xin_src_on() == 0 {
         return 0;
     }
-    xsa_flush();
+    // a proposal's step (xe_in.tl xin_pdefer) leaves the flush to the next
+    // step, once: the one after flushes whatever it held
+    if xin_pdefer() == 1 && xsa_held == 0 {
+        if xsa_pt != xsa_ph {
+            xsa_held = 1;
+            xsa_n_held = wadd(xsa_n_held, 1);
+        }
+    } else {
+        xsa_flush();
+        xsa_held = 0;
+    }
     // every shard's ready ring, the first one in turn
     let k = xin_nshard();
     let t = 0;

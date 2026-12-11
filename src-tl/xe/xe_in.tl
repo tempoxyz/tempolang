@@ -1679,6 +1679,39 @@ fn xin_fw_due() -> u64 {
 // pool, every worker's published records admitted (xe_adm_one each, in
 // place) and released, the admitted refs published to the leader and
 // moved onto its queue (xe_src_adm.tl xsa_pump): how many records.
+// TL_XSA_DEFER (default 1; 0 off): the proposal's own intake step
+// (node/val_glue.tl node_propose, xin_drain_prop) leaves the senders'
+// balance refresh and the fin ring (src-tl/xe/xe_src_adm.tl xsa_flush,
+// ~4 ms a full block at 32k senders) to the next intake step, after the
+// proposal went out, rather than before its selection: what it gives back
+// lets admission admit those senders' next transactions, which reach a
+// block after this one either way. At most one proposal's step defers it
+// (xsa_held): the one after flushes first.
+var xin_k_pdef: [u8; 16] = "TL_XSA_DEFER=";
+var xin_pdef_rd: u64;          // TL_XSA_DEFER read
+var xin_pdef_on: u64;
+var xin_pdef: u64;             // 1 inside xin_drain_prop
+
+// 1 when the step running now is a proposal's and TL_XSA_DEFER is on.
+fn xin_pdefer() -> u64 {
+    if xin_pdef_rd == 0 {
+        xin_pdef_rd = 1;
+        xin_pdef_on = imp_env(bufaddr(xin_k_pdef), 13, 1);
+    }
+    if xin_pdef == 1 && xin_pdef_on != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// xin_drain from node_propose, before its selection (xin_pdefer).
+fn xin_drain_prop() -> u64 {
+    xin_pdef = 1;
+    let t = xin_drain();
+    xin_pdef = 0;
+    return t;
+}
+
 fn xin_drain() -> u64 {
     if xin_role == XinRole.Lead && xin_aon == 1 {
         return xin_lstep();
