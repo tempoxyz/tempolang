@@ -386,7 +386,8 @@ fn xbg_take(n: u64) -> u64 {
 // 0 for every other mode and for a node without TL_XE (a replay's
 // validator), which runs the seal's roots on L as before.
 fn xsv_sh_def() -> u64 {
-    if imp_env(bufaddr(xe_k1), 6, 0) == 3 {
+    let m = imp_env(bufaddr(xe_k1), 6, 0);
+    if m == 3 || m == 4 {
         return 1;
     }
     return 0;

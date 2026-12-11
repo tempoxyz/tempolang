@@ -150,7 +150,8 @@ var xpp_th_m2: [u8; 80] = "xe: TL_XE_TXRH: the raw bytes are not shared: the roo
 
 // TL_XE_SEALH (read once, at xpp_th_start, with TL_XE_TXRH): both of the
 // seal's tries on xe_seal.tl's helper. 0: as TL_XE_TXRH says. 1 (the
-// default under TL_XE=3, xe_src.tl xsv_sh_def): the transactions root as TL_XE_TXRH=1 (whatever TL_XE_TXRH
+// default under TL_XE=3 and 4, xe_src.tl xsv_sh_def; under TL_XE=4 only the
+// transactions root, the sealer's being the receipts'): the transactions root as TL_XE_TXRH=1 (whatever TL_XE_TXRH
 // says), and the receipts root as well. Receipts follow the execution, so
 // the build (node/import.tl imp_execute, at xe_rroot, after r3's early
 // close, state_root_pre) copies the receipts trie's values into the
@@ -210,6 +211,8 @@ var xpp_srd: XppSrd;
 var xpp_k_srd: [u8; 16] = "TL_XE_SRD=";
 var xpp_sr_ph: [u8; 32];             // the seal: the state root xpp_block wrote (the placeholder)
 var xpp_l_srw: u64;                  // us the last seal waited for the deferred root
+var xpp_k_rdef: [u8; 16] = "TL_XE4_RDEF=";
+var xpp_bl_ph: [u8; 256];            // the seal: the bloom xpp_block wrote (the placeholder, TL_XE4_RDEF)
 
 // the last proposal's figures (the glue's XP line)
 var xpp_l_n: u64;
@@ -985,10 +988,14 @@ fn xpp_hints(b: u64) -> u64 {
         if imp_env(bufaddr(xpp_k_srd), 10, 1) != 0 {
             xpp_srd = XppSrd.On;
         }
+        x4_rdef = X4Rdef.Off;
+        if imp_env(bufaddr(xpp_k_rdef), 12, 1) != 0 {
+            x4_rdef = X4Rdef.On;
+        }
     }
     imp_b_rdefer = ImpRoot.Now;
     imp_b_rtk = 0;
-    if xpp_srd == XppSrd.On && xe_x4 == 0 {
+    if xpp_srd == XppSrd.On {
         imp_b_rdefer = ImpRoot.Deferred;
     }
     x3_arm_on();
@@ -1262,7 +1269,9 @@ fn xpp_th_start() -> u64 {
     // second helper hashes the upper half of the receipts trie's deepest
     // level (xe_seal.tl xsl_serve2) while the first hashes the rest
     xsl_h2want = XslH2.One;
-    if rh != 0 && imp_env(bufaddr(xpp_k_rrh2), 11, 1) != 0 {
+    // (not under TL_XE=4, whose sealer roots the receipts: the helper roots
+    // the transactions alone there)
+    if rh != 0 && imp_env(bufaddr(xpp_k_rrh2), 11, 1) != 0 && imp_env(bufaddr(xe_k1), 6, 0) != 4 {
         xsl_h2want = XslH2.Two;
     }
     x4_fork_skip(1);
@@ -1480,6 +1489,19 @@ fn xpp_sr_put() -> u64 {
     return 0;
 }
 
+// TL_XE4_RDEF: the bloom at xpp_bl written over the placeholder the header
+// xpp_block wrote holds (the 256 bytes of the string right after the
+// receipts root's, xpp_rr_off + 32: 0xb9 0x01 0x00, then the bloom, xpp_header;
+// it must hold xpp_bl_ph): 0, else ImpErr.UnavTrie (nothing written).
+fn xpp_bl_put() -> u64 {
+    let o = wadd(xpp_rr_off, 35);
+    if xpp_buf == 0 || xpp_rr_off < 1 || o < 3 || o > XPP_CAP - 256 || o < xpp_hoff || wadd(o, 256) > wadd(xpp_hoff, xpp_hlen) || load8(xpp_buf + o - 3) != 0xb9 || load8(xpp_buf + o - 2) != 0x01 || load8(xpp_buf + o - 1) != 0x00 || mem_eq(xpp_buf + o, bufaddr(xpp_bl_ph), 256) == 0 {
+        return ImpErr.UnavTrie;
+    }
+    mem_copy(xpp_buf + o, bufaddr(xpp_bl), 256);
+    return 0;
+}
+
 // The block's hashes kept for its finalization (node/pr_hx.tl pr_hx_seal's,
 // from the records: TL_FIN_HX as there) and the JSON-RPC's store
 // (node/val_rpc.tl rs_hx_has), in a slot of mempool.tl's mp_hx ring of
@@ -1680,6 +1702,25 @@ fn xpv_take() -> u64 {
             te = xpp_rch_take(rq);
             if te == 0 {
                 te = xpp_rr_put();
+            }
+            if te != 0 {
+                vt_rewind();
+                vt_propose_code = te;
+                xpp_l_seal = wsub(imp_now_us(), t0);
+                return 0;
+            }
+        }
+        if x4_pon == X4Pend.Held {
+            // TL_XE4_RDEF: the sealer's receipts root and bloom over the
+            // import's, which the header holds now
+            mem_copy(bufaddr(xpp_rr_ph), bufaddr(xpp_rr), 32);
+            mem_copy(bufaddr(xpp_bl_ph), bufaddr(xpp_bl), 256);
+            x4_seal_take();
+            mem_copy(bufaddr(xpp_rr), imp_b_rroot_m(), 32);
+            mem_copy(bufaddr(xpp_bl), imp_bloom_m(), 256);
+            te = xpp_rr_put();
+            if te == 0 {
+                te = xpp_bl_put();
             }
             if te != 0 {
                 vt_rewind();
