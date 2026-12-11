@@ -723,5 +723,6 @@ fn xpv_init() -> u64 {
     x3_mkm();
     xpp_init();
     xsv_init();
+    ppcu_init();                    // node/pipe_cand.tl's ring for the asynchronous keep
     return 0;
 }

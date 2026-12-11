@@ -1046,15 +1046,12 @@ fn ppcu_layout(fd: u64) -> u64 {
     return 1;
 }
 
-// 1 when the ring is up: set up at the first keep that asks (ppcu_init:
-// in this thread, after node_start forked its children and pinned it), off
-// for the process when TL_PPC_ASYNC=0 or the setup failed. The workers'
-// CPUs registered then too, once lib/layout.tl reserved the hot roles'
-// cores: a failure leaves them on this thread's CPUs (slower, as safe).
+// 1 when the ring is up: ppcu_init set it up at startup (xe/xe_glue.tl
+// xe_warm, before any fork), off without that (TL_PPC_ASYNC=0, a failed
+// setup, a build that never calls it). The workers' CPUs registered at the
+// first use, once lib/layout.tl reserved the hot roles' cores: a failure
+// leaves them on this thread's CPUs (slower, as safe).
 fn ppcu_on() -> u64 {
-    if ppcu_state == PpcuState.Down {
-        ppcu_init();
-    }
     if ppcu_state != PpcuState.Ring {
         return 0;
     }
@@ -1067,9 +1064,8 @@ fn ppcu_on() -> u64 {
     return 1;
 }
 
-// The ring, set up once (the process's one block-path allocation of it,
-// a first use: docs/ARCHITECTURE.md's static_alloc ratchet): 1 up, 0 off.
-fn ppcu_init() -> u64 {
+// The ring, set up once at startup: 1 up, 0 off.
+@init fn ppcu_init() -> u64 {
     if ppcu_state != PpcuState.Down {
         return 0;
     }

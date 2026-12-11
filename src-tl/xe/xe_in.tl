@@ -3076,8 +3076,8 @@ fn xin_lread(si: u64, r: u64) -> u64 {
 
 // Hints ahead of xin_lread(si, r), whose reads were DRAM misses: stage 0
 // xi's record of the account, its balance cell and the state's account
-// cell; 1 the account record; 2 the balances slot's cell; 3 its record
-// (store/state.tl bk_state_sprefetch). Reads nothing it writes.
+// cell; 1 the account record; 2 pathUSD's balances[a] slot's cell; 3 its
+// record (store/state.tl bk_state_sprefetch). Reads nothing it writes.
 fn xin_lpf(si: u64, r: u64, stage: u64) -> u64 {
     if si >= XI_MAX {
         return 0;
@@ -3099,7 +3099,10 @@ fn xin_lpf(si: u64, r: u64, stage: u64) -> u64 {
     if xi_bkey(si) == 0 {
         return 0;
     }
-    return bk_state_sprefetch(a, mem_sl(xi_rec(si), XI_REC, XA_BKEY, 32), stage - 2);
+    // the slot is pathUSD's (xe_seam_node.tl xsn_bal_read_k reads
+    // balances[a] of xsn_path), so its cell is found under pathUSD's
+    // account record, not the sender's
+    return bk_state_sprefetch(bufaddr(xsn_path), mem_sl(xi_rec(si), XI_REC, XA_BKEY, 32), stage - 2);
 }
 
 // The leader: its head's timestamp (s), 0 before it has one.

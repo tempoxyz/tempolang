@@ -4353,7 +4353,7 @@ left out; the run-phase reach is 6,067 functions in the full build and
 6,728 in the xe build (5,050 and 5,519 from the consensus handlers alone at
 47b1a659). docs/TYPES_LEDGER.md lists them by file and lane.
 
-Static allocation ratchet: static_alloc <= 1 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one). Raised to 1 by node/pipe_cand.tl's ppcu_init: the asynchronous keep's io_uring ring, set up (io_uring_setup and its two mmaps) once, at the first held block's keep, in the leader after node_start pinned it; moving it into xe/xe_glue.tl xe_warm (startup, before the forks) takes it back to 0 and builds, but was not run under load.
+Static allocation ratchet: static_alloc <= 0 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables
 
