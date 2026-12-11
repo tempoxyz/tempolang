@@ -4425,8 +4425,97 @@ fn x3_done(exe: u64) -> u64 {
     return 0;
 }
 
+// The pipelined build's conflict counter (docs/engine/build_before_notarize.md,
+// step 1): per account index, the last block (x3_cf_seq, counted from 1) whose
+// hot segment wrote it as a sender or a recipient, marked as each block is
+// sealed here (x3_sealed) or verified (x3v_end); a proposal's hot records are
+// counted against the block marked last (its parent, when that one ran here
+// hot) before it is marked: x3_cf_l = its hot transactions, those whose sender,
+// whose recipient, and whose sender or recipient that block wrote (the XP
+// line's cf_n, cf_s, cf_r, cf_a). The fee recipient's credit commutes and is
+// not counted. TL_XE_CF=1 turns it on (default 0: two passes over a block's
+// records on the seal's and the verdict's path; n4's load, 1,000 senders
+// for ~30k transactions a block, measured 100%).
+var x3_cf_k: [u8; 16] = "TL_XE_CF=";
+enum X3Cf {
+    Unread,
+    Off,
+    On,
+}
+var x3_cf_on: X3Cf;
+var x3_cf_m: [u64; XI_MAX];
+var x3_cf_seq: u64;
+var x3_cf_l: [u64; 4];
+
+// TL_XE_CF, read once: 1 when the counter runs.
+fn x3_cf() -> u64 {
+    if x3_cf_on == X3Cf.Unread {
+        x3_cf_on = X3Cf.Off;
+        if imp_env(bufaddr(x3_cf_k), 9, 0) != 0 {
+            x3_cf_on = X3Cf.On;
+        }
+    }
+    if x3_cf_on == X3Cf.On {
+        return 1;
+    }
+    return 0;
+}
+
+// Records 0..h (x3_rec) of the block just sealed or verified: marked as block x3_cf_seq + 1.
+fn x3_cf_mark(h: u64) -> u64 {
+    x3_cf_seq = wadd(x3_cf_seq, 1);
+    let i = 0;
+    while i < h && i < PR_MAXTX fuel PR_MAXTX {
+        let x = x3_rec(i);
+        let s = xr_sender_idx(x);
+        let t = xr_recip_idx(x);
+        if s < XI_MAX {
+            x3_cf_m[s] = x3_cf_seq;
+        }
+        if t < XI_MAX {
+            x3_cf_m[t] = x3_cf_seq;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The proposal's hot records 0..h against the block marked last (x3_cf_l).
+fn x3_cf_count(h: u64) -> u64 {
+    let p = x3_cf_seq;
+    let ns = 0;
+    let nr = 0;
+    let na = 0;
+    let i = 0;
+    while p != 0 && i < h && i < PR_MAXTX fuel PR_MAXTX {
+        let x = x3_rec(i);
+        let s = xr_sender_idx(x);
+        let t = xr_recip_idx(x);
+        let a = 0;
+        if s < XI_MAX && x3_cf_m[s] == p {
+            ns = wadd(ns, 1);
+            a = 1;
+        }
+        if t < XI_MAX && x3_cf_m[t] == p {
+            nr = wadd(nr, 1);
+            a = 1;
+        }
+        na = wadd(na, a);
+        i = i + 1;
+    }
+    x3_cf_l[0] = h;
+    x3_cf_l[1] = ns;
+    x3_cf_l[2] = nr;
+    x3_cf_l[3] = na;
+    return 0;
+}
+
 // The proposal sealed (ok 1, digest out) or not.
 @after(x3_after) @span(out, 32) fn x3_sealed(ok: u64, out: u64) -> u64 {
+    if xe_mode == 3 && ok == 1 && x3_live == X3Live.Live && x3_cf() == 1 {
+        x3_cf_count(x3_h);
+        x3_cf_mark(x3_h);
+    }
     x4_sealed(ok, bufaddr(xpp_txr));  // TL_XE4_TXR=1: the sealer's transactions root is the seal's
     if x3_live == X3Live.Live && ok == 1 {
         mem_copy(bufaddr(x3_tag), out, 32);

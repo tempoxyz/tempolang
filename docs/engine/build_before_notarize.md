@@ -72,6 +72,8 @@ leaders at ~139 ms already. Once the build fits under the fixed ~81 ms, blocks s
 ## Steps (when it is built)
 
 1. Counter: per height, the fraction of n+1's selected transactions whose sender or cells n wrote (from the
-   existing traces). If it is high, stop here.
+   existing traces). If it is high, stop here. Built as TL_XE_CF=1 (xe_x3.tl x3_cf_*, the XP line's cf_n,
+   cf_s, cf_r, cf_a; docs/engine/fixed_height.md): on n4 (1,000 senders, ~30k transactions a block) it is
+   100% (5,505,645 of 5,505,645 over 177 blocks), so for n4's load this stops here.
 2. Second x3 instance behind TL_PBUILD (default off), build at n's body on S(n-1), repair at verdict.
 3. A/B on n4 with 6 alternating pairs, replay OK, then default on.
