@@ -2531,6 +2531,7 @@ fn x3_ring_need_at(j0: u64, nn: u64) -> u64 {
     // entry (held, the hash has no cell), 0 nothing (or a slot not held
     // from tl on: held as empty, no read)
     let q = 0;
+    let nf = 0;                      // positions with a round-1 key (X3_TFL 1 or 2)
     let kb = 0;
     let p = p0;
     let j = j0;
@@ -2553,8 +2554,12 @@ fn x3_ring_need_at(j0: u64, nn: u64) -> u64 {
             hd_u64_32(x + X3_TPRE + 32, HD_SEEN);
         }
         store64(x + X3_TFL, fl);
+        store64(x + X3_TCF, 0);
         x3_rkp[j] = 0;
         x3_okp[j] = 0;
+        if fl != 0 {
+            nf = nf + 1;
+        }
         if fl != 0 && kb < XE_KB {
             if fl == 1 {
                 xe_kput(kb, x + X3_TPRE, 64, x + X3_TRK);
@@ -2577,6 +2582,13 @@ fn x3_ring_need_at(j0: u64, nn: u64) -> u64 {
     }
     if kb <= XE_KB {
         xe_kmany(kb);
+    }
+    // with the expired-genesis token and every slot held (TL_XE=4's ring
+    // load): no slot read and no seen entry read (the candidates' too: gx),
+    // so the pass below would only clear X3_TCF (done above) and count
+    // q 0. The same answer without it.
+    if gx == 1 && nf == 0 {
+        return nn;
     }
     let jq = j0;
     while jq < nc && jq < PR_MAXTX fuel PR_MAXTX {
