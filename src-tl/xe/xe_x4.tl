@@ -130,14 +130,16 @@ var x4_tk: u64;                    // L: the block serial whose answer this prop
 // as placeholders, takes Z's answer and writes its root and bloom over
 // them just before the header's hash, so L writes the block while Z
 // finishes. Not under TL_XE_RSEAL (the seal needs Z's answer first). 0: x3_after waits, as before.
-enum X4Rdef {
-    Off,
-    On,
+machine X4Rdef {
+    Off, On;
+    * -> Off;
+    * -> On;
 }
 var x4_rdef: X4Rdef;
-enum X4Pend {
-    None,
-    Held,                            // x4_pend holds an answer not taken yet
+machine X4Pend {
+    None, Held;                      // Held: x4_pend holds an answer not taken yet
+    * -> None;
+    * -> Held;
 }
 var x4_pend: X4Fin;                // L: x4_fin's answer the seal takes (while x4_pon is Held)
 var x4_pon: X4Pend;
