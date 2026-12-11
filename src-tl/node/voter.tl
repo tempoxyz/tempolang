@@ -651,12 +651,45 @@ var vt_bld: u64;
 // builder's, vt_bld, which the slot takes in exchange for its own). Nothing grows on the
 // block path: a block past VT_SLOTB (vt_node_block refuses one) is not
 // copied, and p itself is returned.
+// node/pipe_cand.tl's asynchronous keep (ppc_keep_start): while its
+// writes read slot buffers, vt_io_fd is its io_uring + 1 and vt_io_n the
+// completions that end them (0: none in flight). vt_keep_slot and
+// vt_keep_tip, the one place a slot's or the tip's buffer is written or
+// replaced, wait for them first: the bytes a write reads stay the block's
+// until it completes.
+var vt_io_fd: u64;
+var vt_io_n: u64;
+world voter_io { disk: vt_io_enter; }
+@trusted("raw syscall: io_uring_enter(fd, 0, n, IORING_ENTER_GETEVENTS) with no signal mask: submits nothing, waits for n completions of node/pipe_cand.tl's ring; the kernel reads and writes no memory of this process but the ring mapping") fn vt_io_enter(fd: u64, n: u64) -> u64 {
+    return syscall6(426, fd, 0, n, 1, 0, 0);
+}
+fn vt_io_quiesce() -> u64 {
+    if vt_io_fd == 0 {
+        return 0;
+    }
+    let k = 0;
+    while k < 1048576 fuel 1048576 {
+        let r = vt_io_enter(vt_io_fd - 1, vt_io_n);
+        if slt(r, 0) == 0 {
+            break;
+        }
+        if r != wsub(0, 4) && r != wsub(0, 11) && r != wsub(0, 16) {
+            rt_fatal(70);
+            return 0;
+        }
+        k = k + 1;
+    }
+    vt_io_fd = 0;
+    return 0;
+}
+
 fn vt_keep_slot(s: u64, p: u64, n: u64) -> u64 {
     if s >= VT_N || n > VT_NONE - 64 {
         rt_fatal(70);
         return 0;
     }
     vt_init();
+    vt_io_quiesce();
     mem_st64(bufaddr(vt_lgen), VT_N, s, wadd(mem_ld64(bufaddr(vt_lgen), VT_N, s), 1));
     if vt_tip_sl1 == s + 1 && vt_spare != 0 {
         // the tip keeps the slot's buffer (its bytes), the slot takes the
@@ -688,6 +721,7 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
         return 0;
     }
     vt_init();
+    vt_io_quiesce();
     if vt_tip_sl1 != 0 && vt_spare != 0 {
         // the tip's bytes are a slot's: the tip takes the spare back
         vt_tip_raw = vt_spare;

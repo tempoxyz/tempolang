@@ -210,6 +210,17 @@ var xgg_khx: [u8; 8] = "hxhit";
     return 0;
 }
 
+// vg_sl_take (node/val_glue.tl): the held block's keep, started by
+// ppc_keep_start, finished before the block goes out: 1 kept, 0 not (the
+// held block is dropped and the proposal built again).
+@span(d, 32) fn vgl_keep_wait(d: u64) -> u64 {
+    let k = ppc_keep_wait(d);
+    if k != 1 {
+        return 0;
+    }
+    return ppc_voted_w(k);
+}
+
 // A proposal (r 1: out) kept in JOURNAL.cand before the voter journals its
 // notarize vote for it: 1 kept, 0 declined (not kept: vt_propose_code
 // PPC_E_UNKEPT); any other r as it was.
@@ -650,8 +661,15 @@ fn xpv_init() -> u64 {
     xfp_summary();                  // the general segment's footprints (src-tl/xe/xe_fp.tl)
     xn_lreads();                    // store reads on L over disk3 (src-tl/xe/xe_nst_d3.tl)
     put(10);
-    // durable before the voter journals its notarize vote for it
-    let k = xgg_keep(1, out);
+    // durable before the voter journals its notarize vote for it: a block
+    // vg_sl_build holds is kept by the time vg_sl_take gives it out
+    // (vgl_keep_wait), its writes meanwhile in the kernel's hands
+    let k = 0;
+    if vg_sl_async == VgSlAsync.On {
+        k = ppc_keep_start(out);
+    } else {
+        k = xgg_keep(1, out);
+    }
     if k == 0 {
         xbp_unsend();               // TL_SVER: its ended stream dropped
     }

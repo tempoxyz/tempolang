@@ -3295,7 +3295,7 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4057 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !`, in checked and @trusted function bodies alike, in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down. 4756 -> 5001 when @trusted bodies began to count (tlc meter0's x rows): trusted bodies now counted; no site added, and freeing a @trusted function no longer looks like adding halts. Lowered to 4981 when it landed on main: main had removed 20 halt sites since its base. Lowered to 4971 by the lib/os.tl fold.
+Halt ratchet: halts_input <= 4072 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !`, in checked and @trusted function bodies alike, in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down. 4756 -> 5001 when @trusted bodies began to count (tlc meter0's x rows): trusted bodies now counted; no site added, and freeing a @trusted function no longer looks like adding halts. Lowered to 4981 when it landed on main: main had removed 20 halt sites since its base. Lowered to 4971 by the lib/os.tl fold. Raised to 4072 by node/pipe_cand.tl's asynchronous keep (ppc_keep_start, 15 sites): its io_uring accessors halt on an unmapped ring as store/uring.tl's do, and a write whose result may hide a lost sync stops the validator (ppc_stop), as a failed fdatasync does.
 
 Raised from 4822 to 4829 when the fresh-mmap leaves left @trusted (their failure test became the plain comparison with the -errno range the registry reads): the 7 halts they always had count now (v2l_shm, v2i_shm, v2wd_shm, ur_map_ring and ur_map_sqes halt when the mmap fails, xo_wof when the mmap or its MADV_WIPEONFORK fails); no halt was added, and each says @halts("reason").
 
@@ -3315,13 +3315,13 @@ Raised from 4793 to 4817 by the intrinsic registry: 62 syscall leaves left @trus
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 435 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 443 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here). Raised by node/pipe_cand.tl's asynchronous keep (ppc_keep_start): the io_uring write ring's accessors (ppcu_sys_enter, ppcu_sys_aff, ppcu_ld32, ppcu_st32, ppcu_cqe_ud, ppcu_cqe_res, ppcu_push; store/uring.tl's, for writes) and node/voter.tl's vt_io_enter.
 
 Raised from 432 to 433 by node/voter.tl's vt_bld_buf: the block builder's buffer (xe/xe_pipe.tl xpp_buf) is one more VT_SLOTB buffer the voter maps and swaps into the sealed block's slot (vt_keep_slot) instead of copying ~1 MB a block into it (seal 20.0 -> 18.1 ms a block at ~32k transactions); vt_raw[i]'s spans are trusted already (vt_rawb), and the swap keeps that set of buffers closed, so the builder's span carries the same reason.
 
 Raised from 433 to 435 by net/resolver.tl's rv_sb and rv_lgone: the proposer's block is lent to the resolver (rv_lend) instead of copied into rv_sbuf (~8 MiB a block at 300k tx/s offered, ~1.2 ms of each proposal). rv_sb returns the lender's buffer, one of vt_raw[i]'s VT_SLOTB buffers (trusted already: vt_rawb, vt_bld_buf), and rv_lgone reads the lender's per-slot token (node/voter.tl vt_lgen, changed by vt_keep_slot before a slot's buffer is written or replaced) at an address the resolver cannot name, since resolver.tl is also linked without the voter.
 
-Trusted lines ratchet: trusted_lines <= 4175 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 4237 function lines of @trusted functions under src-tl (the same). Raised by node/pipe_cand.tl's asynchronous keep (ppc_keep_start): the io_uring write ring's accessors (ppcu_sys_enter, ppcu_sys_aff, ppcu_ld32, ppcu_st32, ppcu_cqe_ud, ppcu_cqe_res, ppcu_push; store/uring.tl's, for writes) and node/voter.tl's vt_io_enter.
 
 Raised from 4158 to 4175 by rv_sb and rv_lgone (the trusted ratchet's 433 -> 435).
 
@@ -3505,7 +3505,7 @@ them).
 The check is source-and-binary, all inputs: it runs on the program, not on
 executions.
 
-Intrinsic class ratchet: raw_intrinsic_fns <= 97 trusted functions under src-tl that still hold a raw syscall6, call2 or mprotect site (scripts/meter.d/syscall.sh; 246 before the intrinsic registry; it only falls: lower it in the push that proves one; docs, "The intrinsic registry").
+Intrinsic class ratchet: raw_intrinsic_fns <= 100 trusted functions under src-tl that still hold a raw syscall6, call2 or mprotect site (scripts/meter.d/syscall.sh; 246 before the intrinsic registry; it only falls: lower it in the push that proves one; docs, "The intrinsic registry"). Raised by node/pipe_cand.tl's asynchronous keep (ppc_keep_start): the io_uring write ring's accessors (ppcu_sys_enter, ppcu_sys_aff, ppcu_ld32, ppcu_st32, ppcu_cqe_ud, ppcu_cqe_res, ppcu_push; store/uring.tl's, for writes) and node/voter.tl's vt_io_enter.
 
 Syscall contracts ratchet: syscall_contracts <= 32 "// syscall" contracts in src-tl/tl0c/intrinsics.tl (each a contract the kernel is trusted to keep; a new one comes with its differential test in tests/intrin and raises this with a reason).
 
@@ -4098,6 +4098,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pipe.tl` | `pp_xbuild` | node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions root (pr_root) and receipts root and bloom (imp_rq_roots over imp_rq_buf, mapped here when no verifier did), and pr_end's work-per-transaction estimate (pr_xns, pr_zns) updated from it; 0 with the block open, else a PP_E_* code with the state rewound |
 | `src-tl/node/pipe.tl` | `pp_xseal` | node/propose.tl's pr_seal of the open block under node/import.tl's imp_b_defer (@legacy, not checked yet): kept verified with its overlay and the state left at it (pr_fx_kid); 1 when sealed with its overlay, else 0 |
 | `src-tl/node/pipe.tl` | `pp_xhist` | store/state.tl's state_sload / state_sstore (@legacy, not checked yet) on pp_hbuf (96 bytes): the open block's EIP-2935 history slot (num - 1) % 8191 rewritten from old32 to new32 when it holds old32; 1 when rewritten |
+| `src-tl/node/pipe_cand.tl` | `ppcu_sys_aff` | raw syscall: io_uring_register(fd, IORING_REGISTER_IOWQ_AFF, ly_pm, 128): the kernel reads the 128-byte CPU mask ly_pm |
+| `src-tl/node/pipe_cand.tl` | `ppcu_sys_enter` | raw syscall: io_uring_enter(fd, to_submit, min_complete, flags) with no signal mask; the kernel reads the SQEs ppcu_push wrote and the buffers they name (a header of ppcu_hdr, or a voter slot's bytes that vt_io_quiesce keeps unwritten until the write completes), and writes CQEs into the ring mapping |
+| `src-tl/node/pipe_cand.tl` | `ppcu_ld32` | ppcu_ring is 0 or ppcu_map_ring's ppcu_rlen bytes; off % 4 == 0 and off + 8 <= ppcu_rlen checked; halts otherwise |
+| `src-tl/node/pipe_cand.tl` | `ppcu_st32` | ppcu_ring is 0 or ppcu_map_ring's ppcu_rlen bytes; off % 4 == 0 and off + 8 <= ppcu_rlen checked, so the aligned word holding the u32 lies inside; halts otherwise; no write is in flight, so no kernel store races it |
+| `src-tl/node/pipe_cand.tl` | `ppcu_cqe_ud` | ppcu_ring holds PPCU_CQ_N CQEs of 16 bytes at ppcu_cqes_off, checked against ppcu_rlen; the index is masked; halts if the ring is unmapped |
+| `src-tl/node/pipe_cand.tl` | `ppcu_cqe_res` | ppcu_ring holds PPCU_CQ_N CQEs of 16 bytes at ppcu_cqes_off, checked against ppcu_rlen; the index is masked; halts if the ring is unmapped |
+| `src-tl/node/pipe_cand.tl` | `ppcu_push` | ppcu_sqes is ppcu_map_sqes's PPCU_N SQEs of 64 bytes, the index masked; the write reads len bytes at addr (a header of ppcu_hdr, or the voter slot's bytes vt_rawb gave, which vt_io_quiesce keeps unwritten until it completes) |
 | `src-tl/node/rlp.tl` | `enc_at` | wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP |
 | `src-tl/node/rlp.tl` | `mem_copy` | raw memmove: callers pass an n-byte destination and source (they may overlap) |
 | `src-tl/node/rpc.tl` | `rs_fdmap` | mmap(2) MAP_SHARED   MAP_FIXED of fd, a file of at least n bytes, over [at, at + n), a range this process mapped read-write (rs_mem's first rs_cap bytes): 1 when the range maps the file; else MAP_PRIVATE   MAP_ANONYMOUS   MAP_FIXED   MAP_NORESERVE over it again and 0, so the range stays mapped |
@@ -4119,6 +4126,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/voter.tl` | `vt_rawb` | vt_init maps VT_N + 1 buffers of VT_SLOTB bytes (nd_mmap, never unmapped) into vt_raw[i] and vt_tip_raw, setting vt_cap[i] and vt_tip_cap to VT_SLOTB (never assigned after); after it a buffer only moves between vt_raw[i], vt_tip_raw, vt_spare and the builder's vt_bld, which vt_init maps at VT_SLOTB too (vt_set_tip, vt_keep_slot, vt_keep_tip), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i] |
 | `src-tl/node/voter.tl` | `vt_bytes` | p is vt_raw[s] / vt_tip_raw with n = vt_len[s] / vt_tip_len (vt_keep_slot sized them), vt_raw[s] with n at most vt_cap[s] (vt_node_block, after vt_keep_slot sized it to n) or a caller's received message of n bytes; halts if [p, p + n) wraps |
 | `src-tl/node/voter.tl` | `vt_bld_buf` | vt_init maps vt_bld as one more buffer of VT_SLOTB bytes (nd_mmap, never unmapped, which halts rather than return 0); a buffer only moves between vt_raw[i], vt_tip_raw, vt_spare and vt_bld (vt_set_tip, vt_keep_slot, vt_keep_tip), so after vt_init vt_bld maps VT_SLOTB bytes |
+| `src-tl/node/voter.tl` | `vt_io_enter` | raw syscall: io_uring_enter(fd, 0, n, IORING_ENTER_GETEVENTS) with no signal mask: submits nothing, waits for n completions of node/pipe_cand.tl's ring; the kernel reads and writes no memory of this process but the ring mapping |
 | `src-tl/node/voter.tl` | `vtx_sc_from` | e is a nonzero sc_get result (node/mempool.tl): an SC_SZ-byte entry of the sender cache sc_tab, whose bytes 32..52 hold the sender; halts on 0 |
 | `src-tl/node/voter.tl` | `vtx_rxm` | vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init, to nd_mmap(VT_RXCAP) or nd_mmap_shared(VT_RXCAP) (each halts when the mapping fails) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e] |
 | `src-tl/oracle/native_g0.tl` | `g0n_const` | g0m_const(c) for c < n_consts, the module's own constant count (gen0 emits no name for it) |
@@ -4345,7 +4353,7 @@ left out; the run-phase reach is 6,067 functions in the full build and
 6,728 in the xe build (5,050 and 5,519 from the consensus handlers alone at
 47b1a659). docs/TYPES_LEDGER.md lists them by file and lane.
 
-Static allocation ratchet: static_alloc <= 0 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
+Static allocation ratchet: static_alloc <= 1 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one). Raised to 1 by node/pipe_cand.tl's ppcu_init: the asynchronous keep's io_uring ring, set up (io_uring_setup and its two mmaps) once, at the first held block's keep, in the leader after node_start pinned it; moving it into xe/xe_glue.tl xe_warm (startup, before the forks) takes it back to 0 and builds, but was not run under load.
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables
 
@@ -11145,7 +11153,7 @@ What would discharge each class (the feature, not per-function proofs):
 | ignore | handling each error result instead of the escape |
 | mem, cost_assumed, cost_event, uncontended | mem.tl proving fill counters against their capacity; cost.tl trip counts for the remaining loops; a per-event budget; modes.tl proving the owned slices disjoint |
 
-Assumed annotations ratchet: assumed_annotations <= 1134 annotations taken on faith (scripts/meter.d/assumed.sh through scripts/assumed.sh; it only falls: a change that drops one lowers it, and raising it needs a reason here).
+Assumed annotations ratchet: assumed_annotations <= 1148 annotations taken on faith (scripts/meter.d/assumed.sh through scripts/assumed.sh; it only falls: a change that drops one lowers it, and raising it needs a reason here). Raised to 1148 by node/pipe_cand.tl's asynchronous keep (14): the @trusted io_uring accessors of its write ring (store/uring.tl's, for writes) and node/voter.tl's vt_io_enter, with their @pre and @halts.
 
 ### Storage scorecard
 
