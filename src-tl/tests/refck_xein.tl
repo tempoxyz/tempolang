@@ -67,6 +67,17 @@
 //   r S N L   random: N runs of L steps over E G L T F A H N from seed S
 //             (tested, not exhaustive)
 //   d 0       the alphabet: each transaction's bytes and reference view
+//   f 1       admission's balance cells under finalization (xe_seam_node.tl
+//             xsn_fin, xsn_refused), template 0's sender: a transaction
+//             refused for its balance asks the leader for the cell again
+//             (bal-ask); the sender funded meanwhile, the answered ask's
+//             fill admits its next one (bal-funds); that one finalized
+//             through the leader's fin ring (xsa_flush1, xin_fins) holds
+//             its debit against the cell (fin-hold) until a fill stamped
+//             past the word shows it (fin-fill: one stamped before keeps
+//             it, another shard's stamp keeps it); a word the cell already
+//             shows holds nothing (fin-shown); a debit past the balance
+//             reads as 0 (fin-floor)
 // "c 9" (not a canary) traces each step's letter as it runs.
 // canaries (each must fail): add "c K" after the arguments: K 1 the facts
 // page's gtx bumped after each leader step, 2 a staged record's intrinsic
@@ -198,7 +209,7 @@ var rfxi_gsave: [u64; 64];
 
 var rfxi_letters: [u8; 16] = "EGLTFAHN";
 var rfxi_m_fail: [u8; 24] = "refck_xein: FAIL ";
-var rfxi_m_names: [u8; 512] = "facts|cfg|stage-hot|stage-kind|stage-igas|stage-field|ring-hot|ring-igas|ring-field|ring-sender|ring-replay|admit-unaccepted|admit-known|admit-igas|admit-field|dup-unknown|incl-unseen|pool-field|pool-count|flush-partial|setup|ref|";
+var rfxi_m_names: [u8; 512] = "facts|cfg|stage-hot|stage-kind|stage-igas|stage-field|ring-hot|ring-igas|ring-field|ring-sender|ring-replay|admit-unaccepted|admit-known|admit-igas|admit-field|dup-unknown|incl-unseen|pool-field|pool-count|flush-partial|setup|ref|bal-ask|bal-funds|fin-hold|fin-fill|fin-shown|fin-floor|";
 var rfxi_m_tx: [u8; 8] = " tx=";
 var rfxi_m_got: [u8; 8] = " got=";
 var rfxi_m_ref: [u8; 8] = " ref=";
@@ -1394,7 +1405,7 @@ var rfxi_o: u64;                // the writer's position in its buffer
 
 // a balance cell for each sender (admission's process reads the leader's
 // caches, xe_seam_node.tl's layout): ample, known from head hd (the
-// leader refreshes them at each step, as xin_lfill and xin_lref do from its
+// leader refreshes them at each step, as xin_lfill does on asks from its
 // state)
 @trusted("test driver: the leader's balance cells") fn rfxi_balances(hd: u64) -> u64 {
     let i = 0;
@@ -1450,6 +1461,210 @@ var rfxi_o: u64;                // the writer's position in its buffer
     rfxi_tab_off();
     rfxi_alphabet(RFXI_T0);
     rfxi_balances(1);
+    return 0;
+}
+
+// ---- f: finalized debits and balance asks -------------------------------------------------
+
+// account idx's balance cell as the leader's fill writes it (xe_seam_node.tl
+// xsn_bal_fill): known from head hd, balance (lo, hi), stamped st for shard j
+@trusted("test driver: the leader's balance cell") fn rfxi_fcell(idx: u64, hd: u64, lo: u64, hi: u64, st: u64, j: u64) -> u64 {
+    let c = xsn_balc(idx);
+    let s1 = load64(c);
+    store64(c, wadd(s1 | 1, 0));
+    store64(c + 8, wadd(hd, 1));
+    store64(c + 16, 0);
+    store64(c + 24, lo);
+    store64(c + 32, hi);
+    store64(c + 40, st);
+    store64(c + 48, wadd(j, 1));
+    store64(c, wadd(s1 | 1, 1));
+    return 0;
+}
+
+// admission's read of account idx's balance (sender at a): its high word
+// into rfxi_fhi, the low returned (2^64 - 1 when the cell is not known)
+var rfxi_fb16: [u8; 16];
+var rfxi_fhi: u64;
+@trusted("test driver: admission's balance read") fn rfxi_fget(a: u64, idx: u64) -> u64 {
+    xsn_unk = 0;
+    let b = bufaddr(rfxi_fb16);
+    let rc = xsn_bal_get(a, idx, b);
+    rfxi_fhi = load64(b + 8);
+    if rc != 0 || xsn_unk != 0 {
+        return 18446744073709551615;
+    }
+    return load64(b);
+}
+
+// 1 when admission asked for account idx's cell since its ask table's
+// entry was cleared (xe_seam_node.tl xsn_ask's key and slot)
+@trusted("test driver: admission's ask table") fn rfxi_fasked(idx: u64, clear: u64) -> u64 {
+    let key = XsnRk.Bal | (idx << 8);
+    let h = wmul(key, 0x9E3779B97F4A7C15) >> 54;
+    if h >= XSN_RQN {
+        return 0;
+    }
+    if clear == 1 {
+        xsn_rqk[h] = 0;
+        return 0;
+    }
+    if xsn_rqk[h] == wadd(key, 1) {
+        return 1;
+    }
+    return 0;
+}
+
+@trusted("test driver") fn rfxi_finbal() -> u64 {
+    rfxi_reset();
+    rfxi_step(0);
+    rfxi_step(1);
+    rfxi_step(2);
+    let a = bufaddr(rfxi_rsnd);
+    let si = xai_find(a);
+    if si >= XAD_NOIX || si >= xsn_baln {
+        rfxi_fail(20, 0, si, 0);
+        return 1;
+    }
+    let big = 1099511627776;
+    // 1: the cell, filled before the head, known with 1 unit: template 0
+    // refused for its balance is parked, and the refusal asks for the
+    // cell again; the fill at the head shows funds that arrived meanwhile
+    // and the parked record is admitted
+    rfxi_fcell(si, wsub(rfxi_num, 1), 1, 0, xsa_nsent(0), 0);
+    rfxi_fasked(si, 1);
+    let n0 = xsn_n_ask;
+    let w0 = xsn_n_rfw;
+    rfxi_step(3);
+    rfxi_step(4);
+    rfxi_step(5);
+    // (the sender's later records parked behind it, in arrival order)
+    if rfxi_pool[0] == 1 || xin_wn == 0 || xsn_n_rfw != wadd(w0, 1) {
+        rfxi_fail(22, rfxi_pool[0], wsub(xsn_n_rfw, w0), xin_wn);
+    }
+    let wn0 = xin_wn;
+    if rfxi_fasked(si, 0) != 1 || xsn_n_ask == n0 {
+        rfxi_fail(22, 1, wsub(xsn_n_ask, n0), 1);
+    }
+    if load64(xsn_dlc(si) + 24) != wadd(xsn_hd, 1) || rfxi_fget(a, si) != 18446744073709551615 {
+        rfxi_fail(22, 2, load64(xsn_dlc(si) + 24), wadd(xsn_hd, 1));
+    }
+    rfxi_role(XIN_RAP, 3);
+    xin_wt = 0;
+    xin_wretry();
+    if xin_wn != wn0 {
+        // no fill yet: they wait
+        rfxi_fail(22, 3, xin_wn, wn0);
+    }
+    rfxi_fcell(si, rfxi_num, 0, big, xsa_nsent(0), 0);
+    let ad0 = xin_n_adm;
+    xin_wt = 0;
+    xin_wretry();
+    let na = wsub(xin_n_adm, ad0);
+    if xin_wn != 0 || na == 0 || na > 16 || load64(xsn_dlc(si) + 24) != 0 {
+        rfxi_fail(22, 4, xin_wn, 0);
+    } else {
+        // the refs admitted off the parked table given back (the model
+        // took them as today's path's)
+        let rb = bufaddr(rfxi_refs);
+        let i = 0;
+        while i < na && i < 16 fuel 16 {
+            xe_st32(mem_sl(rb, 64, 4 * i, 4), xe_ld32(bufaddr(xin_fb) + 4 * i) & XAD_PMK);
+            i = i + 1;
+        }
+        xe_adm_fin(mem_sl(rb, 64, 0, 4 * na), na);
+    }
+    // 1b: refused on a cell filled at the head: the refusal stands
+    rfxi_fcell(si, rfxi_num, 1, 0, xsa_nsent(0), 0);
+    rfxi_step(7);
+    rfxi_step(6);
+    rfxi_step(2);
+    rfxi_fcell(si, rfxi_num, 1, 0, xsa_nsent(0), 0);
+    rfxi_alphabet(rfxi_ts);
+    w0 = xsn_n_rfw;
+    rfxi_step(3);
+    rfxi_step(4);
+    rfxi_step(5);
+    if rfxi_pool[0] == 1 || xin_wn != 0 || xsn_n_rfw != w0 {
+        rfxi_fail(22, 5, xin_wn, 0);
+    }
+    // 2: funds arrived meanwhile: the leader's answer to that ask shows
+    // them, and the sender's next transaction is admitted
+    rfxi_step(7);
+    rfxi_step(6);
+    rfxi_step(2);
+    rfxi_fcell(si, rfxi_num, 0, big, xsa_nsent(0), 0);
+    rfxi_alphabet(rfxi_ts);
+    rfxi_step(3);
+    rfxi_step(4);
+    rfxi_step(5);
+    if rfxi_pool[0] != 1 {
+        rfxi_fail(23, 0, rfxi_pool[0], 1);
+        return 1;
+    }
+    // 3: its block finalized: the leader's fin ring word (xsa_flush1),
+    // admission's xin_fins frees the ref and holds its debit against the
+    // cell, which the leader did not read again
+    let ref = rfxi_ref[0];
+    let dl = xe_adm_rdebit(ref);
+    let dh = xad_hi;
+    if dl == 0 && dh == 0 {
+        rfxi_fail(24, 0, 0, 1);
+    }
+    let q = xsn_fk;
+    rfxi_role(XIN_RA, 1);
+    xsa_tb[0] = ref | XIN_FINC;
+    xsa_flush1(0, 1);
+    rfxi_role(XIN_RAP, 3);
+    xin_fins();
+    rfxi_seen[0] = rfxi_rvb[0];
+    rfxi_pool[0] = 0;
+    let wl = wsub(0, dl);
+    let wh = wsub(big, dh);
+    if dl != 0 {
+        wh = wsub(wh, 1);
+    }
+    let d = xsn_dlc(si);
+    if load64(d) != dl || load64(d + 8) != dh || load64(d + 16) != wadd(q, 1) || xsn_fk != wadd(q, 1) {
+        rfxi_fail(24, 0, load64(d), dl);
+    }
+    if rfxi_fget(a, si) != wl || rfxi_fhi != wh {
+        rfxi_fail(24, 0, rfxi_fhi, wh);
+    }
+    // 4: a fill stamped before the word (or another shard's) keeps the
+    // hold; one stamped at the leader's count shows the block, and more
+    // funds: the hold dropped
+    rfxi_fcell(si, rfxi_num, 0, big, q, 0);
+    if rfxi_fget(a, si) != wl || rfxi_fhi != wh {
+        rfxi_fail(25, 0, rfxi_fhi, wh);
+    }
+    rfxi_fcell(si, rfxi_num, 0, big, xsa_nsent(0), 1);
+    if rfxi_fget(a, si) != wl || rfxi_fhi != wh {
+        rfxi_fail(25, 1, rfxi_fhi, wh);
+    }
+    if xsa_nsent(0) != wadd(q, 1) {
+        rfxi_fail(25, 2, xsa_nsent(0), wadd(q, 1));
+    }
+    rfxi_fcell(si, rfxi_num, 5, big, xsa_nsent(0), 0);
+    if rfxi_fget(a, si) != 5 || rfxi_fhi != big || load64(d + 16) != 0 {
+        rfxi_fail(25, 3, rfxi_fget(a, si), 5);
+    }
+    // 5: a word the cell already shows (stamped past it): nothing held
+    let c0 = xsn_n_fcov;
+    xsn_fin(si, wsub(xsa_nsent(0), 1), 7, 0);
+    if xsn_n_fcov == c0 || load64(d + 16) != 0 || rfxi_fget(a, si) != 5 {
+        rfxi_fail(26, 0, load64(d), 0);
+    }
+    // 6: held debits past the balance: 0, never a wrap
+    xsn_fin(si, xsa_nsent(0), 6, big);
+    if rfxi_fget(a, si) != 0 || rfxi_fhi != 0 {
+        rfxi_fail(27, 0, rfxi_fhi, 0);
+    }
+    rfxi_fcell(si, rfxi_num, 0, big, wadd(xsa_nsent(0), 1), 0);
+    if rfxi_fget(a, si) != 0 || rfxi_fhi != big {
+        rfxi_fail(27, 1, rfxi_fhi, big);
+    }
+    rfxi_nchk = wadd(rfxi_nchk, 12);
     return 0;
 }
 
@@ -1599,6 +1814,8 @@ var rfxi_o: u64;                // the writer's position in its buffer
         rfxi_dump();
     } else if rfxi_mode == 'x' {
         rfxi_exhaustive(a);
+    } else if rfxi_mode == 'f' {
+        rfxi_finbal();
     } else if rfxi_mode == 'b' {
         rfxi_blocks(a);
     } else if rfxi_mode == 'r' {

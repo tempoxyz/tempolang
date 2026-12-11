@@ -662,6 +662,11 @@ var xsn_n_ask: u64;            // admission: asks sent, dropped (ring full)
 var xsn_n_askd: u64;
 var xsn_n_fill: u64;           // the leader: cells filled on asks, refreshed at finalization, tokens read
 var xsn_n_ref: u64;
+var xsn_dl0: u64;              // admission: its accounts' finalized debits its cells may not show yet (xsn_dlc)
+var xsn_fk: u64;               // admission: fin ring words taken so far (xe_in.tl xin_fins)
+var xsn_n_fdeb: u64;           // admission: finalized debits held against a cell, ones a cell already showed
+var xsn_n_rfw: u64;            // admission: balance refusals parked for a fill at the head (xsn_refused)
+var xsn_n_fcov: u64;
 var xsn_n_tok: u64;
 var xsn_n_put: u64;            // this process's key table cells put, taken back
 var xsn_n_del: u64;
@@ -693,6 +698,9 @@ var xsn_mapped: u64;
     xsn_bal0 = xo_map(64 * xsn_baln, XO_POP);
     xsn_new0 = xo_map(XSN_NBB, XO_POP);
     xsn_tok0 = xo_map(XSN_TOKB, XO_POP);
+    // admission's finalized debits (xsn_dlc): private, so each of its
+    // processes holds its own after the forks; untouched pages cost nothing
+    xsn_dl0 = xo_map(32 * xsn_baln, XO_PRIV);
     xsn_rq = rq;
     return 0;
 }
@@ -825,6 +833,138 @@ fn xsn_ap_on() -> u64 {
         rt_fatal(97);
     }
     return xsn_bal0 + idx * 64;
+}
+
+// Admission: account idx's finalized debits its balance cell may not
+// show yet, 32 bytes: lo @0, hi @8, the fin ring index + 1 of the last
+// one @16 (0: none held); the fill head + 1 a refusal waits for @24
+// (xsn_refused; 0: none).
+// Every caller checks xsn_dl0 != 0 and idx < xsn_baln first; one that
+// did not gets xsn_dlz, 32 bytes nothing reads as an account's.
+var xsn_dlz: [u8; 32];
+@span(return, 32) fn xsn_dlc(idx: u64) -> u64 {
+    if xsn_dl0 == 0 || idx >= xsn_baln {
+        return bufaddr(xsn_dlz);
+    }
+    return xsn_dl0 + idx * 32;
+}
+
+// Admission: the fill stamp of account idx's cell c (64 bytes) read as s1
+// was: how many of this shard's fin ring words the leader had sent when it
+// read the state the cell holds (@40, its shard + 1 @48); 0 for another
+// shard's, or a cell torn since.
+@span(c, 64) fn xsn_bstamp(c: u64, s1: u64) -> u64 {
+    let st = load64(c + 40);
+    let sj = load64(c + 48);
+    if load64(c) != s1 || sj != wadd(xsn_shard, 1) {
+        return 0;
+    }
+    return st;
+}
+
+// Admission (xe_in.tl xin_fins): its q-th fin ring word (from 0) finalized
+// a transaction of account idx whose debit (lo, hi) admission's pool held
+// and now frees. The leader no longer reads the sender again before it
+// sends the word back, so the cell may still show the balance from before
+// the block: the debit is held against the cell (xsn_bal_get takes it off
+// the balance) until a fill stamped past q shows it. A cell stamped past q
+// already shows it: nothing held.
+fn xsn_fin(idx: u64, q: u64, lo: u64, hi: u64) -> u64 {
+    if xsn_ap != 1 || xsn_dl0 == 0 || idx >= xsn_baln {
+        return 0;
+    }
+    let c = xsn_balc(idx);
+    let s1 = load64(c);
+    let st = 0;
+    if (s1 & 1) == 0 {
+        st = xsn_bstamp(c, s1);
+    }
+    let d = xsn_dlc(idx);
+    let m = load64(d + 16);
+    if m != 0 && st >= m {
+        // the cell shows every debit held: none left
+        store64(d, 0);
+        store64(d + 8, 0);
+        store64(d + 16, 0);
+    }
+    if st > q {
+        xsn_n_fcov = wadd(xsn_n_fcov, 1);
+        return 0;
+    }
+    let l = load64(d);
+    let nl = wadd(l, lo);
+    let nh = wadd(load64(d + 8), hi);
+    if nl < l {
+        nh = wadd(nh, 1);
+    }
+    store64(d, nl);
+    store64(d + 8, nh);
+    store64(d + 16, wadd(q, 1));
+    xsn_n_fdeb = wadd(xsn_n_fdeb, 1);
+    return 1;
+}
+
+// Admission: account idx's held debits (xsn_fin) off the balance at out
+// (16 bytes, at least 0), for a cell stamped st; held debits a cell
+// stamped at or past the last of them shows are dropped.
+unitless xsn_fin_off "a store into out: its result is a status (0), not an offset";
+@span(out, 16) fn xsn_fin_off(idx: u64, st: u64, out: u64) -> u64 {
+    if xsn_dl0 == 0 || idx >= xsn_baln {
+        return 0;
+    }
+    let d = xsn_dlc(idx);
+    let m = load64(d + 16);
+    if m == 0 {
+        return 0;
+    }
+    if st >= m {
+        store64(d, 0);
+        store64(d + 8, 0);
+        store64(d + 16, 0);
+        return 0;
+    }
+    let dl = load64(d);
+    let dh = load64(d + 8);
+    let bl = load64(out);
+    let bh = load64(out + 8);
+    if bh < dh || (bh == dh && bl < dl) {
+        store64(out, 0);
+        store64(out + 8, 0);
+        return 1;
+    }
+    let rh = wsub(bh, dh);
+    if bl < dl {
+        rh = wsub(rh, 1);
+    }
+    store64(out, wsub(bl, dl));
+    store64(out + 8, rh);
+    return 1;
+}
+
+// Admission: record x refused for its balance (XadRej.Bal). A cell
+// filled before the head admission checks against may miss funds its
+// sender received since (the leader fills a cell only when asked): the
+// cell is asked for again (at most every XSN_RQMS) and taken as not known
+// until a fill at that head or later (@24 of xsn_dlc: the fill head + 1 it
+// waits for), and 1: the caller parks x and decides it again once that
+// fill is in (xe_in.tl xin_wretry). 0: the refusal stands (a cell filled
+// at the head already, or none to ask for).
+@span(x, XR_SZ) fn xsn_refused(x: u64) -> u64 {
+    if xsn_ap != 1 || ((xr_flags(x) >> 8) & 255) != XadRej.Bal || xsn_dl0 == 0 {
+        return 0;
+    }
+    let si = xai_find(x + XR_SENDER);
+    if si >= XAD_NOIX || si >= xsn_baln {
+        return 0;
+    }
+    let c = xsn_balc(si);
+    if load64(c + 8) > xsn_hd {
+        return 0;
+    }
+    store64(xsn_dlc(si) + 24, wadd(xsn_hd, 1));
+    xsn_n_rfw = wadd(xsn_n_rfw, 1);
+    xsn_ask(XsnRk.Bal, si, x + XR_SENDER);
+    return 1;
 }
 
 @span(return, XSN_TOKB) fn xsn_tokp() -> u64 {
@@ -1093,14 +1233,36 @@ var xsn_newz: [u8; 64];
     let rc = load64(c + 16);
     let lo = load64(c + 24);
     let hi = load64(c + 32);
+    let st = load64(c + 40);
+    let sj = load64(c + 48);
+    let wh = 0;
+    if xsn_dl0 != 0 {
+        wh = load64(xsn_dlc(idx) + 24);
+        if wh != 0 && hd >= wh {
+            store64(xsn_dlc(idx) + 24, 0);
+            wh = 0;
+        }
+    }
+    if wh != 0 {
+        // refused for its balance on a cell from before the head
+        // (xsn_refused): not known until the fill it asked for
+        xsn_ask(XsnRk.Bal, idx, a);
+        xsn_unk = 1;
+        return XadRej.Acct;
+    }
     if s1 != 0 && (s1 & 1) == 0 && load64(c) == s1 && hd != 0 && wadd(hd, XSN_BAGE) > xsn_hd {
         store64(out, lo);
         store64(out + 8, hi);
+        if sj != wadd(xsn_shard, 1) {
+            st = 0;
+        }
+        xsn_fin_off(idx, st, out);
         return rc & 255;
     }
     xsn_ask(XsnRk.Bal, idx, a);
     let nr = xsn_new_get(a, out);
     if nr < 256 {
+        xsn_fin_off(idx, 0, out);
         return nr;
     }
     xsn_unk = 1;
@@ -1108,14 +1270,18 @@ var xsn_newz: [u8; 64];
 }
 
 // The leader: account idx's cell from the state (xsn_bal_read of a) at
-// head number hd. ref: 1 a refresh at finalization, 0 an ask. bk: a's
-// balances slot when the caller holds it (xe_idx.tl XA_BKEY), else 0.
-@span(a, 20) fn xsn_bal_fill(idx: u64, a: u64, hd: u64, ref: u64, bk: u64) -> u64 {
+// head number hd, on an ask of admission shard j's, stamped with st: how
+// many fin ring words the leader has sent that shard so far (xe_src_adm.tl
+// xsa_nsent). Every one of them went out after its block was in the state
+// this reads (xsa_flush runs once the block is), so the cell shows each
+// one's debit; admission holds the debits of later words against the cell
+// (xsn_fin) until a fill stamped past them.
+@span(a, 20) fn xsn_bal_fill(idx: u64, a: u64, hd: u64, st: u64, j: u64) -> u64 {
     if xsn_bal0 == 0 || idx >= xsn_baln {
         return 0;
     }
     let b = bufaddr(xsn_fb);
-    let rc = xsn_bal_read_k(a, bk, b) & 255;
+    let rc = xsn_bal_read_k(a, 0, b) & 255;
     let c = xsn_balc(idx);
     let s = load64(c);
     store64(c, wadd(s | 1, 0));
@@ -1123,12 +1289,10 @@ var xsn_newz: [u8; 64];
     store64(c + 16, rc);
     store64(c + 24, load64(b));
     store64(c + 32, load64(b + 8));
+    store64(c + 40, st);
+    store64(c + 48, wadd(j, 1));
     store64(c, wadd(s | 1, 1));
-    if ref == 1 {
-        xsn_n_ref = wadd(xsn_n_ref, 1);
-    } else {
-        xsn_n_fill = wadd(xsn_n_fill, 1);
-    }
+    xsn_n_fill = wadd(xsn_n_fill, 1);
     return 0;
 }
 
