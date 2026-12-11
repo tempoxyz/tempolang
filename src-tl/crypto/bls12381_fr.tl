@@ -443,12 +443,48 @@ fn th_bits(k: u64, pos: u64, c: u64) -> u64 {
     return v;
 }
 
+// g1_msm_pub's few-point case (n < TH_STRAUS, a threshold recovery's t
+// partials): Straus, one doubling chain shared by the points and P_i added
+// where bit b of k_i is set, 255 doublings and about 128 n additions.
+// Pippenger's 2-bit windows (its c for n < 12) add 896 more for their
+// buckets (128 windows of 3 bucket sums, 3 running sums and the window's
+// add): 1,280 group operations for one partial against ~383 here.
+const TH_STRAUS = 12;
+@slots(fe, d)
+@pre(d < BFP_NS3 && n < TH_STRAUS)
+fn g1_msm_straus(d: u64, n: u64) -> u64 {
+    let acc = TH_MSMT;
+    let i = 0;
+    while i < n fuel 12 {
+        ct_g1_from_affine(TH_BKT + 3 * i, TH_SIG + 2 * i);
+        i = i + 1;
+    }
+    ct_g1_set_inf(acc);
+    let b = 255;
+    while b > 0 fuel 255 {
+        b = b - 1;
+        ct_g1_dbl(acc, acc);
+        let j = 0;
+        while j < n fuel 12 {
+            if fp_raw_bit(TH_PRE + j, b) == 1 {
+                ct_g1_add(acc, acc, TH_BKT + 3 * j);
+            }
+            j = j + 1;
+        }
+    }
+    ct_g1_copy(d, acc);
+    return 0;
+}
+
 // d = sum_i k_i P_i (projective) for public affine P_i at TH_SIG + 2 i and
 // public raw scalars k_i < 2^255 at TH_PRE + i (Pippenger: c-bit windows,
 // 2^c - 1 buckets, running-sum bucket reduction).
 @slots(fe, d)
 @pre(d < BFP_NS3 && n <= TH_MAX)
 fn g1_msm_pub(d: u64, n: u64) -> u64 {
+    if n < TH_STRAUS {
+        return g1_msm_straus(d, n);
+    }
     // c minimizing ceil(255 / c) (n + 2^(c+1)) for n <= TH_MAX.
     // w = ceil(255 / c) windows, set with c so the prover sees w <= 128.
     let c = 5;
@@ -512,6 +548,11 @@ fn g1_msm_pub(d: u64, n: u64) -> u64 {
 fn threshold_recover(d: u64, n: u64) -> u64 {
     if th_lagrange0(n) == 0 {
         return 0;
+    }
+    if n == 1 {
+        // one partial (threshold 1): its coefficient at 0 is x / x = 1
+        ct_g1_from_affine(d, TH_SIG);
+        return 1;
     }
     let i = 0;
     while i < n fuel 256 {
