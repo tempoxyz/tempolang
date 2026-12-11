@@ -88,6 +88,7 @@ var xgg_kc1: [u8; 8] = "cf_s";
 var xgg_kc2: [u8; 8] = "cf_r";
 var xgg_kc3: [u8; 8] = "cf_a";
 var xgg_ksrw: [u8; 8] = "sr_w";
+var xgg_kbh: [u8; 8] = "bh";
 var xgg_krq: [u8; 8] = "rrh_q";
 var xgg_krc: [u8; 8] = "rrh_c";
 var xgg_kr2: [u8; 8] = "rrh_2";
@@ -627,6 +628,10 @@ fn xpv_init() -> u64 {
     // TL_XE_SRD: the last seal's wait for its deferred state root (us)
     if xpp_srd == XppSrd.On {
         vg_kv(bufaddr(xgg_ksrw), 8, xpp_l_srw);
+    }
+    // TL_XE_BLKH: blocks sealed around the helper's list, once there are some
+    if xpp_n_bh != 0 {
+        vg_kv(bufaddr(xgg_kbh), 8, xpp_n_bh);
     }
     // transactions over their source's cell (xe_src.tl's big store): the
     // raws stored so far, and any never proposable (an alert: 0 unless

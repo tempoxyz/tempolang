@@ -219,6 +219,9 @@ var x4_n_rs: u64;
 // The last sealed block's first byte (xe_pipe.tl xpp_len bytes): in x4_bb
 // when x4_rs_block wrote it, else xpp_buf.
 @span(return, XPP_CAP) fn x4_bkp() -> u64 {
+    if xsl_bz == XslBz.Held && xsl_bs <= XSL_BODY && xsl_bb != 0 {
+        return mem_sl(xsl_bbm(), XSL_BB, xsl_bs, XPP_CAP);   // TL_XE_BLKH's (xe_pipe.tl xpp_bh_block)
+    }
     if x4_bz != 0 && x4_bs <= X4_BODY {
         return mem_sl(x4_bbm(), X4_BB, x4_bs, XPP_CAP);
     }

@@ -882,24 +882,11 @@ fn sf_seal_pf(j: u64, jn: u64) -> u64 {
     return 0;
 }
 
-@refines(rs_ovl_seal, rk_check_all) @span(d32, 32) fn ovl_seal(d32: u64) -> u64 {
+// ovl_seal's walk: each journal entry's record taken once (the capture
+// set), the changed ones kept from sf_pn on: the first record's index
+// (the caller's rs).
+fn sf_walk() -> u64 {
     sf_init();
-    if sf_open == SfOpen.Closed || st_in_block == StBlock.Between || sf_find(d32) != SF_NONE {
-        return IfRes.Invalid;
-    }
-    let slot = 0;
-    while slot < SF_OV_MAX && sf_ov_live[slot] == 1 fuel SF_OV_MAX {
-        slot = slot + 1;
-    }
-    if slot == SF_OV_MAX {
-        return IfRes.Invalid;
-    }
-    // the tries hold the block's post-state when its root was the last
-    // thing computed (see sf_tpos)
-    let tok = 0;
-    if st_root_ok == RootCache.Fresh && st_dan == 0 && st_dsn == 0 {
-        tok = 1;
-    }
     let jn = st_jn;
     sf_set_epoch(jn);
     let rs = sf_pn;
@@ -963,6 +950,93 @@ fn sf_seal_pf(j: u64, jn: u64) -> u64 {
     }
     if wadd(sf_pn, 1) > sf_pnmax {
         sf_pnmax = wadd(sf_pn, 1);   // the loop's last scratch record
+    }
+    return rs;
+}
+
+// ovl_seal's walk ahead of the digest it is filed under (xe/xe_pipe.tl
+// xe_seal_block, while r3 and the seal's helper finish the block's roots):
+// its records kept from sf_pre_rs, taken by the next ovl_seal of this
+// block (the journal and the capture set's epoch unchanged since), or
+// dropped (ovl_seal_drop): 1 when it walked. The capture set's buffer
+// before it (sf_set_b, sf_set_c, sf_set_m) is kept, so a dropped walk
+// leaves the last seal's set as it was.
+machine SfPre {
+    Off, Walked = 1;
+    * -> Off;
+    * -> Walked;
+}
+var sf_pre: SfPre;
+var sf_pre_rs: u64;
+var sf_pre_jn: u64;
+var sf_pre_ep: u64;
+var sf_pre_b: u64;
+var sf_pre_c: u64;
+@range(SF_SET - 1) var sf_pre_m: u64;
+fn ovl_seal_pre() -> u64 {
+    sf_init();
+    ovl_seal_drop();
+    if sf_open == SfOpen.Closed || st_in_block == StBlock.Between {
+        return 0;
+    }
+    let slot = 0;
+    while slot < SF_OV_MAX && sf_ov_live[slot] == 1 fuel SF_OV_MAX {
+        slot = slot + 1;
+    }
+    if slot == SF_OV_MAX {
+        return 0;
+    }
+    sf_pre_b = sf_set_b;
+    sf_pre_c = sf_set_c;
+    sf_pre_m = sf_set_m;
+    sf_pre_rs = sf_walk();
+    sf_pre_jn = st_jn;
+    sf_pre_ep = sf_epoch;
+    sf_pre = SfPre.Walked;
+    return 1;
+}
+
+// ovl_seal_pre's records dropped (none: nothing): the pool back to them,
+// the capture set back to its buffer before.
+fn ovl_seal_drop() -> u64 {
+    if sf_pre == SfPre.Walked {
+        sf_pn = sf_pre_rs;
+        sf_set_b = sf_pre_b;
+        sf_set_c = sf_pre_c;
+        sf_set_m = sf_pre_m;
+        sf_pre = SfPre.Off;
+    }
+    return 0;
+}
+
+@refines(rs_ovl_seal, rk_check_all) @span(d32, 32) fn ovl_seal(d32: u64) -> u64 {
+    sf_init();
+    if sf_open == SfOpen.Closed || st_in_block == StBlock.Between || sf_find(d32) != SF_NONE {
+        ovl_seal_drop();
+        return IfRes.Invalid;
+    }
+    let slot = 0;
+    while slot < SF_OV_MAX && sf_ov_live[slot] == 1 fuel SF_OV_MAX {
+        slot = slot + 1;
+    }
+    if slot == SF_OV_MAX {
+        ovl_seal_drop();
+        return IfRes.Invalid;
+    }
+    // the tries hold the block's post-state when its root was the last
+    // thing computed (see sf_tpos)
+    let tok = 0;
+    if st_root_ok == RootCache.Fresh && st_dan == 0 && st_dsn == 0 {
+        tok = 1;
+    }
+    // the walk ovl_seal_pre took ahead, else this one
+    let rs = 0;
+    if sf_pre == SfPre.Walked && sf_pre_jn == st_jn && sf_pre_ep == sf_epoch {
+        rs = sf_pre_rs;
+        sf_pre = SfPre.Off;
+    } else {
+        ovl_seal_drop();
+        rs = sf_walk();
     }
     if tsf_seal() == 1 && sf_pn > rs {
         sf_pn = sf_pn - 1;

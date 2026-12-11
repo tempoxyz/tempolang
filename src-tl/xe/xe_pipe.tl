@@ -147,6 +147,15 @@ var xpp_n_th: u64;                   // blocks the helper rooted
 var xpp_n_thl: u64;                  // blocks L rooted with the helper on
 var xpp_th_m1: [u8; 80] = "xe: TL_XE_TXRH=2: the helper's transactions root differs at block ";
 var xpp_th_m2: [u8; 80] = "xe: TL_XE_TXRH: the raw bytes are not shared: the root stays on L";
+var xpp_th_tq: u64;                  // the post whose root the last xpp_txroot took (0: L's own)
+// TL_XE_BLKH (read once, at xpp_th_start, with the transactions root on
+// the helper; default 1): the helper writes the block's transactions list
+// too (xe_seal.tl xsl_blist), and a seal that took its root takes the list
+// (xpp_bh_ok), with the state and receipts roots first, and writes only
+// the header in front of it (xpp_bh_block): the raws' copy (xpp_block's
+// two passes over them) leaves L. 0: xpp_block on L.
+var xpp_k_blkh: [u8; 16] = "TL_XE_BLKH=";
+var xpp_n_bh: u64;                   // blocks sealed around the helper's list
 
 // TL_XE_SEALH (read once, at xpp_th_start, with TL_XE_TXRH): both of the
 // seal's tries on xe_seal.tl's helper. 0: as TL_XE_TXRH says. 1 (the
@@ -689,6 +698,71 @@ fn xpp_item_pf(k: u64, n: u64, w: u64) -> u64 {
     return xpp_p;
 }
 
+// TL_XE_BLKH: 1 when the helper's list in xsl_bb is this block's: the post
+// whose root xpp_txroot took (its refs this block's n, xpp_th_take), and
+// the helper's list answer that post's.
+fn xpp_bh_ok(n: u64) -> u64 {
+    if xpp_th_tq == 0 || xsl_sh == 0 || xsl_bb == 0 || n == 0 || n != xpp_th_n {
+        return 0;
+    }
+    let sh = xsl_shp();
+    if load64(sh + XSL_S_DONE) != xpp_th_tq || load64(sh + XSL_S_BOK) != xpp_th_tq {
+        return 0;
+    }
+    if load64(sh + XSL_S_BT) > XPP_CAP {
+        return 0;
+    }
+    return 1;
+}
+
+// TL_XE_BLKH: the block (xpp_block's layout) around the helper's list in
+// xsl_bb: the header written at 9 of xpp_buf as xpp_block writes it, then
+// the block's list header and the header copied in front of the list's
+// header, and the ommers' and withdrawals' empty lists after it (as
+// xe_x4.tl x4_rs_block around Z's). Its length with x4_bkp, xpp_hoff and
+// xpp_hlen set, else 0 (nothing set: the caller builds it on L).
+@after(pr_fee_own) @span(sr, 32, txr, 32, rr, 32, bl, 256) fn xpp_bh_block(ts_ms: Millis, view: View, sr: u64, txr: u64, rr: u64, bl: u64, gas: Gas) -> u64 {
+    let t = load64(xsl_shp() + XSL_S_BT);
+    if xpp_buf == 0 || t > XPP_CAP || xsl_bb == 0 {
+        return 0;
+    }
+    let lh = xpp_hlen_of(t);
+    xpp_sp = 0;
+    xpp_p = 9;
+    xpp_header(ts_ms, view, sr, txr, rr, bl, gas);
+    let hl = wsub(xpp_p, 9);
+    if hl > XSL_BODY || hl > XPP_CAP - 9 || lh > 9 {
+        return 0;
+    }
+    let pay = wadd(wadd(hl, lh), wadd(t, 2));
+    let bh = xpp_hlen_of(pay);
+    let front = wadd(wadd(bh, hl), lh);
+    if bh > 9 || front > XSL_BODY || pay > XPP_CAP - 9 || wadd(bh, pay) > PR_CAP {
+        return 0;
+    }
+    // (bh <= 9: a forward copy, as xpp_block's)
+    mem_copy(xpp_buf + bh, xpp_buf + 9, hl);
+    xpp_p = 0;
+    xpp_hdr(0xc0, pay);
+    xpp_p = wadd(bh, hl);
+    xpp_hdr(0xc0, t);
+    let s = wsub(XSL_BODY, front);
+    mem_copy(mem_sl(xsl_bbm(), XSL_BB, s, front), xpp_buf, front);
+    // the ommers' and withdrawals' empty lists after the items
+    let e = wadd(XSL_BODY, t);
+    let ep = mem_sl(xsl_bbm(), XSL_BB, e, 2);
+    store8(ep, 0xc0);
+    store8(ep + 1, 0xc0);
+    xsl_bs = s;
+    xsl_bz = XslBz.Held;
+    xpp_hoff = bh;
+    xpp_hlen = hl;
+    xpp_len = wadd(bh, pay);
+    xpp_p = xpp_len;
+    xpp_n_bh = wadd(xpp_n_bh, 1);
+    return xpp_len;
+}
+
 // ---- the session ----
 
 session XeBlock {
@@ -1161,6 +1235,7 @@ fn xpp_txroot() -> u64 {
     let n = xpp_n;
     let q = xpp_th_q;
     xpp_th_q = 0;
+    xpp_th_tq = 0;
     xpp_l_thw = 0;
     if n == 0 {
         mem_copy(bufaddr(xpp_txr), bufaddr(xpp_eroot), 32);
@@ -1178,6 +1253,7 @@ fn xpp_txroot() -> u64 {
         }
         if h == 1 && xpp_th != XppTh.Check {
             mem_copy(bufaddr(xpp_txr), bufaddr(xpp_thr), 32);
+            xpp_th_tq = q;
             return 0;
         }
         if xsl_ready == XslReady.Unset {
@@ -1273,6 +1349,10 @@ fn xpp_th_start() -> u64 {
     // the transactions alone there)
     if rh != 0 && imp_env(bufaddr(xpp_k_rrh2), 11, 1) != 0 && imp_env(bufaddr(xe_k1), 6, 0) != 4 {
         xsl_h2want = XslH2.Two;
+    }
+    xsl_bbwant = XslBbWant.Off;
+    if sh != 0 && imp_env(bufaddr(xpp_k_blkh), 11, 1) != 0 {
+        xsl_bbwant = XslBbWant.On;
     }
     x4_fork_skip(1);
     let e = xsl_start();
@@ -1526,7 +1606,33 @@ fn xpp_pooled(r: u64) -> u64 {
     return 1;
 }
 
+machine XeSkp {
+    Off, Held = 1;
+    * -> Off;
+    * -> Held;
+}
+var xe_skp: XeSkp;                   // Held while xe_seal_keep_pre's hashes wait for the digest
 @span(d32, 32) fn xe_seal_keep(d32: u64) -> u64 {
+    if xe_skp == XeSkp.Held {
+        xe_skp = XeSkp.Off;
+        mp_hx_close(d32, xpp_n);
+        vt_n_hxkeep = wadd(vt_n_hxkeep, 1);
+        return 0;
+    }
+    if xe_seal_keep_pre() == 1 {
+        xe_skp = XeSkp.Off;
+        mp_hx_close(d32, xpp_n);
+        vt_n_hxkeep = wadd(vt_n_hxkeep, 1);
+    }
+    return 0;
+}
+
+// xe_seal_keep's hashes copied ahead of the digest they are kept under
+// (the slot opened and filled, its close left to xe_seal_keep; a seal
+// that never keeps leaves the slot stale, as mp_hx_open found it): 1 when
+// copied (xe_skp Held), else 0.
+fn xe_seal_keep_pre() -> u64 {
+    xe_skp = XeSkp.Off;
     let mode = imp_env(bufaddr(pr_hx_k), 10, 1);
     let n = xpp_n;
     if mode == 0 || imp_b_defer == 1 || mp_on == MpWatch.Off || mp_h == 0 || n > PR_MAXTX || n > MP_HXN {
@@ -1553,9 +1659,8 @@ fn xpp_pooled(r: u64) -> u64 {
     if mode == 2 && n > 1 {
         mem_copy(mp_hxp(1), mp_hxp(0), 32);
     }
-    mp_hx_close(d32, n);
-    vt_n_hxkeep = wadd(vt_n_hxkeep, 1);
-    return 0;
+    xe_skp = XeSkp.Held;
+    return 1;
 }
 
 // node/voter.tl vt_fin_ovl, when the pool's kept hashes for this block are
@@ -1641,6 +1746,8 @@ fn xpv_take() -> u64 {
 @budget(stage=xe_seal, us_tx=1.5, ratchet=20, field=P.seal_us, per=P.t)
 @run @after(pr_fee_own) @grant(decode) @span(parent, 32, out, 32) fn xe_seal_block(b: XeExecuted, parent: u64, ts_ms: Millis, view: View, out: u64) -> XeSealed {
     let t0 = imp_now_us();
+    xe_skp = XeSkp.Off;
+    ovl_seal_drop();
     if xpv_armed == XpvArm.Armed && xpv_take() == 0 {
         // the parent's root did not compare: this block is never sealed
         vt_rewind();
@@ -1691,8 +1798,49 @@ fn xpv_take() -> u64 {
         return 0;
     }
     let len = 0;
+    xsl_bz = XslBz.Gone;
     if zs == 1 {
         len = x4_rs_block(ts_ms, view, bufaddr(xpp_sr), bufaddr(xpp_txr), bufaddr(xpp_rr), bufaddr(xpp_bl), xpp_gas);
+    }
+    // TL_XE_BLKH: the helper's list, with the state and receipts roots
+    // taken first (as the sealer's block, zs), so the header is written
+    // once with them
+    if len == 0 && zs == 0 && xpp_bh_ok(xpp_n) == 1 {
+        // with no block to write, the overlay's records first (node/
+        // state_full.tl ovl_seal_pre), while r3 and the helper finish
+        // the state and receipts roots; ovl_seal below files them under
+        // the digest, or they are dropped
+        if xpp_dirty == 0 && vt_self_check == 0 {
+            if ovl_on() == 1 {
+                ovl_seal_pre();
+            }
+            xe_seal_keep_pre();
+        }
+        if tk != 0 {
+            let ts1 = imp_now_us();
+            state_root_take(tk, bufaddr(xpp_sr));
+            xpp_l_srw = wsub(imp_now_us(), ts1);
+            tk = 0;
+        }
+        if rq != 0 {
+            te = xpp_rch_take(rq);
+            rq = 0;
+            if te != 0 {
+                ovl_seal_drop();
+                vt_rewind();
+                vt_propose_code = te;
+                xpp_l_seal = wsub(imp_now_us(), t0);
+                return 0;
+            }
+        }
+        if x4_pon == X4Pend.Held {
+            // TL_XE4_RDEF: the sealer's receipts root and bloom, taken
+            // before the header (no placeholders to write over)
+            x4_seal_take();
+            mem_copy(bufaddr(xpp_rr), imp_b_rroot_m(), 32);
+            mem_copy(bufaddr(xpp_bl), imp_bloom_m(), 256);
+        }
+        len = xpp_bh_block(ts_ms, view, bufaddr(xpp_sr), bufaddr(xpp_txr), bufaddr(xpp_rr), bufaddr(xpp_bl), xpp_gas);
     }
     if len == 0 {
         x4_bz = 0;
@@ -1756,6 +1904,8 @@ fn xpv_take() -> u64 {
         if s < VT_N && mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 1 {
             if vt_st[s] != VtSt.Valid && ovl_on() == 1 {
                 ovl_seal(out);
+            } else {
+                ovl_seal_drop();
             }
             // its receipts are the execution's, whose roots it seals
             if reached == 2 && imp_b_defer == 0 {
@@ -1783,6 +1933,7 @@ fn xpv_take() -> u64 {
         }
     }
     // verified as a peer's (pr_seal's slow path)
+    ovl_seal_drop();
     xpp_n_slow = wadd(xpp_n_slow, 1);
     vt_rewind();
     let de = vt_decode(bk, len);
