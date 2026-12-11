@@ -96,3 +96,20 @@ siblings 96-119 (irqbalance stopped). The node is pinned with taskset only
   blocks. A richer dataset (`BLOAT_BALANCE`) would allow longer runs.
 - Compare arms only within one run of `ab` on one box. Numbers from
   different boxes or days differ by up to ~1%.
+
+## What the chain allows: the expiring-nonce cap
+
+A bench tps is the node's, on a workload whose transactions expire 4 s
+after signing. The chain itself admits expiring-nonce transactions (TIP-1106,
+every tip20 preset's) at no more than 3,000,000 / W per second, where W is
+the longest validity window among the last 3,000,000 of them: the ring
+(TIP-1093, a consensus constant from T11) holds 3,000,000 hashes and
+refuses a transaction while the slot at its pointer holds one not yet
+expired (docs/ENGINE.md section 10). That is 300k tx/s at tip20's own 10 s,
+750k at 4 s, 1.5M at 2 s, and 10k for any mix once a single 300 s window is
+in the ring; transactions on 2D nonces do not use the ring. So quote a bench
+number above 300k only with its window, and never as the chain's
+throughput for 10 s clients: this recipe's ~344k (main 30dca0727) is above
+what tip20's default window allows on a real chain. Raising the cap takes
+a larger ring or a ring filed by expiry, each a hard fork (ENGINE.md's
+options table).

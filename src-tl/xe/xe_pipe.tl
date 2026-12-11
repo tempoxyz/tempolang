@@ -603,6 +603,31 @@ fn xpp_item_big(r: u64, n: u64) -> u64 {
     return xpp_str(raw, n);
 }
 
+// xpp_block's hint for its walk at k of n: the record of the ref
+// XPP_PFR ahead and the raw cell of the one XPP_PFW ahead (its first line
+// alone for the length pass, w 0; its first four, 256 bytes, for the copy,
+// w 1). The refs land at random in the source's slabs, so without it each
+// item waits on its misses in turn.
+const XPP_PFR = 16;
+const XPP_PFW = 8;
+fn xpp_item_pf(k: u64, n: u64, w: u64) -> u64 {
+    let j = wadd(k, XPP_PFR);
+    if j < n && j < PR_MAXTX {
+        prefetch(xe_src_rec(xe_ld32(mem_sl(bufaddr(xpp_refs), XPP_REFB, j * 4, 4))));
+    }
+    j = wadd(k, XPP_PFW);
+    if j < n && j < PR_MAXTX {
+        let c = xe_src_rawc(xe_ld32(mem_sl(bufaddr(xpp_refs), XPP_REFB, j * 4, 4)), 256);
+        prefetch(c);
+        if w == 1 {
+            prefetch(c + 64);
+            prefetch(c + 128);
+            prefetch(c + 192);
+        }
+    }
+    return 0;
+}
+
 // The block of the n refs in xpp_refs on the current parent record (the
 // state at the parent: node/propose.tl pr_at_parent), with these roots,
 // bloom and gas used, into xpp_buf: its length (xpp_len), the header item at
@@ -620,6 +645,7 @@ fn xpp_item_big(r: u64, n: u64) -> u64 {
     let t = 0;
     let k = xpp_bo;
     while k < n fuel PR_MAXTX {
+        xpp_item_pf(k, n, 0);
         t = wadd(t, xpp_item_len(xe_ld32(bufaddr(xpp_refs) + k * 4)));
         k = k + 1;
     }
@@ -646,6 +672,7 @@ fn xpp_item_big(r: u64, n: u64) -> u64 {
     xpp_hdr(0xc0, t);
     k = xpp_bo;
     while k < n fuel PR_MAXTX {
+        xpp_item_pf(k, n, 1);
         let rf = xe_ld32(bufaddr(xpp_refs) + k * 4);
         let bn = xpp_item(rf);
         if bn != 0 {

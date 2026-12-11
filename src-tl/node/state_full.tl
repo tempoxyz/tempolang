@@ -79,10 +79,12 @@ const SF_REC = 240;           // kind, rec, before (nonce, exists, balance 32, c
 const SF_SIDE = 112;          // one side of a record
 // ovl_seal prefetch distances: set/table probes SF_PFD entries ahead,
 // journal entries SF_PFJ ahead, and the record SF_PFR slots past
-// sf_pn (its 4 lines) so the record writes stop missing
-const SF_PFD = 16;
+// sf_pn (its 4 lines) so the record writes stop missing. 32 and 12
+// (from 16 and 6) at 32k transfers a block: the walk is ~50 ns an entry,
+// so 16 entries ahead left the set and table misses partly exposed
+const SF_PFD = 32;
 const SF_PFJ = 40;
-const SF_PFR = 6;
+const SF_PFR = 12;
 // record pool bytes (mmap, touched as used); 64 MiB in wasm's static
 // memory, and the capture sets 512Ki cells (2 * store/state.tl's
 // ST_J_CAP there): tl0c/parse.tl TL_WASM
