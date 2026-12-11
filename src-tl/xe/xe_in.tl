@@ -1664,6 +1664,15 @@ fn xin_fw_due() -> u64 {
     return 0;
 }
 
+// The records this worker staged and has not published yet (node/
+// rpc_fw.tl fw_xflush_due holds them for a fuller recovery batch).
+@total fn xin_staged() -> u64 {
+    if xin_role != XinRole.Worker {
+        return 0;
+    }
+    return xe_fe_count();
+}
+
 // 1 while this worker has records not answered (fw_loop's short wait).
 @insns(19)
 @total fn xin_busy() -> u64 {

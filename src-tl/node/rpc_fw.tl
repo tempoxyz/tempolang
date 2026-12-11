@@ -1726,6 +1726,33 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
     return 0;
 }
 
+// xe's staged records (xe_in.tl xin_fw_try) completed and published
+// (xin_fw_flush) when their batch fills the recovery's lanes: at least
+// FW_RQ_MIN, with no tail group of fewer than ECV_PAD lanes (crypto/
+// secp256k1.tl: those lanes run alone on the scalar code, ~27 us each),
+// else once the oldest waited rfr_rq_us (0: every loop), as fw_flush_due.
+// A loop takes only ~2-4 requests at 400k tx/s on 16 workers, so a batch
+// per loop ran mostly one or two signatures at a time on the scalar code.
+var fw_xq_t0: u64;           // when the oldest record now staged was staged (us + 1), 0: none
+@total fn fw_xflush_due() -> u64 {
+    if FW_XE == 1 {
+        let n = xin_staged();
+        if n == 0 {
+            fw_xq_t0 = 0;
+            return 0;
+        }
+        let now = fw_clock();
+        if fw_xq_t0 == 0 {
+            fw_xq_t0 = wadd(now, 1);
+        }
+        let r = n & 7;
+        if (n >= FW_RQ_MIN && (r == 0 || r >= 3)) || rfr_rq_us == 0 || wsub(now, wsub(fw_xq_t0, 1)) >= rfr_rq_us {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 // The ring position to post up to: every staged entry, or those before the
 // first one whose sender recovery is still queued.
 @total fn fw_post_to() -> u64 {
@@ -1745,6 +1772,9 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
         tmo = 1;
     }
     if FW_XE == 1 {
+        if xin_staged() > 0 {
+            tmo = 1;                             // a held batch (fw_xflush_due)
+        }
         if xin_fyb() == 1 && tmo > 2 {          // TL_XE_FYIELD's sleep first (xin_fyb)
             tmo = 2;
         }
@@ -1841,9 +1871,12 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
     // the staged entries' senders recovered in one batch, then posted
     fw_flush_due();
     if FW_XE == 1 {
-        if xin_fw_flush() > 0 && np_xfd != 0 {
-            store64(bufaddr(fw_xone), 1);
-            fw_xpost();
+        if fw_xflush_due() == 1 && xin_fw_flush() > 0 {
+            fw_xq_t0 = 0;
+            if np_xfd != 0 {
+                store64(bufaddr(fw_xone), 1);
+                fw_xpost();
+            }
         }
     }
     fw_pub(h, n);
