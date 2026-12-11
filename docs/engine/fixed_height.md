@@ -70,3 +70,52 @@ default off: it walks a block's records twice on the seal's and the verdict's pa
 148.0k). On n4 (1,000 senders, ~30k
 transactions a block) it is 100%: 5,505,645 of 5,505,645 transactions over 177 blocks. The pipelined build of that doc
 would re-execute everything under this load, so it stops there for n4; real traffic's rate is what TL_XE_CF=1 is for.
+
+
+## Followers finish from the stream (TL_BP_SK, TL_SVER yields; Dec 11 2026, main 972116b)
+
+Per-part timestamps showed where delivery went: a follower took the leader's stream parts in at about half the rate
+they left. A part's lag grew from ~4 ms (the first) to ~62 ms (the last of ~30) within a block, because the
+driver handles one message per loop turn and each turn also ran a full streamed-verify pass (TL_SVER_K = 512
+transactions, ~1.6 ms), so parts queued behind the peers' gossip batches. The final part, and the channel 3 copy,
+waited behind that queue whatever their size.
+
+Two changes, measured together:
+
+- **Messages first (drivers/sx_validator.tl, node/val_glue.tl vg_sv_idle).** A turn that handled a message (fewer
+  than VD_BURST in a row) sets np_hot, and the streamed verify skips its pass for that turn, the rule intake already
+  follows. The stream is read as it comes; its execution takes the turns with no message waiting.
+- **The block from the stream (TL_BP_SK, default 1).** The leader holds its final part until node_propose broadcasts
+  the sealed block, then sends it with the block's header and trailer bytes (net/bparts.tl BP_F_SK: flags
+  BP_F_FINAL | BP_F_SK, then length-prefixed header bytes and the bytes after the transaction list, as version 2's
+  final part carries them). A follower rebuilds the block from its stream records (vgb_bp_skbuild) and hands it to
+  node_block as a channel 3 block: vg_bp_blk compares it with the stream, vt_node_block checks the header against
+  the digest, the import checks every root. The channel 3 copy still goes to every peer and is a block the
+  follower already holds. A node without this change refuses a BP_F_SK final part as malformed and falls back to
+  the whole-block verify. The stats line adds "bp sk s/b/f" (final parts sent with the bytes, blocks rebuilt,
+  rebuilds refused).
+
+n4, 6 alternating pairs at 190k offered, n4's defaults (TL_XE=4), c7i.metal-48xl: every replay OK, all four
+validators finalized the same digest at every height they all reached (0 disagreements), every follower rebuilt
+its streams from the final part (e.g. 300 of 300, 0 refused):
+
+| | main (972116b) | messages first + TL_BP_SK |
+|---|---|---|
+| tx/s | 155.8, 153.4, 152.3, 152.2, 152.8, 154.8 (mean 153.6k) | 162.0, 159.1, 159.6, 159.9, 157.5, 156.8 (mean 159.1k) |
+| interval | 192.2 | 194.3 |
+| build | 79.0 | 77.0 |
+| send | 1.6 | 1.6 |
+| propagate | 36.2 | 10.9 |
+| queued (the stream's tail) | 26.3 | 54.2 |
+| verify (finish) | 18.6 | 21.4 |
+| rest (vote, certificate, cadence) | 14.0 | 17.0 |
+
+(critical path, mean ms per height, averaged over the 6 runs of each arm; the change's blocks are fuller, ~30.4k
+transactions against ~29.5k, so its interval is longer at a higher rate.) +3.6%, 6 of 6 pairs. On TL_XE=3 (main
+bb2c4e4) the same change measured 150.3k -> 155.2k, 6 of 6, propagate 30.4 -> 10.1 ms.
+
+The block now reaches the next leader ~20 ms sooner, but its verdict waits for the stream's execution to finish:
+the follower runs a chunk at ~3.2 us a transaction against the leader's ~1.95, on a consensus thread that also
+finalizes and takes in transactions, so propagate's saving moved into queued. The next lever is the follower's
+streamed execution itself: off the consensus thread, or as fast as the leader's.
+

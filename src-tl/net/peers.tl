@@ -152,6 +152,14 @@ var np_hsa: [u8; 320];
 
 var np_from: u64;
 var np_ch: u64;
+// The driver's turn (drivers/sx_validator.tl): 1 when it handled a message
+// and fewer than VD_BURST in a row, so node_idle's streamed verify
+// (node/val_glue.tl vg_sv_idle) yields to the next one; else 0.
+enum NpHot {
+    Off,
+    On,
+}
+var np_hot: NpHot;
 var np_epoch: Epoch;
 var np_msg: u64;
 var np_len: Len;

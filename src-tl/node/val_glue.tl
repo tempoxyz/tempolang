@@ -3212,6 +3212,13 @@ fn vg_bp_stats() -> u64 {
     na_enum(vg_n_bp_mism);
     na_eput(47);
     na_enum(vg_n_bp_drop);
+    // TL_BP_SK: final parts sent with the block's bytes, blocks rebuilt from streams, rebuilds refused
+    na_eputs(bufaddr(vg_m_bpsk), 16);
+    na_enum(vg_n_bp_sks);
+    na_eput(47);
+    na_enum(vg_n_bp_skb);
+    na_eput(47);
+    na_enum(vg_n_bp_skf);
     na_eputs(bufaddr(vg_m_bpa), 72);
     let r = 1;
     while r < BP_NR fuel BP_NR {
@@ -3243,6 +3250,7 @@ fn vgb_bp_start(epoch: Epoch, view: View) -> u64 {
     if vg_bp_son == VgBpSon.On {
         vg_bp_abort();
     }
+    vgb_bp_hold_out();               // TL_BP_SK: a held final part whose block was not broadcast
     if vg_bp_xn > BP_XMAX {
         return 0;
     }
@@ -3425,9 +3433,137 @@ fn vg_bp_emit(k0: u64, k1: u64) -> u64 {
     return 1;
 }
 
+// TL_BP_SK (default 1; read once): the final part is held at vg_bp_close
+// until node_propose broadcasts the sealed block (vg_bp_release), then goes
+// out with the block's header and trailer bytes (net/bparts.tl BP_F_SK),
+// so a tempolang follower rebuilds the block from its stream at the final
+// part (vgb_bp_skbuild) instead of waiting for the channel 3 copy, which
+// still goes to every peer. A held final part whose block is not
+// broadcast goes out as before once the next stream starts or an unsend
+// needs it. TL_BP_SK=0: the final part leaves at vg_bp_close, without them.
+enum VgBpSkm {
+    Unread,
+    Off,
+    On,
+}
+enum VgBpHold {
+    Off,
+    On,
+}
+var vg_k_bpsk: [u8; 16] = "TL_BP_SK=";
+var vg_m_bpsk: [u8; 16] = " bp sk s/b/f ";
+var vg_bp_skm: VgBpSkm;
+var vg_bp_hold: VgBpHold;
+var vga_bp_hd: [u8; 32];             // the held final part's digest
+var vg_n_bp_sks: u64;                // final parts sent with the block's bytes
+var vg_n_bp_skb: u64;                // blocks rebuilt from a stream (vgb_bp_skbuild)
+var vg_n_bp_skf: u64;                // and streams with the bytes that could not be
+
+fn vg_bp_skon() -> u64 {
+    if vg_bp_skm == VgBpSkm.Unread {
+        vg_bp_skm = VgBpSkm.Off;
+        if imp_env(bufaddr(vg_k_bpsk), 9, 1) != 0 {
+            vg_bp_skm = VgBpSkm.On;
+        }
+    }
+    if vg_bp_skm == VgBpSkm.On {
+        return 1;
+    }
+    return 0;
+}
+
+// The held final part sent as vgb_bp_flush sends it, with the block's
+// header bytes (bk at po, pn) and those after its list (at qo, qn) when pn > 0.
+// 1 sent.
+@span(bk, bn) fn vgb_bp_flush_held(bk: u64, bn: Len, po: u64, pn: u64, qo: u64, qn: u64) -> u64 {
+    vg_bp_hold = VgBpHold.Off;
+    let xn = vg_bp_xn;
+    if xn > BP_XMAX {
+        return 0;
+    }
+    let b = bufaddr(vga_bp_tx);
+    let n = bp_put_part(b, VG_BP_SCAP, vg_bp_so, BP_F_FINAL, vg_bp_sep, vg_bp_sv, vg_bp_si, bufaddr(vga_bp_env), bufaddr(vga_bp_sx), xn, vg_bp_sk, bufaddr(vga_bp_hd), vg_bp_stot);
+    if n == 0 || n > VG_BP_SCAP {
+        return 0;
+    }
+    let m = n;
+    if pn > 0 && po <= bn && pn <= bn - po && qo <= bn && qn <= bn - qo {
+        let n2 = bp_put_skel(b, VG_BP_SCAP, n, mem_sl(bk, bn, po, pn), pn, mem_sl(bk, bn, qo, qn), qn);
+        if n2 != 0 {
+            m = n2;
+            vg_n_bp_sks = wadd(vg_n_bp_sks, 1);
+        }
+    }
+    return vgb_bp_out(m);
+}
+
+// The part at vga_bp_tx (n bytes) to the gossip peers, the stream's next
+// part begun. 1 sent.
+@insns(126867593979)
+fn vgb_bp_out(n: u64) -> u64 {
+    if n == 0 || n > VG_BP_SCAP {
+        return 0;
+    }
+    let b = bufaddr(vga_bp_tx);
+    vg_gossip_send(mem_sl(b, VG_BP_SCAP, 0, n), n);
+    vg_n_bp_sent = wadd(vg_n_bp_sent, 1);
+    vg_n_bp_sbytes = wadd(vg_n_bp_sbytes, n);
+    vg_bp_si = wadd(vg_bp_si, 1);
+    vg_bp_so = bp_tx_at(1, 0);
+    vg_bp_sk = 0;
+    vg_bp_sb = 0;
+    return 1;
+}
+
+// A held final part out without the block's bytes (its block not broadcast). 1 sent.
+fn vgb_bp_hold_out() -> u64 {
+    if vg_bp_hold == VgBpHold.Off {
+        return 0;
+    }
+    let z = bufaddr(vga_bp_z32);
+    return vgb_bp_flush_held(z, 32, 0, 0, 0, 0);
+}
+
+// node_propose, before the channel 3 broadcast of the block b (n bytes,
+// digest d): the held final part out, with the block's bytes when it is
+// this block's. 1 sent.
+@span(d, 32, b, n) fn vg_bp_release(d: u64, b: u64, n: u64) -> u64 {
+    if vg_bp_hold == VgBpHold.Off {
+        return 0;
+    }
+    if mem_eq(d, bufaddr(vga_bp_hd), 32) == 0 || vgb_bp_parse(b, n) == 0 {
+        return vgb_bp_hold_out();
+    }
+    let hs = vg_bp_phs;
+    let he = vg_bp_phe;
+    let te = vg_bp_pte;
+    if hs > he || he > n || te > n {
+        return vgb_bp_hold_out();
+    }
+    let pn = he - hs;
+    if pn > BP_SKMAX {
+        return vgb_bp_hold_out();
+    }
+    let qn = n - te;
+    if qn > BP_SKMAX - pn {
+        return vgb_bp_hold_out();
+    }
+    let pk = np_pf_ib(NP_PF_BP);
+    let r = vgb_bp_flush_held(b, n, hs, pn, te, qn);
+    np_pf_ie(pk, NP_PF_BP);
+    return r;
+}
+
 @span(d, 32) fn vg_bp_close(d: u64) -> u64 {
     if vg_bp_son == VgBpSon.Off {
         return 0;
+    }
+    if vg_bp_skon() == 1 {
+        vgb_bp_hold_out();
+        bp_cp32(bufaddr(vga_bp_hd), d);
+        vg_bp_hold = VgBpHold.On;
+        vg_bp_son = VgBpSon.Off;
+        return 1;
     }
     let pk = np_pf_ib(NP_PF_BP);
     let r = vgb_bp_flush(1, d);
@@ -3445,6 +3581,7 @@ fn vg_bp_unsend(epoch: Epoch, view: View, idx: u64) -> u64 {
     if vg_bp != 1 || nd_getpid() != vg_bp_pid {
         return 0;
     }
+    vgb_bp_hold_out();
     let b = bufaddr(vga_bp_ab);
     let n = bp_put_abort(b, 32, epoch, view, idx);
     if n == 0 || n > 32 {
@@ -5693,6 +5830,13 @@ fn vg_sv_idle() -> u64 {
     if vg_sv_st != VgSvSt.Run {
         return 0;
     }
+    // the driver handled a message this turn (np_hot): the next one first,
+    // so the leader's parts are read as they come rather than one a pass
+    // (a pass of TL_SVER_K transactions is ~1.6 ms; the parts and the
+    // peers' gossip batches queued behind it)
+    if np_hot == NpHot.On {
+        return 2;
+    }
     vg_sv_pump(vg_sv_kp);
     if vg_sv_st == VgSvSt.Run && vg_sv_s < BP_NS && vg_sv_k < vg_bp_rxk[vg_sv_s] {
         return 2;
@@ -6038,6 +6182,129 @@ fn vg_bp_view(now: u64) -> u64 {
     return vg_bp_in1(p, n);
 }
 
+// TL_BP_SK, the receiver: slot s's version 1 stream ended with a final
+// part (p, n bytes) carrying the block's header and trailer bytes
+// (bpd_pre, bpd_post): the block rebuilt from the stream's records (an RLP
+// list of the header's bytes, the transaction list of the records in order,
+// a legacy one's list as it is and a typed one's bytes as a string, then
+// the bytes after the list, as version 2's vgb_bp2_build) and handed to
+// node_block as a channel 3 block (vg_bp_blk compares it with the stream;
+// vt_node_block checks its header against the digest; the import every
+// root), so the follower starts on it without the channel 3 copy, which
+// still comes and is a block it holds. 1 handed on.
+@span(p, n) fn vgb_bp_skbuild(s: u64, p: u64, n: u64) -> u64 {
+    if s >= BP_NS || vg_bp_rxbad[s] == VgBpRxBad.Bad {
+        return 0;
+    }
+    let k = vg_bp_rxk[s];
+    let rn = vg_bp_rxn[s];
+    let pn = bpd_pren;
+    let qn = bpd_postn;
+    let po = bpd_pre;
+    let qo = bpd_post;
+    if k != bps_n || k > VG_BP2_MAXTX || rn > VG_BP_RCAP || pn == 0 || pn > BP_SKMAX || qn > BP_SKMAX - pn {
+        return 0;
+    }
+    if po > n || qo > n {
+        return 0;
+    }
+    if pn > n - po || qn > n - qo {
+        return 0;
+    }
+    let rx = mem_sl(bufaddr(vga_bp_rx), VG_BP_RCAP2, s * VG_BP_RCAP, VG_BP_RCAP);
+    // the transaction list's payload
+    let pl = 0;
+    let o = 0;
+    let i = 0;
+    while i < k fuel VG_BP2_MAXTX {
+        if o > rn {
+            return 0;
+        }
+        let rr = rn - o;
+        if rr < 8 {
+            return 0;
+        }
+        let m = load64(mem_sl(rx, VG_BP_RCAP, o, 8));
+        if m == 0 {
+            return 0;
+        }
+        if m > rr - 8 {
+            return 0;
+        }
+        let f = load8(mem_sl(rx, VG_BP_RCAP, o + 8, 1));
+        if f >= 0xc0 || (m == 1 && f < 0x80) {
+            pl = wadd(pl, m);
+        } else {
+            pl = wadd(pl, wadd(rlp_hlen(m), m));
+        }
+        o = o + 8 + m;
+        i = i + 1;
+    }
+    if o != rn || pl > VG_BP_RCAP + 4 * VG_BP2_MAXTX {
+        return 0;
+    }
+    let ob = wadd(wadd(pn, wadd(rlp_hlen(pl), pl)), qn);
+    let tot = wadd(rlp_hlen(ob), ob);
+    if tot > VG_BP2_BCAP {
+        return 0;
+    }
+    let bb = bufaddr(vga_bp2_blk);
+    let w = rlp_put_hdr_s(bb, VG_BP2_BCAP, 0, 0xc0, ob);
+    if w > VG_BP2_BCAP || pn > VG_BP2_BCAP - w {
+        return 0;
+    }
+    mem_copy(mem_sl(bb, VG_BP2_BCAP, w, pn), mem_sl(p, n, po, pn), pn);
+    w = w + pn;
+    w = w + rlp_put_hdr_s(bb, VG_BP2_BCAP, w, 0xc0, pl);
+    o = 0;
+    i = 0;
+    while i < k fuel VG_BP2_MAXTX {
+        if o > rn || w > VG_BP2_BCAP {
+            return 0;
+        }
+        let rr = rn - o;
+        if rr < 8 {
+            return 0;
+        }
+        let m = load64(mem_sl(rx, VG_BP_RCAP, o, 8));
+        if m == 0 {
+            return 0;
+        }
+        if m > rr - 8 {
+            return 0;
+        }
+        let t = mem_sl(rx, VG_BP_RCAP, o + 8, m);
+        let f = load8(t);
+        if f < 0xc0 && (m != 1 || f >= 0x80) {
+            w = w + rlp_put_hdr_s(bb, VG_BP2_BCAP, w, 0x80, m);
+        }
+        if w > VG_BP2_BCAP || m > VG_BP2_BCAP - w {
+            return 0;
+        }
+        mem_copy(mem_sl(bb, VG_BP2_BCAP, w, m), t, m);
+        w = w + m;
+        o = o + 8 + m;
+        i = i + 1;
+    }
+    if w > VG_BP2_BCAP || qn > VG_BP2_BCAP - w {
+        return 0;
+    }
+    mem_copy(mem_sl(bb, VG_BP2_BCAP, w, qn), mem_sl(p, n, qo, qn), qn);
+    w = w + qn;
+    if w != tot {
+        return 0;
+    }
+    vg_n_bp_skb = wadd(vg_n_bp_skb, 1);
+    bp_cp32(bufaddr(vga_bp2_d), bufaddr(bps_dig));
+    // as a channel 3 block's, so vg_bp_blk compares it with the stream and
+    // the streamed verify runs toward it
+    let ch = np_ch;
+    np_ch = 3;
+    node_block(bufaddr(vga_bp2_d), mem_sl(bb, VG_BP2_BCAP, 0, tot), tot);
+    np_ch = ch;
+    return 1;
+}
+
 @span(p, n) fn vg_bp_in1(p: u64, n: u64) -> u64 {
     vg_n_bp_in = wadd(vg_n_bp_in, 1);
     if vg_bp == 0 {
@@ -6115,6 +6382,10 @@ fn vg_bp_view(now: u64) -> u64 {
         vgb_sx_end(s, bufaddr(bps_dig), bps_n);
         if bpd_ver == BP_VER2 {
             vgb_bp2_end(s, p, n, now);
+        } else if bpd_sk == BpSk.Yes {
+            if vgb_bp_skbuild(s, p, n) == 0 {
+                vg_n_bp_skf = wadd(vg_n_bp_skf, 1);
+            }
         }
     }
     if vg_sv == VgSvOn.On && (a & BP_A_BEGIN) != 0 && vg_sv_st == VgSvSt.None {
@@ -7290,6 +7561,9 @@ var vg_m_gdx: [u8; 16] = " xin_us=";
         vg_prop_fail = wadd(vg_prop_fail, 1);
         return 0;
     }
+    // TL_BP_SK: the stream's held final part, with the block's bytes
+    let rl = vt_len[s];
+    vg_bp_release(out, vt_rawb(s, rl), rl);
     // TL_BP=2: the block's parts go to the tempolang peers before it
     // (TL_BP_V=2: version 2's, net/bparts.tl)
     if vg_bp == 2 {

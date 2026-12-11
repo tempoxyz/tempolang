@@ -20,6 +20,11 @@
 // be final too) ends with the header digest (32: the digest the channel 3
 // proposal will have) and the stream's transaction count (u64 LE). An abort part
 // (BP_F_ABORT) is the BP_HDR bytes alone and cancels the view's stream.
+// A final part may carry flags BP_F_FINAL | BP_F_SK: after its digest and
+// count, the sealed block's header bytes (length u64 LE, its RLP item) and
+// the bytes after its transaction list (length u64 LE, the bytes), both
+// together at most BP_SKMAX (bpd_pre, bpd_post), so a tempolang follower
+// rebuilds the block from its stream (node/val_glue.tl vgb_bp_skbuild).
 // Anything else (bytes after the end, a length past it, a zero-length
 // transaction, both flags) is malformed.
 //
@@ -61,6 +66,7 @@ const BP_TAG = 0xfb;
 const BP_VER = 1;
 const BP_VER2 = 2;              // short-id parts (below, "Version 2")
 const BP_F_FINAL = 1;
+const BP_F_SK = 32;              // version 1, with BP_F_FINAL only: the block's header and trailer bytes follow
 const BP_F_ABORT = 2;
 const BP_F_HELLO = 4;           // version 2 only, alone: the sender reads version 2
 const BP_F_REQ = 8;             // version 2 only, alone: a receiver asks a part's transactions of its leader
@@ -135,6 +141,11 @@ var bpd_txn: u64;               // the records' bytes
 var bpd_dig: u64;               // final: the digest's offset
 var bpd_total: u64;             // final: the stream's transaction count
 var bpd_ver: u64;               // BP_VER or BP_VER2
+enum BpSk {
+    No,
+    Yes,
+}
+var bpd_sk: BpSk;               // version 1's final part: Yes when it carries the block's bytes (bpd_pre, bpd_post)
 // version 2 (bpd_ver == BP_VER2): bpd_k entries, bpd_tx/bpd_txn the full
 // entries' records (bpd_nf of them), and:
 var bpd_bm: u64;                // the bitmap's offset (bit i set: entry i is full)
@@ -213,6 +224,11 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
     bpd_dig = 0;
     bpd_total = 0;
     bpd_ver = BP_VER;
+    bpd_sk = BpSk.No;
+    bpd_pre = 0;
+    bpd_pren = 0;
+    bpd_post = 0;
+    bpd_postn = 0;
     if n < BP_HDR || n > BP_PMAX {
         return BpErr.Short;
     }
@@ -222,7 +238,11 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
     }
     let f = load8(h + 2);
     if f >= 3 {
-        return BpErr.Flags;
+        if f != BP_F_FINAL + BP_F_SK {
+            return BpErr.Flags;
+        }
+        bpd_sk = BpSk.Yes;
+        f = BP_F_FINAL;
     }
     bpd_flags = f;
     bpd_epoch = load64(h + 3);
@@ -275,6 +295,42 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
         bpd_dig = q;
         bpd_total = load64(mem_sl(p, n, q + 32, 8));
         e = q + BP_FIN;
+        if bpd_sk == BpSk.Yes {
+            if e > n {
+                return BpErr.Fin;
+            }
+            let ra = n - e;
+            if ra < 8 {
+                return BpErr.Fin;
+            }
+            let a = load64(mem_sl(p, n, e, 8));
+            if a > BP_SKMAX {
+                return BpErr.Fin;
+            }
+            if a > ra - 8 {
+                return BpErr.Fin;
+            }
+            bpd_pre = e + 8;
+            bpd_pren = a;
+            e = e + 8 + a;
+            if e > n {
+                return BpErr.Fin;
+            }
+            let rc = n - e;
+            if rc < 8 {
+                return BpErr.Fin;
+            }
+            let c = load64(mem_sl(p, n, e, 8));
+            if c > BP_SKMAX - a {
+                return BpErr.Fin;
+            }
+            if c > rc - 8 {
+                return BpErr.Fin;
+            }
+            bpd_post = e + 8;
+            bpd_postn = c;
+            e = e + 8 + c;
+        }
     }
     if e != n {
         return BpErr.Trail;
@@ -769,6 +825,39 @@ var bps_h: u64;                 // bp_blk: the slot of the block's view's ended 
         e = e + BP_FIN;
     }
     return e;
+}
+
+// The final part at b (cap bytes, e of them, bp_put_part's) given the
+// block's header bytes (pre, pn) and those after its transaction list
+// (post, qn): flags BP_F_FINAL | BP_F_SK and the two appended. The part's
+// new length, or 0 when it is not a final part or they do not fit.
+@span(b, cap, pre, pn, post, qn) @pre(cap <= BP_PMAX) fn bp_put_skel(b: u64, cap: u64, e: u64, pre: u64, pn: u64, post: u64, qn: u64) -> u64 {
+    if cap < BP_HDR || e < BP_HDR || e > cap || pn > BP_SKMAX || qn > BP_SKMAX - pn {
+        return 0;
+    }
+    let h = mem_sl(b, cap, 0, BP_HDR);
+    if load8(h + 2) != BP_F_FINAL {
+        return 0;
+    }
+    let r = cap - e;
+    if r < 16 {
+        return 0;
+    }
+    let room = r - 16;
+    if pn > room || qn > room - pn {
+        return 0;
+    }
+    store64(mem_sl(b, cap, e, 8), pn);
+    if pn > 0 {
+        bp_copy(mem_sl(b, cap, e + 8, pn), pre, pn);
+    }
+    let o = e + 8 + pn;
+    store64(mem_sl(b, cap, o, 8), qn);
+    if qn > 0 {
+        bp_copy(mem_sl(b, cap, o + 8, qn), post, qn);
+    }
+    store8(h + 2, BP_F_FINAL + BP_F_SK);
+    return o + 8 + qn;
 }
 
 // An abort part for view at b (cap bytes): BP_HDR.

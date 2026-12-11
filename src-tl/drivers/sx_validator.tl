@@ -3575,6 +3575,12 @@ fn main() -> u64 {
         } else {
             burst = burst + 1;
         }
+        // messages first for the streamed verify too (vg_sv_idle): its
+        // next pass waits while they keep coming, at most VD_BURST of them
+        np_hot = NpHot.Off;
+        if got == 1 && burst != 0 {
+            np_hot = NpHot.On;
+        }
         // a busy node (its intake, its RPC) waits less
         let ud = sk_now_us();
         let hot = vd_node_idle(now);

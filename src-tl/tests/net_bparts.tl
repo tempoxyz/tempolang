@@ -826,6 +826,34 @@ fn tb_fetch() -> u64 {
 }
 
 
+// TL_BP_SK's final part: the block's header and trailer bytes after the
+// digest and count (flags BP_F_FINAL | BP_F_SK), each length checked.
+fn tb_skel() -> u64 {
+    let b = bufaddr(tb_b);
+    let n = tb_mk(7, 42, 2, BP_F_FINAL, 5, 1, 6);
+    let t = bufaddr(tb_t);
+    let n2 = bp_put_skel(b, TB_CAP, n, mem_sl(t, 4096, 0, 10), 10, mem_sl(t, 4096, 100, 3), 3);
+    tb_check(n2 == n + 16 + 13 && load8(b + 2) == BP_F_FINAL + BP_F_SK, 901);
+    let e = tb_dec(n2);
+    tb_check(e == BpErr.None && bpd_sk == BpSk.Yes && bpd_flags == BP_F_FINAL && bpd_total == 6 && bpd_k == 1, 902);
+    tb_check(bpd_pren == 10 && bpd_postn == 3 && bpd_pre == n + 8 && bpd_post == n + 26, 903);
+    tb_check(mem_eq(mem_sl(b, TB_CAP, bpd_pre, 10), mem_sl(t, 4096, 0, 10), 10) == 1 && mem_eq(mem_sl(b, TB_CAP, bpd_post, 3), mem_sl(t, 4096, 100, 3), 3) == 1, 904);
+    tb_check(mem_eq(mem_sl(b, TB_CAP, bpd_dig, 32), bufaddr(tb_d), 32) == 1, 905);
+    // cut short, one byte past the end, or no bytes after the count
+    tb_check(tb_dec(wsub(n2, 1)) == BpErr.Fin, 906);
+    tb_check(tb_dec(wadd(n2, 1)) == BpErr.Trail, 907);
+    tb_check(tb_dec(n) == BpErr.Fin, 908);
+    // a plain final part decodes without them; a part that is not final takes none
+    let n3 = tb_mk(7, 42, 2, BP_F_FINAL, 5, 1, 6);
+    tb_check(tb_dec(n3) == BpErr.None && bpd_sk == BpSk.No && bpd_pren == 0, 909);
+    let n4 = tb_mk(7, 42, 1, 0, 2, 3, 0);
+    tb_check(bp_put_skel(b, TB_CAP, n4, t, 10, t, 3) == 0, 910);
+    // past the buffer
+    let n5 = tb_mk(7, 42, 2, BP_F_FINAL, 5, 1, 6);
+    tb_check(n5 > 0 && bp_put_skel(b, TB_CAP, TB_CAP - 20, t, 10, t, 3) == 0, 911);
+    return 0;
+}
+
 fn main() -> u64 {
     tb_roundtrip();
     tb_malformed();
@@ -833,6 +861,7 @@ fn main() -> u64 {
     tb_sequence();
     tb_slots();
     tb_v2();
+    tb_skel();
     tb_puts(bufaddr(tb_lab));
     put(' ');
     put_num(tb_pass);
