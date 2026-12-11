@@ -74,6 +74,12 @@ if [ -z "${VW:-}" ]; then VW=$(( RING * 8 / 10 / RATE )); [ "$VW" -le 10 ] || VW
 if [ "$VW" != 0 ] && [ $(( RATE * VW )) -gt $(( RING * 9 / 10 )) ] && [ "${VW_OVER:-0}" != 1 ]; then
   echo "n4: refused: RATE $RATE x VW $VW s = $(( RATE * VW )) is over 90% of the expiring-nonce ring ($RING): the ring, not the nodes, would cap the run (VW_OVER=1 runs it)" >&2; exit 2
 fi
+# TL_XE=3, not the single-node default TL_XE=4: TL_XE=4's sealer takes only
+# the leader's receipts, so a follower's streamed and x3 verify stay off
+# (xe/xe_x3v.tl xe_vfy_begin, xe_sv_begin) and it imports every peer block
+# whole. One pair on c7i.metal-48xl, main 9371319 (Dec 11 2026), RATE 190000:
+# TL_XE=3 155.6k tx/s, 0 empty, lost 0; TL_XE=4 53.0k, 115 of 163 empty,
+# verify 183 ms a height; both replays OK.
 VAL_ENV=${VAL_ENV:-TL_XE=3 TL_XE_MULTI=1 TL_SVER=1 TL_RX3=1 TL_FULL_R3=1 TL_STAGES=1}
 # r3 linked: store/state_r3.tl's knob names are in the ELF (state_r3_none.tl has none)
 case " $VAL_ENV " in *" TL_FULL_R3=1 "*)
