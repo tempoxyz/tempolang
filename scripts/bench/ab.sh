@@ -20,7 +20,9 @@
 # of the mean fill at that tps), p50/p90, sd/CV, 95% CI, run_mhz, and B - A
 # paired by round with a verdict (win/loss only when its CI excludes 0).
 # VERIFY_LAST=1 adds one run of the first arm with VERIFY=1 (the Rust replay
-# of the chain it built) and records its verdict in verify.txt.
+# of the chain it built, after its load) and records its verdict in
+# verify.txt, with its steady window ("verified ... tps=": the number to
+# compare with the rounds; show's own tps is the whole run's).
 #
 # Env: N (6), REST (15), RUNID (UTC date), BENCH_ENV (extra VAR=v for every
 # arm), WARM_S/DRAIN_S (steady.py's window, 10/5), SD (/data/storage).
@@ -131,6 +133,15 @@ ab)
     # shellcheck disable=SC2086
     env FORCE=1 "${STD[@]}" ${BENCH_ENV:-} "${w[@]:1}" VERIFY=1 bash scripts/engine/xe_box.sh run "$tag" "$bundle" > "$O/$arm-verify.log" 2>&1
     GATE_MIN=${GATE_MIN:-3700} bash scripts/engine/xe_box.sh show "$tag" | tee "$O/verify.txt"
+    # show's tps is load's whole-run number (first to last block with a
+    # transaction: the ramp and the drain in it, ~330k beside a ~346k window
+    # at 4 s); the verified headline is the rounds' own steady window over
+    # the verified run's blocks, given only when show's tps carries no label
+    # (Rust replayed every block)
+    st=$(python3 scripts/bench/steady.py run "$(cat "$SD/results/$tag.logname" 2> /dev/null).d/blocks-cold.jsonl" 2> /dev/null)
+    vt=$(sed -n 's/.* tps=\([^ ]*\) .*/\1/p' "$O/verify.txt" | head -1)
+    case $vt in '' | *[!0-9.]*) echo "ab.sh: verify $arm: not verified (tps=$vt): steady $st" | tee -a "$O/verify.txt" ;;
+    *) echo "ab.sh: verify $arm: verified $st whole_run_tps=$vt" | tee -a "$O/verify.txt" ;; esac
   fi
   python3 scripts/bench/steady.py sum "$O/runs.tsv" | tee "$O/sum.txt"
   echo "ab.sh: $O" ;;
