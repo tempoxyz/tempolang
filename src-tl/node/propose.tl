@@ -120,8 +120,8 @@ var pr_eomm: [u8; 32];      // 32: keccak(0xc0)
 var vt_n_propose: u64;
 var vt_n_propose_fail: u64;
 var vt_propose_code: u64;
-const PR_CAP = 8388608;            // block bytes: reth's MAX_RLP_BLOCK_SIZE, tempo's cap
-const PR_MAXTX = 32768;              // selected txs a block (PR_CAP and the build deadline end it sooner)
+const PR_CAP = 16777216;            // block bytes: reth's MAX_RLP_BLOCK_SIZE, tempo's cap
+const PR_MAXTX = 65536;              // selected txs a block (PR_CAP and the build deadline end it sooner)
 // A block's bytes besides its transactions' items and its extra data: the
 // block's and the transactions' list headers (up to 4 bytes each under
 // 16 MiB), the empty ommers and withdrawals lists (1 each) and the header

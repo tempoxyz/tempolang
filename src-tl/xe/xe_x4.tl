@@ -108,7 +108,7 @@ const X4_LOGM = 507;               // transferWithMemo's: 0xf9 0x01 0xf8, 157 + 
 // ommers' and withdrawals' empty lists; L writes the block's list header,
 // the header and the list's header in front of them (x4_rs_block)
 const X4_BODY = 131072;            // where the items start: room for the block's header before them
-const X4_BB = 8519680;             // X4_BODY + XPP_CAP
+const X4_BB = 16908288;             // X4_BODY + XPP_CAP
 const X4_SHT = 9043968;            // the shared region: Z's control region (X4_SHB), then the block buffer (X4_BB)
 
 var x4_sh: u64;                    // Z's control region (shared), mapped once before the fork
@@ -164,8 +164,8 @@ var x4_lag: u64;                   // TL_XE4_LAG (us)
 var x4_zblk: u64;                  // the block whose hot receipts it built
 var x4_zh: u64;
 var x4_zoff: u64;                  // the value bytes used
-var x4_zvo: [u64; 32768];          // hot receipt k's value: its offset in the buffer (PR_MAXTX)
-var x4_zvl: [u64; 32768];          // and length
+var x4_zvo: [u64; 65536];          // hot receipt k's value: its offset in the buffer (PR_MAXTX)
+var x4_zvl: [u64; 65536];          // and length
 var x4_zhbl: [u8; 256];            // the hot receipts' bloom
 var x4_tad: [u8; 128];             // the token columns' addresses its bits are for (32 a column)
 var x4_tbits: [u64; 4];            // token column c's bits as a log address

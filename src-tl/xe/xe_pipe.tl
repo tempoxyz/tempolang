@@ -57,8 +57,8 @@
 
 @deterministic;
 
-const XPP_CAP = 8388608;             // block bytes: PR_CAP
-const XPP_REFB = 131072;             // PR_MAXTX * 4: a block's refs
+const XPP_CAP = 16777216;             // block bytes: PR_CAP
+const XPP_REFB = 262144;             // PR_MAXTX * 4: a block's refs
 const XPP_ROUNDS = 4;                // executions a block, at most
 const XFN_N = 64;                    // sealed blocks waiting for finalization
 const XFN_RN = 524288;               // their refs' ring (4 * XSV_N refs)

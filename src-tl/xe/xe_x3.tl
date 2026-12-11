@@ -113,7 +113,7 @@ const X3_AUE = 80;                 // the epoch user_tokens[account] was read in
 const X3_AUN = 88;                 // 1: it was nonzero (a stored fee token preference)
 const X3_APF = 96;                 // the prefetch pass that last queued its keys << 8 | the keys queued (x3_pf_acc)
 const X3_TS = 256;                 // per position of the hot segment
-const X3_TSB = 8388608;            // PR_MAXTX * X3_TS
+const X3_TSB = 16777216;            // PR_MAXTX * X3_TS
 const X3_TOLD = 0;                 // the ring slot's hash before the transaction (the one it evicts)
 const X3_TRK = 32;                 // the ring slot's key
 const X3_TOK = 64;                 // the evicted hash's seen key
@@ -124,7 +124,7 @@ const X3_TCF = 120;                // x3_ring_need: 1 the candidate's seen entry
 const X3_TPRE = 128;               // a keccak preimage (64)
 const X3_TSTR = 192;               // the trie key of its seen entry's slot (keccak256 of the seen key)
 const X3_TRTR = 224;               // the trie key of its ring slot (when the slot was empty: a new record)
-const X3_RESB = 262144;            // PR_MAXTX * XE_RES: the result cells
+const X3_RESB = 524288;            // PR_MAXTX * XE_RES: the result cells
 const X3_RMN = 16777216;           // reverse map cells at most: a slot key -> account index + 1 (u32), 8 per account of the cap (xi_cap: three keys an account, load <= 3/8)
 const X3_RMB = 67108864;           // X3_RMN * 4: mapped whole, touched only in the first 8 x xi_cap() cells (x3_rmask)
 const X3_DLN = 98304;              // dirty cells a block (3 a transaction)
@@ -151,8 +151,8 @@ const X3_FILL_SS = 200;            // us a candidate: cold fills up to this are 
 // xe's verify (src-tl/xe/xe_x3v.tl): a peer's block's leading hot run on
 // the kernel. Its records and raw bytes are arenas of their own, a ref being
 // the block position (x3_srec, x3_sraw), never the pipeline's slab
-const X3_VRB = 8388608;            // PR_MAXTX * XR_SZ: the block's records
-const X3_VWB = 16777216;           // PR_MAXTX * XSV_RAWC: their raw bytes
+const X3_VRB = 16777216;            // PR_MAXTX * XR_SZ: the block's records
+const X3_VWB = 33554432;           // PR_MAXTX * XSV_RAWC: their raw bytes
 var x3_vm: u64;                    // 1: x3's records are a peer block's (xe_vfy_begin to xe_vfy_end)
 var x3_vrecs: [u8; X3_VRB];        // (static: no allocation on the block path; untouched pages cost nothing)
 var x3_vraws: [u8; X3_VWB];
@@ -211,10 +211,10 @@ const X3_W_READ = 71;
 const X3_W_UTOK = 72;
 const X3_W_CUT = 80;
 const X3_W_AFTER = 90;
-var x3_rsn: [u64; 32768];           // per selection position (PR_MAXTX)
-var x3_cand: [u64; 32768];         // the candidates' positions, then the hot segment's
-var x3_rkp: [u64; 32768];          // x3_ring_need: 1 + the ring position whose slot key x3_tsp(j) + X3_TRK holds (0: none); x3_keys skips hashing it again
-var x3_okp: [u64; 32768];          // x3_ring_need: 1 + the ring position whose hash's seen key x3_tsp(j) + X3_TOK holds (0: none); x3_keys skips hashing it again
+var x3_rsn: [u64; 65536];           // per selection position (PR_MAXTX)
+var x3_cand: [u64; 65536];         // the candidates' positions, then the hot segment's
+var x3_rkp: [u64; 65536];          // x3_ring_need: 1 + the ring position whose slot key x3_tsp(j) + X3_TRK holds (0: none); x3_keys skips hashing it again
+var x3_okp: [u64; 65536];          // x3_ring_need: 1 + the ring position whose hash's seen key x3_tsp(j) + X3_TOK holds (0: none); x3_keys skips hashing it again
 var x3_hdm_p: u64;
 // x3_ring_need's record guesses for slots with no handle yet (the first
 // pass over the ring after a start: no read or write has left one): the
@@ -233,7 +233,7 @@ var x3_go: u64;                    // the last offset from a slot's record to it
 var x3_gook: u64;                  // 1: the last two offsets agreed (guess)
 var x3_gn: u64;                    // guesses offered (run total)
 var x3_gh: u64;                    // guesses right
-var x3_rtmp: [u8; 131072];         // the selection's refs while x3_order reorders them (XPP_REFB)
+var x3_rtmp: [u8; 262144];         // the selection's refs while x3_order reorders them (XPP_REFB)
 var x3_lwhy: [u64; 128];           // this proposal's reasons
 var x3_twhy: [u64; 128];           // the run's
 machine X3Ready {
@@ -742,10 +742,10 @@ fn x3_init() -> u64 {
 // ref reused by another arrival reads 0) and the mark.
 const X3_MNOFT = 16;
 const X3_MKN = 131072;             // xe_src.tl's XSV_N
-const X3_MKT = 163840;             // X3_MKN, then PR_MAXTX cells for the verify records (x3_vrecm)
+const X3_MKT = 196608;             // X3_MKN, then PR_MAXTX cells for the verify records (x3_vrecm)
 const X3_MKC = 24;                 // XR_POS, XR_HASH's first word, the mark
-const X3_MKB = 3932160;            // X3_MKT * X3_MKC
-const X3_MKA = 417292288;          // X3_MKB + X3_SRB + X3_KSB: the marks, x3_srm's tables, then x3_ksm's cells, one mapping
+const X3_MKB = 4718592;            // X3_MKT * X3_MKC
+const X3_MKA = 420175872;          // X3_MKB + X3_SRB + X3_KSB: the marks, x3_srm's tables, then x3_ksm's cells, one mapping
 var x3_mkm_p: u64;
 
 @span(return, X3_MKA) fn x3_mka() -> u64 {
@@ -765,8 +765,8 @@ var x3_mkm_p: u64;
 // 64-byte cell beside each mark cell (x3_stc of x3_mki's index). x3_keys_at
 // takes the trie key only while the cell's key is the record's XR_SEEN, and
 // hashes it itself otherwise.
-const X3_STB = 10485760;           // X3_MKT * 64
-const X3_SRB = 29360128;           // X3_STB + X3_RKB: this table and the ring key window below (in x3_mka's mapping after the marks)
+const X3_STB = 12582912;           // X3_MKT * 64
+const X3_SRB = 31457280;           // X3_STB + X3_RKB: this table and the ring key window below (in x3_mka's mapping after the marks)
 @span(return, X3_SRB) fn x3_srm() -> u64 {
     return mem_sl(x3_mka(), X3_MKA, X3_MKB, X3_SRB);
 }
@@ -3280,7 +3280,7 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
     // the records, every position (x3_rsn: 0 the kernel's shape)
     let k = 0;
     let step = 0;
-    while step < 129 && k < n fuel 129 {
+    while step < 257 && k < n fuel 257 {
         step = step + 1;
         let c = x3_prep(k, n, hf);
         if c == 0 {

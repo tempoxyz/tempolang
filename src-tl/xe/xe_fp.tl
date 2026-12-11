@@ -56,8 +56,8 @@
 
 @deterministic;
 
-const XFP_KN = 262144;               // kids a block keeps: XFP_RN x XFP_EMAX
-const XFP_RN = 32768;                // general records a block (PR_MAXTX)
+const XFP_KN = 524288;               // kids a block keeps: XFP_RN x XFP_EMAX
+const XFP_RN = 65536;                // general records a block (PR_MAXTX)
 const XFP_SITE = 1401;               // xs_own's site
 // The leader's key table (xe_st.tl xs_plan / xs_open, xe_in.tl xin_init).
 // XFP_KCAP keys. A block's general segment at ~9% of 20k transactions x
@@ -75,10 +75,10 @@ const XFP_WCAP = 16384;
 
 var xfp_buf: [u8; 6144];             // a slot's entries, as xk_intern_fp takes them
 var xfp_kb: [u8; 384];               // its kids
-var xfp_kid: [u64; 262144];          // the block's kids, in the order interned
-var xfp_ro: [u64; 32769];            // record j's first kid in xfp_kid; xfp_ro[xfp_nr] = xfp_nk
-@range(32768) var xfp_nr: u64;       // records kept this block
-@range(262144) var xfp_nk: u64;      // kids kept this block
+var xfp_kid: [u64; 524288];          // the block's kids, in the order interned
+var xfp_ro: [u64; 65537];            // record j's first kid in xfp_kid; xfp_ro[xfp_nr] = xfp_nk
+@range(65536) var xfp_nr: u64;       // records kept this block
+@range(524288) var xfp_nk: u64;      // kids kept this block
 var xfp_l_n: u64;                    // this block's counters
 var xfp_l_keys: u64;
 var xfp_l_none: u64;
@@ -122,12 +122,12 @@ var xfp_touched: u64;                // 1 once xfp_touch wrote the arrays' pages
     }
     xfp_touched = 1;
     let i = 0;
-    while i < XFP_KN fuel 512 {
+    while i < XFP_KN fuel 1024 {
         xfp_kid[i] = xfp_kid[i];
         i = i + 512;
     }
     i = 0;
-    while i < XFP_RN fuel 64 {
+    while i < XFP_RN fuel 128 {
         xfp_ro[i] = xfp_ro[i];
         i = i + 512;
     }
@@ -245,7 +245,7 @@ var xfp_touched: u64;                // 1 once xfp_touch wrote the arrays' pages
     let got = 0;
     let i = 0;
     let n = xfp_nk;
-    while i < n && i < XFP_KN fuel 262144 {
+    while i < n && i < XFP_KN fuel 524288 {
         let kid = xfp_kid[i] & 4294967295;
         if kid != 0 && xk_free(o, kid, f) == 0 {
             got = wadd(got, 1);
