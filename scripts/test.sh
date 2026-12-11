@@ -1251,8 +1251,12 @@ fi
 # and 2): every block with transactions, its receipts and each transaction
 # and receipt by hash the same JSON as REF's, which replayed its block store
 # with every root checked (the hot segment's from and feePayer included).
+# Step 4 too: SIGKILL and restart with the finalize filer (xe/xe_fin.tl),
+# which must start from the leader's RPC store after the restart's replay
+# (xfw_start settles the replay's pending list encoding before the fork)
+# and file every block after it.
 if [ -f tests/node/pipe_devnet/run.sh ] && grp xe && want xe_rpc && command -v python3 > /dev/null; then
-  if VAL_STATE=xe VAL_ENV="TL_XE=3 TL_XE_SRC=1" RPC_CMP=1 STEPS="1 2" bash tests/node/pipe_devnet/run.sh > "$T/xe_rpc.log" 2>&1; then ok "xe_rpc ($(grep -c '^ok ' "$T/xe_rpc.log") checks)"
+  if VAL_STATE=xe VAL_ENV="TL_XE=3 TL_XE_SRC=1" RPC_CMP=1 STEPS="1 2 4" bash tests/node/pipe_devnet/run.sh > "$T/xe_rpc.log" 2>&1; then ok "xe_rpc ($(grep -c '^ok ' "$T/xe_rpc.log") checks)"
   else bad xe_rpc "$(grep FAIL "$T/xe_rpc.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_rpc
 fi

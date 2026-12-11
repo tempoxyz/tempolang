@@ -380,6 +380,13 @@ fn xfw_start() -> u64 {
     // the receipts entries mapped shared before this fork (node/voter.tl
     // vt_init): a committed block's job names its entry (xfw_post)
     xfw_rx_pid = vt_rx_pid;
+    // a record stored before the fork whose lists still wait to be encoded
+    // (a restart's replay marks its newest one, node/rpc.tl): encoded now,
+    // in this process, so both start from the same store. Left pending,
+    // the leader would shrink it after the fork (node/rpc_logz.tl
+    // lz_pend_apply) and the filer would not, and their stores' next
+    // offsets differ from the first block filed (xfs_take: the node stops)
+    lz_pend_finish();
     let pp = xo_getpid();
     flush();
     na_eflush();
