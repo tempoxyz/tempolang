@@ -108,7 +108,7 @@ const X4_LOGM = 507;               // transferWithMemo's: 0xf9 0x01 0xf8, 157 + 
 // ommers' and withdrawals' empty lists; L writes the block's list header,
 // the header and the list's header in front of them (x4_rs_block)
 const X4_BODY = 131072;            // where the items start: room for the block's header before them
-const X4_BB = 8519680;             // X4_BODY + XPP_CAP
+const X4_BB = 16908288;             // X4_BODY + XPP_CAP
 const X4_SHT = 9043968;            // the shared region: Z's control region (X4_SHB), then the block buffer (X4_BB)
 
 var x4_sh: u64;                    // Z's control region (shared), mapped once before the fork
@@ -124,6 +124,25 @@ var x4_used: u64;                  // L: the hot segment's kept log bytes (imp_k
 var x4_on: u64;                    // L: 1 while this proposal's hot segment is Z's (x4_hot to x4_fin)
 var x4_early: u64;                 // L: 1 when x4_leave posted this block's FIN (its import's last round)
 var x4_tk: u64;                    // L: the block serial whose answer this proposal took (x4_take), for x4_sealed; 0 none
+// TL_XE4_RDEF (default 1; xe_pipe.tl reads it at the first build): Z's
+// answer taken by the seal (x4_seal_take), not by x3_after: xe_pipe.tl
+// xe_seal_block writes the block with the import's receipts root and bloom
+// as placeholders, takes Z's answer and writes its root and bloom over
+// them just before the header's hash, so L writes the block while Z
+// finishes. Not under TL_XE_RSEAL (the seal needs Z's answer first). 0: x3_after waits, as before.
+machine X4Rdef {
+    Off, On;
+    * -> Off;
+    * -> On;
+}
+var x4_rdef: X4Rdef;
+machine X4Pend {
+    None, Held;                      // Held: x4_pend holds an answer not taken yet
+    * -> None;
+    * -> Held;
+}
+var x4_pend: X4Fin;                // L: x4_fin's answer the seal takes (while x4_pon is Held)
+var x4_pon: X4Pend;
 var x4_kforced: u64;               // L: 1 when x4_start turned imp_keep on (no RPC: x3_senders has nobody to keep senders for)
 var x4_txr: u64;                   // TL_XE4_TXR
 var x4_rseal: u64;                 // TL_XE_RSEAL's value: 1, the transactions root and list are Z's, L writes the header only
@@ -145,8 +164,8 @@ var x4_lag: u64;                   // TL_XE4_LAG (us)
 var x4_zblk: u64;                  // the block whose hot receipts it built
 var x4_zh: u64;
 var x4_zoff: u64;                  // the value bytes used
-var x4_zvo: [u64; 32768];          // hot receipt k's value: its offset in the buffer (PR_MAXTX)
-var x4_zvl: [u64; 32768];          // and length
+var x4_zvo: [u64; 65536];          // hot receipt k's value: its offset in the buffer (PR_MAXTX)
+var x4_zvl: [u64; 65536];          // and length
 var x4_zhbl: [u8; 256];            // the hot receipts' bloom
 var x4_tad: [u8; 128];             // the token columns' addresses its bits are for (32 a column)
 var x4_tbits: [u64; 4];            // token column c's bits as a log address
@@ -368,6 +387,7 @@ fn x4_wait(q: u64) -> u64 {
 
 // Post op (the payload written): the sequence number, then Z woken.
 fn x4_post(op: u64) -> u64 {
+    x4_unpend();
     x4_wr(X4_C_OP, op);
     x4_seq = wadd(x4_seq, 1);
     if x4_seq >= X4_STOP {
@@ -628,6 +648,41 @@ fn x4_take(t0: X4Fin) -> u64 {
     x4_n_hot = wadd(x4_n_hot, x4_h);
     x4_tk = x4_blk;
     return 0;
+}
+
+// x3_after: Z's answer taken now (x4_take), or left to the seal
+// (TL_XE4_RDEF: x4_pend, x4_seal_take).
+fn x4_take_or_defer(t0: X4Fin) -> u64 {
+    if t0 != 0 && x4_rdef == X4Rdef.On && x4_rseal != 1 {
+        x4_pend = t0;
+        x4_pon = X4Pend.Held;
+        return 0;
+    }
+    return x4_take(t0);
+}
+
+// The seal (xe_pipe.tl xe_seal_block): the answer x3_after left (x4_pend)
+// taken into the import's receipts root and bloom. 1 when it took one.
+fn x4_seal_take() -> u64 {
+    if x4_pon == X4Pend.None {
+        return 0;
+    }
+    x4_pon = X4Pend.None;
+    x4_take(x4_pend);
+    return 1;
+}
+
+// Before any post: an answer left pending by a block never sealed (its
+// seal refused it before the take) waited for and dropped, so Z is idle
+// before its control region is written again; its roots go nowhere.
+fn x4_unpend() -> u64 {
+    if x4_pon == X4Pend.None {
+        return 0;
+    }
+    x4_pon = X4Pend.None;
+    // (its error word goes nowhere either: Z's death halts L in the wait)
+    x4_wait(x4_seq);
+    return 1;
 }
 
 // With TL_XE4_TXR=1, after the seal: Z's transactions root is the seal's.

@@ -134,7 +134,7 @@
 const PPC_HDR = 72;
 const PPC_MAGIC = 3622106042521898068;   // "TLPCAND2" little-endian
 const PPC_MAGIC_C = 7166750542549650516; // "TLPCANDc": a carried copy
-const PPC_BMAX = 8388608;                // net/bstore.tl BS_BMAX (node/propose.tl PR_CAP)
+const PPC_BMAX = 16777216;                // net/bstore.tl BS_BMAX (node/propose.tl PR_CAP)
 const PPC_FMAX = 33554432;               // a region's bytes at most (ppc_fmax's default)
 const PPC_K = 256;                       // kept blocks above the tip at most (VT_N: the slots they are carried from)
 const PPC_TD = 8192;                     // PPC_K digests

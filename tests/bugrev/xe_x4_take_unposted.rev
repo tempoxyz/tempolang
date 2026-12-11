@@ -7,7 +7,7 @@
 class=out-of-order-state
 fix="planted (xe_x4.tl: unit X4Fin)"
 file=xe/xe_x3.tl
-edit='s/    x4_take\(t4\);/    x4_take(t0);/'
+edit='s/    x4_take_or_defer\(t4\);/    x4_take_or_defer(t0);/'
 build=validator_xe
 expect=115
-at='x4_take\(t0\);'
+at='x4_take_or_defer\(t0\);'

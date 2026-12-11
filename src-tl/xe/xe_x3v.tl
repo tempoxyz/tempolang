@@ -288,7 +288,7 @@ fn x3v_hot(n: u64, hf: Hardfork, ok0: u64) -> u64 {
     let ok = ok0;
     let k = 0;
     let step = 0;
-    while step < 129 && k < n fuel 129 {
+    while step < 257 && k < n fuel 257 {
         step = step + 1;
         let c = x3_prep(k, n, hf);
         if c == 0 {
@@ -1157,7 +1157,7 @@ fn x3s_undo() -> u64 {
     // completed (walk, missing senders, replay hashes and seen keys, indexes)
     let kp = k0;
     let step = 0;
-    while step < 129 && kp < k1 fuel 129 {
+    while step < 257 && kp < k1 fuel 257 {
         step = step + 1;
         let c = x3_prep(kp, k1, x3s_hf);
         if c == 0 {

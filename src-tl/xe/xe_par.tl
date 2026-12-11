@@ -94,7 +94,7 @@ use std::mem;
 @deterministic;
 
 const XY_PMAX = 16;
-const XY_NMAX = 32768;            // transactions in a block, at most
+const XY_NMAX = 65536;            // transactions in a block, at most
 const XY_NSMAX = 524288;          // records a slab, at most (admission's pool at its largest, xe_adm.tl XAD_PMAX)
 const XY_ARB = 6291456;           // a shard's arena: header page, chunks, a slack page
 const XY_HDRB = 4096;
@@ -153,10 +153,10 @@ const XY_DCOL = 67108864;         // XE_MAXA * 32
 const XY_DCB = 268435456;         // XE_NTOK * XY_DCOL
 
 // private memory (each process its own)
-const XY_DT = 262144;             // debit map cells
+const XY_DT = 524288;             // debit map cells
 const XY_DTM = 262143;
-const XY_DE = 131072;             // stop map entries (key, flag, cell) and touched cells (keys)
-const XY_NTC = 131072;            // nonce table cells: first hash word, message, j
+const XY_DE = 262144;             // stop map entries (key, flag, cell) and touched cells (keys)
+const XY_NTC = 262144;            // nonce table cells: first hash word, message, j
 const XY_NTM = 131071;
 const XY_PV_DT = 0;
 const XY_PV_DE = 2097152;
@@ -189,7 +189,7 @@ var xy_slab: u64;
 var xy_ns: u64;
 var xy_refs: u64;
 var xy_res: u64;
-@range(32768) var xy_n: u64;
+@range(65536) var xy_n: u64;
 @range(16) var xy_p: u64;
 @range(15) var xy_me: u64;
 var xy_mode: u64;
@@ -207,8 +207,8 @@ var xy_wh: [u64; 128];            //   first chunk + 1
 @range(1534) var xy_nextc: u64;
 @range(131072) var xy_ne: u64;
 @range(131072) var xy_ncl: u64;
-@range(32768) var xy_nnl: u64;
-@range(32768) var xy_nj: u64;
+@range(65536) var xy_nnl: u64;
+@range(65536) var xy_nj: u64;
 @range(12582912) var xy_wso: u64;
 var xy_fa: u64;                   // first phase A flag (j + 1)
 var xy_nstop: u64;                // 1 once a sender of this shard stopped

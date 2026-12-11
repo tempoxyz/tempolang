@@ -5166,7 +5166,7 @@ fn vg_sl_stats() -> u64 {
 // the stats line adds " sv open/ok/fall/gone/late" (vg_sv_stats) and the
 // falls by reason (VG_SV_W*).
 const VG_SV_K = 512;               // transactions a node_idle pass runs at most (TL_SVER_K)
-const VG_SV_KMAX = 32768;          // a pass's transactions at most (PR_MAXTX)
+const VG_SV_KMAX = 65536;          // a pass's transactions at most (PR_MAXTX)
 const VG_SV_W_OPEN = 1;            // its parent not verified, or the open failed
 const VG_SV_W_REC = 2;             // a record past its part
 const VG_SV_W_XE = 3;              // a transaction the kernel did not run hot
@@ -5311,7 +5311,7 @@ fn vg_sv_ended() -> u64 {
 // vs_post: they recover it while the stream waits its turn), so a chunk
 // takes them as hints (vg_sv_hints) instead of x3_prep recovering them on
 // this thread.
-const VG_SVP = 32768;              // positions kept a slot (PR_MAXTX)
+const VG_SVP = 65536;              // positions kept a slot (PR_MAXTX)
 const VG_SVPH = 2097152;           // BP_NS * VG_SVP * 32
 const VG_SVPS = 1376256;           // BP_NS * VG_SVP * 21
 var vg_svp_n: [u64; 2];            // per slot (BP_NS): positions made
@@ -7656,7 +7656,7 @@ var vg_m_sdk: [u8; 40] = " disk state ahead of the block store ";
 var vg_sr_cl: u64;
 var vg_sr_bl: u64;
 var vg_sr_d2: [u8; 32];
-const VG_SR_BUF = 8389696;          // BS_HDR + BS_CMAX + BS_BMAX
+const VG_SR_BUF = 16778304;         // BS_HDR + BS_CMAX + BS_BMAX
 @span(buf2, VG_SR_BUF) fn vg_sr_ahead(h: u64, buf2: u64) -> u64 {
     let e = bs_by_height(h);
     if e == U64_ALL || bs_read(e, buf2, VG_SR_BUF) == 0 {

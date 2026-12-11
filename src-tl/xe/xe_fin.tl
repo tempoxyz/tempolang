@@ -361,12 +361,6 @@ fn xfw_start() -> u64 {
     if imp_env(bufaddr(xfw_k), 12, 1) != 1 || lz_n > LZ_DCAP {
         return 0;
     }
-    if imp_env(bufaddr(xfw_kx), 6, 0) == 4 {
-        // TL_XE=4 maps imp_kept and imp_kept_logs shared with its sealer
-        // (xe_x4.tl), which the filer's copies of each job's receipts would
-        // overwrite: no filer there (the RPC store's stage is TL_XE=4's own)
-        return 0;
-    }
     xfw_m = nd_shm(XFW_MB);
     if xfw_m == 0 {
         return 0;
@@ -425,6 +419,17 @@ fn xfw_child(pp: u64) -> u64 {
     xo_populate(xfw_jrg(), XFW_RN);
     xo_populate(xfw_rrg(), XFW_RN);
     xfw_on = XfwRole.Filer;
+    if imp_env(bufaddr(xfw_kx), 6, 0) == 4 {
+        // TL_XE=4 maps imp_kept and imp_kept_logs shared with its sealer
+        // (xe_x4.tl x4_start, on the leader): the filer copies each job's
+        // receipts into rows of its own instead, so it never writes the
+        // sealer's (whichever of the two forked first), and keeps no fee
+        // payers, as the leader keeps none there (the RPC store recovers
+        // them)
+        imp_kept = xo_map(IMP_KEPT_REC, XO_PRIV);
+        imp_kept_logs = xo_map(IMP_KEPT_CAP, XO_PRIV);
+        imp_kept_fp = ImpFp.Off;
+    }
     xfs_child();
     xfw_loop();
     return 0;

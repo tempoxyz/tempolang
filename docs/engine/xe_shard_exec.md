@@ -418,6 +418,30 @@ transaction per block (0.61 us of CPU, 0.04 of a core, 336-341 MB resident); L n
 before the block's roots). At ~105k landed (docs/REAL_STATE.md "xe leader at ~105k", 068a535e's profile) the two
 items stage 1 removes are L's receipts root, 0.69 us/tx, and its receipts, 0.14.
 
+**At the 4 s recipe (scripts/bench/ab.sh, Dec 2026).** TL_XE=4 measured 268k tx/s against TL_XE=3's 348k on main
+29812d35: four waits sat on L's path that TL_XE=3 does not have. Each is removed:
+- The RPC filer. xe_fin.tl did not fork it under TL_XE=4, so L filed every finalized block into the RPC store
+  itself: the F line's rpc_us went from ~1.6 ms to ~25 ms a full block. The filer now runs under TL_XE=4 with
+  imp_kept and imp_kept_logs mapped privately (xfw_child), so it never writes the rows L shares with Z, whichever
+  of the two forked first, and it keeps no fee payers, as L keeps none there.
+- The deferred state root. TL_XE_SRD was gated to TL_XE=3: L waited for r3 at the build's end (x3_r3w_us ~13 ms).
+  It now applies under TL_XE=4 too.
+- The transactions root. Under TL_XE=4 it stayed on L (x4_txr_us ~7.4 ms) because TL_XE_SEALH defaulted on only
+  for TL_XE=3. xsv_sh_def now turns it on for TL_XE=4 too, where the helper roots the transactions alone (no
+  second receipts helper: TL_XE_RRH2 is skipped there).
+- Z's receipts root. L then still waited ~10 ms a block for it in x3_after, before the seal started.
+  TL_XE4_RDEF (default 1) leaves Z's answer to the seal (x4_take_or_defer, x4_seal_take): xpp_block writes the
+  header with the import's receipts root and bloom as placeholders, and the seal takes Z's answer and writes its
+  root and bloom over them (xpp_rr_put, xpp_bl_put) just before the header's hash, so L writes the block while Z
+  finishes. A block whose seal stops before the take has its answer waited for and dropped at the next post
+  (x4_unpend), never applied. Not under TL_XE_RSEAL, which needs the answer first.
+
+Header bytes and roots are unchanged: only when L reads them moves. ab.sh N=6 (c7i.metal-48xl, 6 interleaved
+pairs): TL_XE=3 on main 348.2k, TL_XE=4 with these 373.1k tx/s (+7.1%, 95% CI +6.6% .. +7.6%, every pair a
+win). Per block of 32,260: exe_us 56.6 -> 45.3 ms, seal_us 16.8 -> 21.1 (Z's wait, 4.1 ms, now inside it),
+block 92.6 -> 86.5 ms. Rust tempo 1.19.0 replayed a TL_XE=4 chain of this build (849 blocks, 11.5M
+transactions): all_ok.
+
 The box found one bug the builder could not: x4_leave's early FIN never fired (xe_hot_put spends x3_arm before
 xe_leave), so with general transactions in every block (~21 here) L waited 0.40 us/tx for Z, whose FIN came only
 after the roots (a bundle at 66545145, also past 1812e072); x4_leave now keys on x3_jset. Runs on bundles older
