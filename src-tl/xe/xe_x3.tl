@@ -2497,10 +2497,10 @@ fn x3_ring_need_at(j0: u64, nn: u64) -> u64 {
     }
     let nc = j0 + nn;               // the end: positions j0 .. nc
     if x4_covered() == 1 {
-        if j0 != 0 {
-            return XE_U64;           // (TL_XE=4 runs no streamed chunk)
-        }
-        return x4_ring_skip(nc);     // TL_XE=4: the ring and seen table exact in the arenas (xe_x4.tl)
+        // TL_XE=4: the ring and seen table exact in the arenas (xe_x4.tl),
+        // for a streamed chunk too (positions j0 .. nc: the kernel's runs
+        // of the earlier chunks kept them exact, as its own segment does)
+        return x4_ring_skip(j0, nc);
     }
     x3r_need_reads();                // TL_X3_STRICT=1: a covered epoch reads nothing here (xe_x3r.tl)
     let mm = xe_mm();

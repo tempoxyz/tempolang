@@ -42,7 +42,7 @@ say ""
 # 2. the run: xe_box.sh run with the documented 300k arguments, in the background
 args=(DS=bloat1gf TPS="$TPS" DURATION="$DURATION" CPUS=0-23 MEM_CAP=64G COLD=1 GATE_MIN="$GATE_MIN"
   TXGEN_PIPES=8 LOAD_ACCOUNTS=600 TXGEN_CPUS=24-95,120-191 VERIFY="$VERIFY"
-  TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPCW=8
+  TL_XE=4 TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPCW=8
   TL_RPC_HOLD=220000 TL_POOL_PENDING=240000 TL_XE_FIN_W=1 ${DEMO_ARGS:-})
 tmp=/tmp/$TAG; stopf=$tmp.stop
 say "${B}[2/3] the validator and the load${R} ${D}(starting the node takes a minute; xe_box.sh's log: $tmp.log)${R}"

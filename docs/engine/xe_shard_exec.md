@@ -442,6 +442,17 @@ win). Per block of 32,260: exe_us 56.6 -> 45.3 ms, seal_us 16.8 -> 21.1 (Z's wai
 block 92.6 -> 86.5 ms. Rust tempo 1.19.0 replayed a TL_XE=4 chain of this build (849 blocks, 11.5M
 transactions): all_ok.
 
+**On a network (Dec 11 2026).** TL_XE=4 first kept a follower off xe's verify (xe/xe_x3v.tl xe_vfy_begin and
+xe_sv_begin returned at once): every peer block was imported whole, 183 ms a height on n4 against ~19 ms, and n4 ran
+53.0k tx/s against TL_XE=3's 155.6k. A follower now verifies under TL_XE=4 as under TL_XE=3: Z builds only the
+leader's receipts, and a peer block's are L's (xe_x3.tl xe_hot_put keeps its receipts loop with x3_vm), after any
+answer Z still owes is waited out (x4_unpend). Two more pieces made it hold on n4: a streamed chunk after the first
+reads the covered ring like the first (x3_ring_need_at refused every chunk past position 0 once x4_covered held, so
+streams ended at reason 7, "the ring and seen reads"), and the one-time ring load also runs after a follower's first
+verified block (xe_x3v.tl x3v_load4), so followers load it in parallel, after their verdict, instead of each leader
+at its first proposal, in turn (four ~0.6 s stalls, whose backlog then expired at VW=10). n4, 6 pairs:
+TL_XE=3 153.0k, TL_XE=4 155.1k tx/s, lost 0 both, verify 19.0 / 18.8 ms a height, replay OK.
+
 The box found one bug the builder could not: x4_leave's early FIN never fired (xe_hot_put spends x3_arm before
 xe_leave), so with general transactions in every block (~21 here) L waited 0.40 us/tx for Z, whose FIN came only
 after the roots (a bundle at 66545145, also past 1812e072); x4_leave now keys on x3_jset. Runs on bundles older

@@ -28,7 +28,7 @@ validators on one box reach about 80k tx/s today (after f2aeae6).
   on CPUs 0-23, MEM_CAP=64G, with /data on tmpfs.
 - txgen on the same box over loopback (CPUs 24-95,120-191, 8 pipes, 600 accounts),
   the tip20 preset on bloat1gf, 300k tx/s offered for 45 s, cold.
-- The documented 300k arguments: `TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0
+- The documented 300k arguments: `TL_XE=4 TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0
   TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPCW=8 TL_RPC_HOLD=220000
   TL_POOL_PENDING=240000 TL_XE_FIN_W=1`, GATE_MIN=3700.
 

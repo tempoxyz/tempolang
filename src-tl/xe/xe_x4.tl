@@ -806,15 +806,20 @@ fn x4_seal_note(txus: u64, bkus: u64) -> u64 {
 // has a cell, which the kernel refuses), no read, and no key left for
 // x3_keys to reuse (x3_rkp, x3_okp: it hashes the slots' and evicted
 // hashes' keys itself).
-fn x4_ring_skip(nc: u64) -> u64 {
-    let j = 0;
+// Positions j0 .. nc (a streamed chunk's, xe_x3v.tl xe_sv_chunk; 0 .. nc
+// for a whole segment): their count kept.
+fn x4_ring_skip(j0: u64, nc: u64) -> u64 {
+    if j0 > nc || nc > PR_MAXTX {
+        return XE_U64;
+    }
+    let j = j0;
     while j < nc && j < PR_MAXTX fuel PR_MAXTX {
         x3_rkp[j] = 0;
         x3_okp[j] = 0;
         j = j + 1;
     }
     x4_n_cov = wadd(x4_n_cov, 1);
-    return nc;
+    return nc - j0;
 }
 
 // Once, at TL_XE=4's first hot segment on the in-memory node (a backend

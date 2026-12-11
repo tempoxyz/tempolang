@@ -52,8 +52,9 @@
 // otherwise it is dropped first (x3_drop) when the block has candidates, as
 // a proposal on another parent drops it. A block with no candidate on a
 // cache that reflects its parent still arms an empty segment, so the cache
-// follows it. Not with TL_XE=4 (its sealer process builds only the
-// leader's hot receipts), not while xe's own proposal runs (xe_pipe.tl
+// follows it. With TL_XE=4 as with TL_XE=3: a peer block's receipts are
+// built on L (the sealer builds only the leader's), after any answer the
+// sealer still owes is waited out (xe_x4.tl x4_unpend). Not while xe's own proposal runs (xe_pipe.tl
 // xpp_busy: the blocks a proposal imports itself take the generic import),
 // on forks other than T12 to T15, in a zone, or with TL_PAR workers.
 // Counters on the XP line (xe_glue.tl) with the verify on: xv_blk= (peer
@@ -131,16 +132,16 @@ fn xe_vfy_lazy() -> u64 {
     return 0;
 }
 
-// 1 when xe's verify is on (read once): by default with TL_XE=3, the
-// generic import with any other TL_XE (TL_XE=4's sealer builds only the
-// leader's receipts); TL_XE_VERIFY=0 keeps the generic import, 1 turns the
+// 1 when xe's verify is on (read once): by default with TL_XE=3 and 4, the
+// generic import with any other TL_XE; TL_XE_VERIFY=0 keeps the generic import, 1 turns the
 // verify on, 2 on with an XVB line a block (x3v_xvb).
 fn x3v_enabled() -> u64 {
     if x3v_on == X3vOn.Unread {
         x3v_on = X3vOn.Off;
         let d = 0;
-        if imp_env(bufaddr(xe_k1), 6, 0) == 3 {
-            d = 1;                   // TL_XE=3's default
+        let m = imp_env(bufaddr(xe_k1), 6, 0);
+        if m == 3 || m == 4 {
+            d = 1;                   // TL_XE=3's and TL_XE=4's default
         }
         let v = imp_env(bufaddr(x3v_k1), 13, d);
         if v == 1 || v == 2 {
@@ -517,10 +518,12 @@ fn xe_vfy_begin(hdr: u64) -> u64 {
         return 0;
     }
     let en = x3v_enabled();
-    if en == 0 || xe_x4 == 1 {
-        if en == 1 {
-            x3v_n_fall = wadd(x3v_n_fall, 1);   // TL_XE=4's sealer takes the leader's receipts only (xe_x4.tl): TL_XE=3 alone
-        }
+    // TL_XE=4: a peer block's receipts are L's, as under TL_XE=3 (xe_x3.tl
+    // xe_hot_put keeps its receipts loop with x3_vm), so the sealer must
+    // be idle first: an answer a refused seal left pending is waited out
+    // before the import writes the kept receipts Z shares (xe_x4.tl)
+    x4_unpend();
+    if en == 0 {
         x3v_keep(hdr);               // the cache follows the block, its segment 0
         return 0;
     }
@@ -676,13 +679,34 @@ fn x3v_begin(hdr: u64) -> u64 {
 // when every check and root matched): the cache follows the block and
 // reflects it, else it is left unkept.
 @after(xe_vfy_begin) fn xe_vfy_end(e: u64) -> u64 {
-    return x3v_end(e);
+    let r = x3v_end(e);
+    x3v_load4();
+    return r;
+}
+
+// TL_XE=4: the whole ring loaded (xe_x4.tl x4_ring_load, once) after a
+// follower's first verified block too, not only at the first hot segment
+// it proposes: on a network every follower loads it after verifying the
+// first loaded block, in parallel and after its verdict, instead of each
+// leader at its first proposal, in turn (four ~0.6 s stalls on n4). The
+// cache then reflects the block just imported (x3_tag), as a leader's does
+// when it loads before its first segment.
+fn x3v_load4() -> u64 {
+    if xe_x4 == 0 || x4_loaded == 1 || x3_valid == 0 || x3_live == X3Live.Live {
+        return 0;
+    }
+    if x3_node_ptr() != load64(xe_misc() + XM_PTR) {
+        return 0;
+    }
+    return x4_ring_load();
 }
 
 // The streamed verify's end (TL_SVER: node/voter.tl vt_sv_finish), for the
 // block xe_sv_begin ran its chunks into: xe_vfy_end's.
 fn xe_sv_close(e: u64) -> u64 {
-    return x3v_end(e);
+    let r = x3v_end(e);
+    x3v_load4();
+    return r;
 }
 
 fn x3v_end(e: u64) -> u64 {
@@ -1017,10 +1041,11 @@ fn x3s_undo() -> u64 {
     x3_vm = 0;
     x3_arm = X3Arm.Off;
     xe_init();
-    if xe_mode != 3 || xpp_busy == 1 || xe_x4 == 1 || x3v_enabled() == 0 {
+    if xe_mode != 3 || xpp_busy == 1 || x3v_enabled() == 0 {
         x3s_why[12] = wadd(x3s_why[12], 1);
         return 0;
     }
+    x4_unpend();                     // TL_XE=4: the sealer idle before L writes the kept receipts it shares
     x3_init();
     if x3_live == X3Live.Live {
         x3s_why[12] = wadd(x3s_why[12], 1);
