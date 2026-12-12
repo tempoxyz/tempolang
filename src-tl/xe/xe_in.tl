@@ -1324,6 +1324,12 @@ unitless xin_facts_gas "a store into the facts slot: its result is a status (0),
         return 0;
     }
     let f0 = xo_faults();
+    // a front worker's queued recoveries of today's path first, so the
+    // batch below queues its own (xe_fe_batch_recover recovers one at a
+    // time, ~4x the batch's cost a signature, while the queue holds any)
+    if srq_n > 0 {
+        fw_flush();
+    }
     xe_fe_batch();
     let i = 0;
     while i < n && i < XFE_B fuel XFE_B {
