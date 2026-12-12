@@ -1837,6 +1837,14 @@ fn kv_norm(z: u64) -> u64 {
     return 0;
 }
 
+// kv_mul_core's register for column k's square term (1 <= k <= 8).
+fn kv_sd(k: u64) -> u64 {
+    if k < 6 {
+        return 4 + k;
+    }
+    return 22 + k;
+}
+
 // mul (sq 0) or sqr (sq 1): [r8] = [r9] [r10] (or [r9]^2).
 fn kv_gen_mul(sq: u64) -> u64 {
     let off = xj_pos;
@@ -1856,7 +1864,7 @@ fn kv_gen_mul(sq: u64) -> u64 {
 }
 
 // The product of zmm0..4 and [r10] (sq 0) or the square of zmm0..4 (sq 1)
-// into zmm10..14, normalized; clobbers zmm10..29.
+// into zmm10..14, normalized; clobbers zmm5..31 (zmm5..9 only by sqr).
 fn kv_mul_core(sq: u64) -> u64 {
     let i = 0;
     let z = 10;
@@ -1888,46 +1896,72 @@ fn kv_mul_core(sq: u64) -> u64 {
         }
     }
     let k = 1;
-    while k < 9 fuel 8 {
-        xjz_vpaddq(10 + k, 10 + k, 18 + k);
-        k = k + 1;
-    }
     if sq == 1 {
+        // the squares a_i^2 of columns 1..8 apart (zmm5..9, 28..30), not
+        // doubled, added after the doubling (columns 0 and 9 direct)
         k = 1;
         while k < 9 fuel 8 {
-            xjz_vpaddq(10 + k, 10 + k, 10 + k);
+            kv_zero(kv_sd(k));
             k = k + 1;
         }
         i = 0;
         while i < 5 fuel 5 {
-            xjz_madd52lo(kv_t(2 * i), i, i);
-            xjz_madd52hi(kv_t(2 * i + 1), i, i);
+            let lo = kv_t(0);
+            if i > 0 {
+                lo = kv_sd(2 * i);
+            }
+            let hi = kv_t(9);
+            if i < 4 {
+                hi = kv_sd(2 * i + 1);
+            }
+            xjz_madd52lo(lo, i, i);
+            xjz_madd52hi(hi, i, i);
             i = i + 1;
         }
     }
-    // columns 5..9: low 52 bits l and the rest h; l R into columns k - 5
-    // and k - 4, h R into k - 4 (column 5 anew in zmm29)
+    k = 1;
+    while k < 9 fuel 8 {
+        xjz_vpaddq(10 + k, 10 + k, 18 + k);
+        if sq == 1 {
+            xjz_vpaddq(10 + k, 10 + k, 10 + k);
+            xjz_vpaddq(10 + k, 10 + k, kv_sd(k));
+        }
+        k = k + 1;
+    }
+    // columns 5..8: low 52 bits l and the rest h; l R into columns k - 5
+    // and k - 4, h R into k - 4; column 9 (below 2^52: the high half of
+    // one product) l R into columns 4 and 5 (5 anew in zmm29). Column
+    // 4's terms in zmm30 and zmm31 apart (one add each after them).
     kv_zero(29);
+    kv_zero(30);
+    kv_zero(31);
+    xjz_madd52lo_bc(30, kv_t(9), KJ_RDI, KV_CST + 24);
+    xjz_madd52hi_bc(29, kv_t(9), KJ_RDI, KV_CST + 24);
     k = 5;
-    while k < 10 fuel 5 {
-        let hi = 29;
-        if k < 9 {
-            hi = kv_t(k - 4);
+    while k < 9 fuel 4 {
+        let hi = kv_t(k - 4);
+        let hl = hi;
+        if k == 8 {
+            hi = 30;
+            hl = 31;
         }
         xjz_vpsrlq(28, kv_t(k), 52);
         kv_m52(kv_t(k));
         xjz_madd52lo_bc(kv_t(k - 5), kv_t(k), KJ_RDI, KV_CST + 24);
         xjz_madd52hi_bc(hi, kv_t(k), KJ_RDI, KV_CST + 24);
-        xjz_madd52lo_bc(hi, 28, KJ_RDI, KV_CST + 24);
+        xjz_madd52lo_bc(hl, 28, KJ_RDI, KV_CST + 24);
         k = k + 1;
     }
-    // the bits from 2^256 up: t4 >> 48 and column 5 times 16
+    // the bits from 2^256 up: column 5 times 16 (early), then t4 >> 48
+    // (below 2^12: its product with 2^256 mod p has no high half)
+    xjz_vpsllq(29, 29, 4);
+    xjz_madd52lo_bc(10, 29, KJ_RDI, KV_CST + 16);
+    xjz_madd52hi_bc(11, 29, KJ_RDI, KV_CST + 16);
+    xjz_vpaddq(30, 30, 31);
+    xjz_vpaddq(14, 14, 30);
     xjz_vpsrlq(28, 14, 48);
     xjz_vpandq_bc(14, 14, KJ_RDI, KV_CST + 8);
-    xjz_vpsllq(29, 29, 4);
-    xjz_vpaddq(28, 28, 29);
     xjz_madd52lo_bc(10, 28, KJ_RDI, KV_CST + 16);
-    xjz_madd52hi_bc(11, 28, KJ_RDI, KV_CST + 16);
     i = 0;
     while i < 4 fuel 4 {
         xjz_vpsrlq(28, 10 + i, 52);
@@ -2117,14 +2151,24 @@ fn kv_mul2_core(sq: u64) -> u64 {
             i = i + 1;
         }
     }
-    // columns 5..9 as kv_mul_core folds them; column 5 anew in zmm0 / zmm15
+    // columns 5..8 as kv_mul_core folds them, column 9 (below 2^52) l R
+    // into columns 4 and 5 (5 anew in zmm0 / zmm15); column 4's terms in
+    // zmm1, zmm2 / zmm16, zmm17 apart (the factors a are dead)
     p = 0;
     while p < 2 fuel 2 {
         kv_zero(15 * p);
+        kv_zero(1 + 15 * p);
+        kv_zero(2 + 15 * p);
+        p = p + 1;
+    }
+    p = 0;
+    while p < 2 fuel 2 {
+        xjz_madd52lo_bc(1 + 15 * p, kv_c2(p, 9), KJ_RDI, KV_CST + 24);
+        xjz_madd52hi_bc(15 * p, kv_c2(p, 9), KJ_RDI, KV_CST + 24);
         p = p + 1;
     }
     k = 5;
-    while k < 10 fuel 5 {
+    while k < 9 fuel 4 {
         p = 0;
         while p < 2 fuel 2 {
             xjz_vpsrlq(30 + p, kv_c2(p, k), 52);
@@ -2133,29 +2177,34 @@ fn kv_mul2_core(sq: u64) -> u64 {
         }
         p = 0;
         while p < 2 fuel 2 {
-            let hi = 15 * p;
-            if k < 9 {
-                hi = kv_c2(p, k - 4);
+            let hi = kv_c2(p, k - 4);
+            let hl = hi;
+            if k == 8 {
+                hi = 1 + 15 * p;
+                hl = 2 + 15 * p;
             }
             xjz_madd52lo_bc(kv_c2(p, k - 5), kv_c2(p, k), KJ_RDI, KV_CST + 24);
             xjz_madd52hi_bc(hi, kv_c2(p, k), KJ_RDI, KV_CST + 24);
-            xjz_madd52lo_bc(hi, 30 + p, KJ_RDI, KV_CST + 24);
+            xjz_madd52lo_bc(hl, 30 + p, KJ_RDI, KV_CST + 24);
             p = p + 1;
         }
         k = k + 1;
+    }
+    // column 5 times 16 (early), then t4 >> 48 (below 2^12: no high half)
+    p = 0;
+    while p < 2 fuel 2 {
+        xjz_vpsllq(15 * p, 15 * p, 4);
+        xjz_madd52lo_bc(kv_c2(p, 0), 15 * p, KJ_RDI, KV_CST + 16);
+        xjz_madd52hi_bc(kv_c2(p, 1), 15 * p, KJ_RDI, KV_CST + 16);
+        xjz_vpaddq(1 + 15 * p, 1 + 15 * p, 2 + 15 * p);
+        xjz_vpaddq(kv_c2(p, 4), kv_c2(p, 4), 1 + 15 * p);
+        p = p + 1;
     }
     p = 0;
     while p < 2 fuel 2 {
         xjz_vpsrlq(30 + p, kv_c2(p, 4), 48);
         xjz_vpandq_bc(kv_c2(p, 4), kv_c2(p, 4), KJ_RDI, KV_CST + 8);
-        xjz_vpsllq(15 * p, 15 * p, 4);
-        xjz_vpaddq(30 + p, 30 + p, 15 * p);
-        p = p + 1;
-    }
-    p = 0;
-    while p < 2 fuel 2 {
         xjz_madd52lo_bc(kv_c2(p, 0), 30 + p, KJ_RDI, KV_CST + 16);
-        xjz_madd52hi_bc(kv_c2(p, 1), 30 + p, KJ_RDI, KV_CST + 16);
         p = p + 1;
     }
     i = 0;
