@@ -208,6 +208,8 @@ var xin_ab: [u8; 4096];        // per position: answered (or gone today's path)
 var xin_idn: [u64; 4096];      // per position: the request id's length
 var xin_tj: [u8; 4096];        // per position: the admission shard whose ring took its record + 1 (0: not published yet)
 var xin_tq: [u64; 4096];       // and its place in that ring
+var xin_mfo: [u64; 4096];      // per position: its mempool-file line's file offset + 1 (0: not a line's)
+var xin_mfn: [u64; 4096];      // and that line's bytes (its line end included)
 var xin_fsh: [u8; 256];        // a flush's records' shards (XFE_B)
 var xin_hc: [u64; 4096];       // staged requests in staging order: connection, position
 var xin_hp: [u64; 4096];
@@ -1956,6 +1958,9 @@ fn xin_fw_answers(d: u64) -> u64 {
         if xin_hn > 0 && xin_free == xin_hp[xin_hh & XIN_NM] {
             break;
         }
+        if xin_mf_redo(xin_free) == 2 {
+            break;                   // the pipe full: from this position next loop
+        }
         xin_ab[i] = 0;
         xin_free = wadd(xin_free, 1);
         k = k + 1;
@@ -2137,6 +2142,8 @@ var xin_mf_buf: [u8; XIN_MFB];
 //          the node input's transactions (as the RPC sockets' bytes)
 //   Write  write(2) of the n bytes at p to the forwarding pipe: what
 //          it took, or an error (EAGAIN when full: over n)
+//   Reread pread(2) of the n bytes at offset xin_mf_ro into p: a line
+//          staged before, again (xin_mf_redo)
 //   Pipe   pipe2(O_NONBLOCK) into the n (8) bytes at p: its two fds
 //          (xin_mf_take, process setup before the workers fork; 64
 //          KB: a full one waits a loop); 0, or pipe2's error
@@ -2145,10 +2152,15 @@ enum XinMfOp {
     Read,
     Write,
     Pipe,
+    Reread,
 }
+var xin_mf_ro: Off;            // Reread's file offset
 @total @span(p, n) fn xin_mf_sys(op: XinMfOp, p: u64, n: u64) -> u64 {
     if op == XinMfOp.Read {
         return syscall6(17, xin_mf_fd, p, n, xin_mf_off, 0, 0);
+    }
+    if op == XinMfOp.Reread {
+        return syscall6(17, xin_mf_fd, p, n, xin_mf_ro, 0, 0);
     }
     if op == XinMfOp.Write {
         if xin_mf_wfd == 0 {
@@ -2183,6 +2195,57 @@ fn xin_mf_fwd(st: u64, i: u64) -> u64 {
         return 2;                    // full (EAGAIN): from this line next loop
     }
     xin_n_mfx = wadd(xin_n_mfx, 1);  // (never: a short pipe write under PIPE_BUF)
+    return 0;
+}
+
+// Position p's mempool-file line, once admission decided it, when its
+// verdict is today's path's (xin_vkind 0: not admitted, already pending,
+// the pool full or included): forwarded to the consensus process's
+// mempool through the pipe, as xin_mf_fwd forwards a line not of the hot
+// shape, so pl_admit decides it as it decides an RPC request admission
+// refused that way (xin_fw_ready). A file line has nobody to retry it:
+// dropped here, a transaction the seen cache could not know (xe_seam_node.tl
+// xsn_sunk: its bucket overwrote a cell expiring at or after it, ~RATE * VW
+// over the cache's 1.5M cells) was refused XadRej.Seen at every validator
+// and never included (n4 RATE 190000: lost 1-44 a run, Dec 12 2026). The
+// line is read again from the file (it is append-only) at the offset
+// xin_mf_line kept. 0 done (or nothing to do), 2 not now (the pipe full).
+var xin_mf_rb: [u8; 4096];
+fn xin_mf_redo(p: u64) -> u64 {
+    let i = p & XIN_NM;
+    let o = xin_mfo[i];
+    if o == 0 {
+        return 0;
+    }
+    xin_mfo[i] = 0;
+    let v = xin_vkind(p);
+    if v != 0 || xin_mf_wfd == 0 {
+        return 0;
+    }
+    let n = xin_mfn[i];
+    if n == 0 {
+        return 0;
+    }
+    if n > 4096 {
+        return 0;
+    }
+    xin_mf_ro = wsub(o, 1);
+    let got = xin_mf_sys(XinMfOp.Reread, mem_sl(bufaddr(xin_mf_rb), 4096, 0, n), n);
+    let last = n - 1;
+    if got != n || mem_ld8(bufaddr(xin_mf_rb), 4096, last) != 10 {
+        xin_n_mfx = wadd(xin_n_mfx, 1);   // (never: the file is append-only)
+        return 0;
+    }
+    let r = xin_mf_sys(XinMfOp.Write, mem_sl(bufaddr(xin_mf_rb), 4096, 0, n), n);
+    if r > n {
+        xin_mfo[i] = o;              // full (EAGAIN): this position next loop
+        return 2;
+    }
+    if r == n {
+        xin_n_mfg = wadd(xin_n_mfg, 1);
+    } else {
+        xin_n_mfx = wadd(xin_n_mfx, 1);   // (never: a short pipe write under PIPE_BUF)
+    }
     return 0;
 }
 
@@ -2303,6 +2366,8 @@ fn xin_mf_line(st: u64, i: u64) -> u64 {
     let p = xin_next;
     xin_idn[p & XIN_NM] = 0;
     xin_ab[p & XIN_NM] = 1;          // nobody waits for its answer
+    xin_mfo[p & XIN_NM] = wadd(wadd(wsub(xin_mf_off, xin_mf_ll), st), 1);
+    xin_mfn[p & XIN_NM] = wadd(wsub(i, st), 1);
     xin_tj[p & XIN_NM] = 0;
     xin_next = wadd(p, 1);
     xin_n_st = wadd(xin_n_st, 1);
