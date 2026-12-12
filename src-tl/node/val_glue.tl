@@ -5170,6 +5170,17 @@ fn vg_sl_on() -> u64 {
     return 1;
 }
 
+// 1 while vg_sl_build builds: the glue may start the block's keep and
+// leave it in flight (xe/xe_glue.tl ppc_keep_start); vg_sl_take finishes it
+// (vgl_keep_wait) before the held block goes out.
+machine VgSlAsync {
+    Off, On;
+    * -> Off;
+    * -> On;
+}
+var vg_sl_async: VgSlAsync;
+var vg_n_sl_unkept: u64;
+
 // node_idle: the pending block, once this validator is known to lead its
 // view, built on n and held.
 fn vg_sl_build() -> u64 {
@@ -5215,7 +5226,9 @@ fn vg_sl_build() -> u64 {
     pb_now = PbNow.Now;
     pr_fx_dd = PrFxDd.On;
     let si0 = vg_n_bp_sent;
+    vg_sl_async = VgSlAsync.On;
     let r = vgl_vt_node_propose(bufaddr(vga_sl_par), vg_sl_view, sx_now[0], bufaddr(vga_sl_out));
+    vg_sl_async = VgSlAsync.Off;
     pr_fx_dd = PrFxDd.Off;
     pb_end();
     vt_extra_n = 0;
@@ -5245,6 +5258,15 @@ fn vg_sl_build() -> u64 {
         return 0;
     }
     vg_sl_st = VgSlSt.None;
+    // its keep finished first (vgl_keep_wait): a block not kept never goes out
+    if vgl_keep_wait(bufaddr(vga_sl_out)) != 1 {
+        if vg_sl_bon == VgSlBon.Out {
+            vg_bp_unsend(vg_sl_bep, vg_sl_bv, vg_sl_bi);
+        }
+        vg_n_sl_unkept = wadd(vg_n_sl_unkept, 1);
+        vg_n_sl_drop = wadd(vg_n_sl_drop, 1);
+        return 0;
+    }
     if view == vg_sl_view && e == vg_sl_ep && mem_eq(parent, bufaddr(vga_sl_par), 32) == 1 && vt_find(bufaddr(vga_sl_out)) < VT_N {
         mem_copy(out, bufaddr(vga_sl_out), 32);
         vg_n_sl_used = wadd(vg_n_sl_used, 1);

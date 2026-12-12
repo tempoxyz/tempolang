@@ -602,6 +602,10 @@ unit PpcKept = ppc_keep;
     if ppc_fd == 0 {
         return 1;
     }
+    if ppcu_nop != 0 {
+        // ppc_keep_start's keep in flight finished first (one at most)
+        ppcu_finish();
+    }
     vt_propose_code = PPC_E_UNKEPT;
     let s = vt_find(out);
     if s >= VT_N {
@@ -746,5 +750,647 @@ unit PpcKept = ppc_keep;
 // vgl_vt_node_propose's "proposed" (1): only after ppc_keep kept it, with
 // its result: a proposal not kept is declined (k 0 does not reach here).
 @after(ppc_keep) @pre(k == 1) @total fn ppc_voted(k: PpcKept) -> u64 {
+    return 1;
+}
+
+
+// ---- the asynchronous keep (TL_PPC_ASYNC, default on) ----
+// node/val_glue.tl's vg_sl_build builds the block of a view this validator
+// leads before the view starts and holds it until node_propose takes it
+// (vg_sl_take); xe_glue.tl keeps such a block with ppc_keep_start, at the
+// build, and vg_sl_take finishes the keep with ppc_keep_wait (through
+// vgl_keep_wait) before it gives the block out, so the proposal reaches the
+// voter only kept, as with ppc_keep: vg_sl_take returns the held block only
+// when ppc_keep_wait returned 1 (ppc_voted_w is @after(ppc_keep_wait)).
+// Meanwhile this thread finalizes and admits, while the kernel's io_uring
+// workers copy the records into the page cache and make them durable (each
+// write IOSQE_ASYNC with RWF_DSYNC: the bytes and what reading them back
+// needs, as fdatasync gives them).
+// ppc_keep_start decides what ppc_keep decides before its writes (the
+// switch, bs_durable, ppc_drop) the same way, at the start; ppc_keep_wait
+// records what ppc_keep records after them (the region taken, the chain's
+// end and sequence, the table) only once every write completed. One keep
+// is in flight at most: ppc_keep and ppc_keep_start finish it first. Its
+// writes read the voter's slot buffers until they complete, so vt_keep_slot
+// and vt_keep_tip (node/voter.tl: the one place a slot's buffer, or the
+// tip's, is written or replaced) wait for them first (vt_io_quiesce, through
+// vt_io_fd and vt_io_n).
+// The writes go out together, not in order: a power loss may leave any of
+// them durable and not the others, as one before ppc_keep's fdatasync may.
+// None of them is voted for until all are, and a switch's region is taken
+// only when every carried copy in it is durable, so the region switched
+// away from still holds every entry until then. A short write, ENOSPC or
+// EDQUOT is a failed append (declined, as a failed sys_pwrite_all); any
+// other error may be the sync's, which leaves the file's contents unknown
+// as a failed fdatasync does: the validator stops. ppc_keep runs instead
+// (synchronously) without a ring (its setup failed or TL_PPC_ASYNC=0), for
+// more than PPCU_REC records, and when TL_PIPE_FAIL is armed for the block.
+const PPCU_N = 64;                       // submission entries
+const PPCU_MASK = 63;
+const PPCU_CQ_N = 128;
+const PPCU_REC = 24;                     // records one keep writes at most
+const PPCU_OPS = 48;                     // two writes each: header, body
+const PPCU_HB = 1728;                    // PPCU_REC headers of PPC_HDR
+const PPCU_SQES_BYTES = 4096;
+const PPCU_M32 = 4294967295;
+const PPCU_HI32 = 18446744069414584320;
+const PPCU_OP_WRITE = 23;                // IORING_OP_WRITE
+const PPCU_SQE_ASYNC = 16;               // IOSQE_ASYNC: a worker issues it
+const PPCU_DSYNC = 2;                    // RWF_DSYNC
+const PPCU_SETUP_SUBMIT_ALL = 128;
+const PPCU_SETUP_NO_SQARRAY = 65536;
+const PPCU_FEAT_SINGLE_MMAP = 1;
+const PPCU_OFF_SQES = 268435456;
+const PPCU_ENTER_GETEVENTS = 1;
+const PPCU_EINTR = 4;
+const PPCU_EAGAIN = 11;
+const PPCU_EBUSY = 16;
+const PPCU_EINVAL = 22;
+const PPCU_ENOSPC = 28;
+const PPCU_EDQUOT = 122;
+
+// The ring: not set up yet, up, or off (keeps run ppc_keep).
+machine PpcuState {
+    Down, Ring, Off;
+    Down -> Ring | Off;
+    Ring -> Ring;
+    Off -> Off;
+}
+var ppcu_state: PpcuState;
+var ppcu_fd: u64;
+var ppcu_flags: u64;
+var ppcu_ring: u64;
+var ppcu_rlen: u64;
+var ppcu_sqes: u64;
+var ppcu_sq_tail_off: u64;
+var ppcu_cq_head_off: u64;
+var ppcu_cq_tail_off: u64;
+var ppcu_cqes_off: u64;
+var ppcu_tail: u64;                      // the SQ tail (u32 counter)
+var ppcu_head: u64;                      // the CQ head
+var ppcu_p: [u8; 128];                   // struct io_uring_params
+var ppcu_key: [u8; 16] = "TL_PPC_ASYNC=";
+var ppcu_hdr: [u8; 1728];                // the in-flight records' headers
+var ppcu_len: [u64; 48];                 // each write's bytes
+var ppcu_res: [u64; 48];                 // and its result (sign-extended)
+var ppcu_nop: u64;                       // writes in flight, 0: no keep is
+// The keep in flight: its record (slot s, bl bytes, block num, digest,
+// sequence number), its switch (sw 1: to region nb, the carried copies
+// ncar records of off bytes, the sequence after them csq), the record's
+// bytes.
+var ppcu_s: u64;
+var ppcu_bl: u64;
+var ppcu_num: u64;
+var ppcu_d: [u8; 32];
+var ppcu_sq: u64;
+// The keep in flight appends where the chain ends (Stay) or switches
+// regions first (Switch: ppc_switch's carried copies, then the record).
+machine PpcuSw {
+    Stay, Switch;
+    * -> Stay;
+    * -> Switch;
+}
+var ppcu_sw: PpcuSw;
+var ppcu_nb: u64;
+var ppcu_off: u64;
+var ppcu_csq: u64;
+var ppcu_ncar: u64;
+var ppcu_rec: u64;
+// ppcu_d's keep was started here (Started) or none was (No); its verdict
+// once finished (Kept, else Declined).
+machine PpcuMine {
+    No, Started;
+    * -> No;
+    * -> Started;
+}
+var ppcu_have: PpcuMine;
+machine PpcuVerdict {
+    Declined, Kept;
+    * -> Declined;
+    * -> Kept;
+}
+var ppcu_lastk: PpcuVerdict;
+// The workers' CPUs registered (ppcu_sys_aff) once the layout is known.
+machine PpcuAff {
+    Unset, Done;
+    Unset -> Done;
+    Done -> Done;
+}
+var ppcu_aff: PpcuAff;
+var ppcu_n_async: u64;                   // keeps started
+var ppcu_n_sync: u64;                    // keeps ppc_keep made instead
+
+unitless ppcu_sq_tail_off "a byte offset into the io_uring ring mapping (io_sqring_offsets.tail), not a file, block or log offset";
+unitless ppcu_cq_head_off "a byte offset into the io_uring ring mapping (io_cqring_offsets.head), not a file, block or log offset";
+unitless ppcu_cq_tail_off "a byte offset into the io_uring ring mapping (io_cqring_offsets.tail), not a file, block or log offset";
+unitless ppcu_cqes_off "a byte offset into the io_uring ring mapping (io_cqring_offsets.cqes), not a file, block or log offset";
+unitless ppcu_len "each in-flight write's byte count (an SQE's len), not a block or record count";
+unitless ppcu_off "the carried copies' bytes in the new region: the JOURNAL.cand offset of the record after them";
+unitless ppcu_ld32.off "a byte offset into the io_uring ring mapping";
+unitless ppcu_st32.off "a byte offset into the io_uring ring mapping";
+unitless ppcu_p32.off "a byte offset into struct io_uring_params";
+unitless ppcu_push.off "the JOURNAL.cand file offset a write goes to (an SQE's off)";
+unitless ppcu_push.len "a write's byte count (an SQE's len)";
+
+world pipe_cand_ur { disk: ppcu_sys_setup, ppcu_sys_enter, ppcu_map_ring, ppcu_map_sqes, ppcu_sys_close; spawn: ppcu_sys_aff; }
+
+// io_uring_register(IORING_REGISTER_IOWQ_AFF) of the pool's CPUs (lib/
+// layout.tl ly_pm: the allowed CPUs less the hot roles' cores): the
+// kernel's workers that copy the records run beside this thread, not on
+// its core (they would take its affinity, one CPU when it is pinned).
+@trusted("raw syscall: io_uring_register(fd, IORING_REGISTER_IOWQ_AFF, ly_pm, 128): the kernel reads the 128-byte CPU mask ly_pm") fn ppcu_sys_aff(fd: u64) -> u64 {
+    return syscall6(427, fd, 17, bufaddr(ly_pm), 128, 0, 0);
+}
+
+@total fn ppcu_sys_setup(entries: u64) -> u64 {
+    return syscall6(425, entries, bufaddr(ppcu_p), 0, 0, 0, 0);
+}
+
+@total fn ppcu_sys_close(fd: u64) -> u64 { return syscall6(3, fd, 0, 0, 0, 0, 0); }
+
+@trusted("raw syscall: io_uring_enter(fd, to_submit, min_complete, flags) with no signal mask; the kernel reads the SQEs ppcu_push wrote and the buffers they name (a header of ppcu_hdr, or a voter slot's bytes that vt_io_quiesce keeps unwritten until the write completes), and writes CQEs into the ring mapping") fn ppcu_sys_enter(fd: u64, sub: u64, minc: u64, fl: u64) -> u64 {
+    return syscall6(426, fd, sub, minc, fl, 0, 0);
+}
+
+@halts("ring setup: halts (77) when the ring mmap fails") @span(return, n) fn ppcu_map_ring(fd: u64, n: u64) -> u64 {
+    let m = syscall6(9, 0, n, 3, 1, fd, 0);
+    if m > 18446744073709547520 {
+        exit(77);
+    }
+    return m;
+}
+
+@halts("ring setup: halts (77) when the SQE mmap fails") @span(return, PPCU_SQES_BYTES) fn ppcu_map_sqes(fd: u64) -> u64 {
+    let m = syscall6(9, 0, PPCU_SQES_BYTES, 3, 1, fd, PPCU_OFF_SQES);
+    if m > 18446744073709547520 {
+        exit(77);
+    }
+    return m;
+}
+
+@trusted("ppcu_ring is 0 or ppcu_map_ring's ppcu_rlen bytes; off % 4 == 0 and off + 8 <= ppcu_rlen checked; halts otherwise") fn ppcu_ld32(off: u64) -> u64 {
+    if ppcu_ring == 0 || off % 4 != 0 || off > ppcu_rlen || ppcu_rlen - off < 8 {
+        exit(77);
+    }
+    return load64(ppcu_ring + off) & PPCU_M32;
+}
+
+// Stores the u32 v at off (the aligned word that holds it, its other half
+// as it was). Called only with no write in flight, so the kernel writes
+// none of the ring's words meanwhile (no SQPOLL: the SQ head moves only in
+// this thread's io_uring_enter; the CQ tail only as writes complete).
+@trusted("ppcu_ring is 0 or ppcu_map_ring's ppcu_rlen bytes; off % 4 == 0 and off + 8 <= ppcu_rlen checked, so the aligned word holding the u32 lies inside; halts otherwise; no write is in flight, so no kernel store races it") fn ppcu_st32(off: u64, v: u64) -> u64 {
+    if ppcu_ring == 0 || off % 4 != 0 || off > ppcu_rlen || ppcu_rlen - off < 8 {
+        exit(77);
+    }
+    let w = off - off % 8;
+    let old = load64(ppcu_ring + w);
+    if off % 8 == 0 {
+        store64(ppcu_ring + w, (old & PPCU_HI32) | (v & PPCU_M32));
+    } else {
+        store64(ppcu_ring + w, (old & PPCU_M32) | ((v & PPCU_M32) << 32));
+    }
+    return 0;
+}
+
+// CQE i (mod PPCU_CQ_N): its user_data, and its res sign-extended.
+@trusted("ppcu_ring holds PPCU_CQ_N CQEs of 16 bytes at ppcu_cqes_off, checked against ppcu_rlen; the index is masked; halts if the ring is unmapped") fn ppcu_cqe_ud(i: u64) -> u64 {
+    if ppcu_ring == 0 || ppcu_cqes_off > ppcu_rlen || ppcu_rlen - ppcu_cqes_off < 16 * PPCU_CQ_N {
+        exit(77);
+    }
+    return load64(ppcu_ring + ppcu_cqes_off + 16 * (i % PPCU_CQ_N));
+}
+
+@trusted("ppcu_ring holds PPCU_CQ_N CQEs of 16 bytes at ppcu_cqes_off, checked against ppcu_rlen; the index is masked; halts if the ring is unmapped") fn ppcu_cqe_res(i: u64) -> u64 {
+    if ppcu_ring == 0 || ppcu_cqes_off > ppcu_rlen || ppcu_rlen - ppcu_cqes_off < 16 * PPCU_CQ_N {
+        exit(77);
+    }
+    let r = load64(ppcu_ring + ppcu_cqes_off + 16 * (i % PPCU_CQ_N) + 8) & PPCU_M32;
+    if r >= 2147483648 {
+        return r | PPCU_HI32;
+    }
+    return r;
+}
+
+@pre(off <= 116) fn ppcu_p32(off: u64) -> u64 {
+    return load64(bufaddr(ppcu_p) + off) & PPCU_M32;
+}
+
+fn ppcu_try_setup(fl: u64) -> u64 {
+    let i = 0;
+    while i < 16 fuel 17 {
+        store64(bufaddr(ppcu_p) + 8 * i, 0);
+        i = i + 1;
+    }
+    store64(bufaddr(ppcu_p) + 8, fl);
+    return ppcu_sys_setup(PPCU_N);
+}
+
+// Checks the kernel's ring against what this file expects and maps it: 1
+// when it fits (and is mapped), else 0 (uring.tl's ur_layout, this ring's
+// sizes).
+fn ppcu_layout(fd: u64) -> u64 {
+    let sq_n = ppcu_p32(0);
+    let cq_n = ppcu_p32(4);
+    let feat = ppcu_p32(20);
+    let sq_tail = ppcu_p32(44);
+    let sq_mask = ppcu_p32(48);
+    let sq_arr = ppcu_p32(64);
+    let cq_head = ppcu_p32(80);
+    let cq_tail = ppcu_p32(84);
+    let cq_mask = ppcu_p32(88);
+    let cqes = ppcu_p32(100);
+    if sq_n != PPCU_N || cq_n != PPCU_CQ_N || (feat & PPCU_FEAT_SINGLE_MMAP) == 0 {
+        return 0;
+    }
+    if sq_tail % 4 != 0 || cq_head % 4 != 0 || cq_tail % 4 != 0 || sq_mask % 4 != 0 || cq_mask % 4 != 0 || cqes % 16 != 0 {
+        return 0;
+    }
+    if sq_tail > 4096 || cq_head > 4096 || cq_tail > 4096 || cqes > 4096 || sq_arr > 1048576 || sq_mask > 4096 || cq_mask > 4096 {
+        return 0;
+    }
+    let nosq = ppcu_flags & PPCU_SETUP_NO_SQARRAY;
+    let len = cqes + 16 * PPCU_CQ_N;
+    if nosq == 0 && sq_arr + 8 + 4 * PPCU_N > len {
+        len = sq_arr + 8 + 4 * PPCU_N;
+    }
+    if sq_tail + 8 > len || cq_head + 8 > len || cq_tail + 8 > len || sq_mask + 8 > len || cq_mask + 8 > len {
+        return 0;
+    }
+    if ppcu_ring == 0 {
+        ppcu_ring = ppcu_map_ring(fd, len);
+        ppcu_rlen = len;
+    }
+    if ppcu_sqes == 0 {
+        ppcu_sqes = ppcu_map_sqes(fd);
+    }
+    ppcu_sq_tail_off = sq_tail;
+    ppcu_cq_head_off = cq_head;
+    ppcu_cq_tail_off = cq_tail;
+    ppcu_cqes_off = cqes;
+    if ppcu_ld32(sq_mask) != PPCU_MASK || ppcu_ld32(cq_mask) != PPCU_CQ_N - 1 {
+        return 0;
+    }
+    if nosq == 0 {
+        if sq_arr % 4 != 0 {
+            return 0;
+        }
+        let i = 0;
+        while i < PPCU_N fuel 65 {
+            ppcu_st32(sq_arr + 4 * i, i);
+            i = i + 1;
+        }
+    }
+    ppcu_tail = ppcu_ld32(sq_tail);
+    ppcu_head = ppcu_ld32(cq_head);
+    return 1;
+}
+
+// 1 when the ring is up: ppcu_init set it up at startup (xe/xe_glue.tl
+// xe_warm, before any fork), off without that (TL_PPC_ASYNC=0, a failed
+// setup, a build that never calls it). The workers' CPUs registered at the
+// first use, once lib/layout.tl reserved the hot roles' cores: a failure
+// leaves them on this thread's CPUs (slower, as safe).
+fn ppcu_on() -> u64 {
+    if ppcu_state != PpcuState.Ring {
+        return 0;
+    }
+    if ppcu_aff == PpcuAff.Unset && ly_done == 1 {
+        ppcu_aff = PpcuAff.Done;
+        if ly_nr != 0 {
+            ppcu_sys_aff(ppcu_fd);
+        }
+    }
+    return 1;
+}
+
+// The ring, set up once at startup: 1 up, 0 off.
+@init fn ppcu_init() -> u64 {
+    if ppcu_state != PpcuState.Down {
+        return 0;
+    }
+    if imp_env(bufaddr(ppcu_key), 13, 1) == 0 {
+        ppcu_state = PpcuState.Off;
+        return 0;
+    }
+    let fl = PPCU_SETUP_SUBMIT_ALL | PPCU_SETUP_NO_SQARRAY;
+    let fd = ppcu_try_setup(fl);
+    if fd == wsub(0, PPCU_EINVAL) {
+        fl = PPCU_SETUP_SUBMIT_ALL;
+        fd = ppcu_try_setup(fl);
+    }
+    if slt(fd, 0) == 1 {
+        ppcu_state = PpcuState.Off;
+        return 0;
+    }
+    ppcu_flags = fl;
+    if ppcu_layout(fd) == 0 {
+        // its mappings stay (unused): the ring is off for the process
+        ppcu_sys_close(fd);
+        ppcu_state = PpcuState.Off;
+        return 0;
+    }
+    ppcu_fd = fd;
+    ppcu_state = PpcuState.Ring;
+    return 1;
+}
+
+// Queues write i: len bytes at addr to JOURNAL.cand at off.
+@trusted("ppcu_sqes is ppcu_map_sqes's PPCU_N SQEs of 64 bytes, the index masked; the write reads len bytes at addr (a header of ppcu_hdr, or the voter slot's bytes vt_rawb gave, which vt_io_quiesce keeps unwritten until it completes)") fn ppcu_push(i: u64, off: u64, addr: u64, len: u64) -> u64 {
+    if ppcu_sqes == 0 || i >= PPCU_OPS || len == 0 || len > PPCU_M32 {
+        exit(77);
+    }
+    let s = ppcu_sqes + 64 * (ppcu_tail & PPCU_MASK);
+    store64(s, PPCU_OP_WRITE | (PPCU_SQE_ASYNC << 8) | wmul(ppc_fd & PPCU_M32, 4294967296));
+    store64(s + 8, off);
+    store64(s + 16, addr);
+    store64(s + 24, len | wmul(PPCU_DSYNC, 4294967296));
+    store64(s + 32, i);
+    store64(s + 40, 0);
+    store64(s + 48, 0);
+    store64(s + 56, 0);
+    ppcu_tail = wadd(ppcu_tail, 1) & PPCU_M32;
+    ppcu_len[i] = len;
+    ppcu_res[i] = 0;
+    return 0;
+}
+
+// Record i's header at ppcu_hdr: magic mg, slot s's bl bytes, block num,
+// digest d, sequence number sq (ppc_put's header). Its address.
+@pre(i < 24) @span(d, 32) fn ppcu_hfill(i: u64, mg: u64, bl: u64, num: u64, d: u64, sq: u64) -> u64 {
+    let h = mem_sl(bufaddr(ppcu_hdr), PPCU_HB, wmul(PPC_HDR, i), PPC_HDR);
+    mem_st64(h, 9, 0, mg);
+    mem_st64(h, 9, 1, bl);
+    mem_st64(h, 9, 2, num);
+    mem_copy(mem_sl(h, PPC_HDR, 24, 32), d, 32);
+    mem_st64(h, 9, 7, sq);
+    mem_st64(h, 9, 8, bs_fnv(BS_FNV0, h, 64));
+    return h;
+}
+
+// Every write in flight complete: each result in ppcu_res, the CQ head
+// past them; the voter's slot buffers free again.
+fn ppcu_reap() -> u64 {
+    let got = 0;
+    let it = 0;
+    while got < ppcu_nop && it < 1048576 fuel 1048576 {
+        it = it + 1;
+        let avail = wsub(ppcu_ld32(ppcu_cq_tail_off), ppcu_head) & PPCU_M32;
+        if avail == 0 {
+            let r = ppcu_sys_enter(ppcu_fd, 0, ppcu_nop - got, PPCU_ENTER_GETEVENTS);
+            if slt(r, 0) == 1 && r != wsub(0, PPCU_EINTR) && r != wsub(0, PPCU_EAGAIN) && r != wsub(0, PPCU_EBUSY) {
+                ppc_stop(14);
+            }
+        } else {
+            let ud = ppcu_cqe_ud(ppcu_head);
+            if ud >= PPCU_OPS {
+                ppc_stop(14);
+            }
+            ppcu_res[ud] = ppcu_cqe_res(ppcu_head);
+            ppcu_head = wadd(ppcu_head, 1) & PPCU_M32;
+            got = got + 1;
+        }
+    }
+    if got < ppcu_nop {
+        ppc_stop(14);
+    }
+    ppcu_st32(ppcu_cq_head_off, ppcu_head);
+    ppcu_nop = 0;
+    vt_io_fd = 0;
+    vt_io_n = 0;
+    return 0;
+}
+
+// Writes [a, b) done: 0 every one whole, 1 a failed append (short, ENOSPC,
+// EDQUOT); any other error stops the validator (the sync's may be lost).
+@pre(b <= 48) fn ppcu_verdict(a: u64, b: u64) -> u64 {
+    let bad = 0;
+    let i = a;
+    while i < b fuel 49 {
+        let r = ppcu_res[i];
+        if r != ppcu_len[i] {
+            if slt(r, 0) == 1 && r != wsub(0, PPCU_ENOSPC) && r != wsub(0, PPCU_EDQUOT) {
+                ppc_stop(15);
+            }
+            bad = 1;
+        }
+        i = i + 1;
+    }
+    return bad;
+}
+
+// 1 while a keep is in flight.
+@total fn ppc_pending() -> u64 {
+    if ppcu_nop != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// Starts keeping our proposal out (ppc_keep's contract, finished by
+// ppc_keep_wait): 1 started, or kept already (no journal); 0 declined.
+@span(out, 32) fn ppc_keep_start(out: u64) -> u64 {
+    if ppc_fd == 0 {
+        return 1;
+    }
+    if ppcu_nop != 0 {
+        ppcu_finish();
+    }
+    vt_propose_code = PPC_E_UNKEPT;
+    let s = vt_find(out);
+    if s >= VT_N {
+        return 0;
+    }
+    let bl = vt_len[s];
+    let num = vt_num[s];
+    if ppcu_on() == 0 || (ppc_fail_h != 0 && num == ppc_fail_h) || ppc_tn >= PPCU_REC {
+        ppcu_n_sync = wadd(ppcu_n_sync, 1);
+        let k = ppc_keep(out);
+        if k != 1 {
+            return 0;
+        }
+        return 1;
+    }
+    ppc_die(1, num);
+    if bl == 0 || bl > PPC_BMAX || wadd(PPC_HDR, bl) > ppc_fmax {
+        return 0;
+    }
+    let rec = wadd(PPC_HDR, bl);
+    let t0 = ppcu_tail;                  // the SQ tail back here on a failure below
+    let sw = PpcuSw.Stay;
+    let nb = ppc_base;
+    let off = ppc_size;
+    let sq = ppc_seq;
+    let i = 0;
+    let op = 0;
+    if ppc_size != 0 && (ppc_above() == 0 || wadd(ppc_size, rec) > ppc_fmax || ppc_tn >= PPC_K) {
+        // ppc_keep's switch, its decisions first (as ppc_switch makes them)
+        let dr = bs_durable();
+        if sk_bad(dr) {
+            ppc_stop(11);
+        }
+        if ppc_drop() == 0 {
+            return 0;
+        }
+        sw = PpcuSw.Switch;
+        nb = 0;
+        if ppc_base == 0 {
+            nb = ppc_fmax;
+        }
+        let tot = 0;
+        while i < ppc_tn && i < PPC_K fuel PPC_K {
+            let s2 = vt_find(mem_sl(bufaddr(ppc_td), PPC_TD, wmul(32, i), 32));
+            if s2 >= VT_N || vt_len[s2] == 0 || vt_len[s2] > PPC_BMAX {
+                ppc_say_fail(12);
+                return 0;
+            }
+            tot = wadd(tot, wadd(PPC_HDR, vt_len[s2]));
+            i = i + 1;
+        }
+        if wadd(tot, rec) > ppc_fmax {
+            ppc_say_fail(12);
+            return 0;
+        }
+        sq = wmul(ppc_tag, PPC_TAG);
+        ppc_tag = wadd(ppc_tag, 1);
+        off = 0;
+        i = 0;
+        while i < ppc_tn && i < PPC_K && i < 23 fuel PPCU_REC {
+            let d = mem_sl(bufaddr(ppc_td), PPC_TD, wmul(32, i), 32);
+            let s2 = vt_find(d);
+            if s2 >= VT_N {
+                ppcu_tail = t0;
+                return 0;
+            }
+            let b2 = vt_len[s2];
+            if b2 == 0 || b2 > PPC_BMAX {
+                ppcu_tail = t0;
+                return 0;
+            }
+            if op + 2 > PPCU_OPS {
+                ppcu_tail = t0;
+                return 0;
+            }
+            let h = ppcu_hfill(i, PPC_MAGIC_C, b2, ppc_tnum[i], d, sq);
+            ppcu_push(op, wadd(nb, off), h, PPC_HDR);
+            ppcu_push(op + 1, wadd(wadd(nb, off), PPC_HDR), vt_rawb(s2, b2), b2);
+            op = op + 2;
+            off = wadd(off, wadd(PPC_HDR, b2));
+            sq = wadd(sq, 1);
+            i = i + 1;
+        }
+        if i != ppc_tn {
+            // never: ppc_tn < PPCU_REC checked above
+            ppcu_tail = t0;
+            return 0;
+        }
+    }
+    if i >= PPCU_REC || op + 2 > PPCU_OPS {
+        ppcu_tail = t0;
+        return 0;
+    }
+    ppcu_ncar = i;
+    let hr = ppcu_hfill(i, PPC_MAGIC, bl, num, out, sq);
+    ppcu_push(op, wadd(nb, off), hr, PPC_HDR);
+    ppcu_push(op + 1, wadd(wadd(nb, off), PPC_HDR), vt_rawb(s, bl), bl);
+    op = op + 2;
+    ppcu_have = PpcuMine.Started;
+    ppcu_lastk = PpcuVerdict.Declined;
+    ppcu_s = s;
+    ppcu_bl = bl;
+    ppcu_num = num;
+    mem_copy(bufaddr(ppcu_d), out, 32);
+    ppcu_sq = sq;
+    ppcu_sw = sw;
+    ppcu_nb = nb;
+    ppcu_off = off;
+    ppcu_csq = sq;
+    ppcu_rec = rec;
+    // the voter's slot buffers stay unwritten until these complete
+    vt_io_fd = wadd(ppcu_fd, 1);
+    vt_io_n = op;
+    ppcu_nop = op;
+    ppcu_st32(ppcu_sq_tail_off, ppcu_tail);
+    let tries = 0;
+    let r = ppcu_sys_enter(ppcu_fd, op, 0, 0);
+    while slt(r, 0) == 1 && tries < 64 fuel 64 {
+        if r != wsub(0, PPCU_EINTR) && r != wsub(0, PPCU_EAGAIN) && r != wsub(0, PPCU_EBUSY) {
+            break;
+        }
+        tries = tries + 1;
+        r = ppcu_sys_enter(ppcu_fd, op, 0, 0);
+    }
+    if r != op {
+        // never on a ring that set up (SUBMIT_ALL takes every entry): the
+        // file's contents unknown
+        ppc_stop(16);
+    }
+    ppcu_n_async = wadd(ppcu_n_async, 1);
+    return 1;
+}
+
+// The keep in flight finished (ppcu_lastk its verdict): 1 kept, 0
+// declined (the next record goes over this one, as after ppc_keep's).
+fn ppcu_finish() -> u64 {
+    if ppcu_nop == 0 {
+        if ppcu_lastk == PpcuVerdict.Kept {
+            return 1;
+        }
+        return 0;
+    }
+    ppcu_lastk = PpcuVerdict.Declined;
+    let nop = ppcu_nop;
+    ppcu_reap();
+    let ro = wmul(2, ppcu_ncar);
+    if ppcu_ncar >= PPCU_REC || ro > 46 {
+        ppc_stop(14);
+    }
+    if ppcu_sw == PpcuSw.Switch {
+        if ppcu_verdict(0, ro) != 0 {
+            // the carried copies not all written: the region stays (ppc_switch's 0)
+            ppc_say_fail(7);
+            return 0;
+        }
+        ppc_base = ppcu_nb;
+        ppc_size = ppcu_off;
+        ppc_seq = ppcu_csq;
+        ppc_n_carry = wadd(ppc_n_carry, ppcu_ncar);
+        ppc_n_switch = wadd(ppc_n_switch, 1);
+    }
+    if ro + 2 != nop || ppcu_verdict(ro, ro + 2) != 0 {
+        ppc_say_fail(7);
+        return 0;
+    }
+    ppc_size = wadd(ppc_size, ppcu_rec);
+    ppc_seq = wadd(ppcu_sq, 1);
+    ppc_tadd(bufaddr(ppcu_d), ppcu_num);
+    ppc_n_keep = wadd(ppc_n_keep, 1);
+    ppc_die(2, ppcu_num);
+    vt_propose_code = 0;
+    ppcu_lastk = PpcuVerdict.Kept;
+    return 1;
+}
+
+// Block d's keep, finished: what its ppc_keep_start's writes came to (1
+// kept, 0 declined), or 1 when this process started none for d (ppc_keep
+// kept it synchronously: vgl_vt_node_propose returned 1 only then).
+unit PpcKeptW = ppc_keep_wait;
+@span(d, 32) fn ppc_keep_wait(d: u64) -> PpcKeptW {
+    if ppcu_nop != 0 {
+        ppcu_finish();
+    }
+    if ppcu_have == PpcuMine.Started && mem_eq(bufaddr(ppcu_d), d, 32) == 1 {
+        if ppcu_lastk == PpcuVerdict.Kept {
+            return 1;
+        }
+        return 0;
+    }
+    return 1;
+}
+
+
+
+// vg_sl_take's "the held block goes out" (1): only after ppc_keep_wait kept it.
+@after(ppc_keep_wait) @pre(k == 1) @total fn ppc_voted_w(k: PpcKeptW) -> u64 {
     return 1;
 }
