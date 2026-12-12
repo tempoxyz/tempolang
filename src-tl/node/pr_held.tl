@@ -218,6 +218,7 @@ fn mh_held(s: u64) -> u64 {
 const MH_XN = 2097152;             // cells (a power of two)
 const MH_XP = 16;                  // a probe's cells
 const MH_XKEEP = 8;                // blocks a final mark outlives its finalization
+const MH_XPFD = 8;                 // hashes ahead whose probe cells mh_xblock and mh_xfinal prefetch (mh_xpf)
 // On once xe_in.tl xin_mf_take took the mempool file (for the life of the
 // process).
 machine MhX {
@@ -326,6 +327,26 @@ fn mh_xfind(k: u64) -> u64 {
     return 0;
 }
 
+// Hash h32's probe cells on their way (a hint: nothing read or faulted):
+// mh_xput reads its key cells and the marks of those in use and writes
+// one cell of each table, each a miss in tables of 16 MiB, ~32k hashes a
+// block twice (its marks after the vote, then final).
+@span(h32, 32) fn mh_xpf(h32: u64) -> u64 {
+    let i = mh_xkey(h32) & (MH_XN - 1);
+    mh_pf(mh_xk, i);
+    mh_pf(mh_xk, wadd(i, 8));
+    mh_pf(mh_xnum, i);
+    mh_pf(mh_xdk, i);
+    mh_pf(mh_xfz, i);
+    return 0;
+}
+
+// Word i of the table at a on its way (a passes a global array's address).
+@total fn mh_pf(a: u64, i: u64) -> u64 {
+    prefetch(wadd(a, wmul(8, i)));
+    return 0;
+}
+
 // The first n hashes of mempool.tl's current kept slot (mp_hxp) are block
 // num's, of digest d32: marked (a no-op unless mh_xon).
 @span(d32, 32) fn mh_xblock(d32: u64, num: u64, n: u64) -> u64 {
@@ -335,6 +356,10 @@ fn mh_xfind(k: u64) -> u64 {
     let dk = mp_key(d32);
     let k = 0;
     while k < n && k < MP_HXN fuel MP_HXN {
+        let ka = wadd(k, MH_XPFD);
+        if ka < n && ka < MP_HXN {
+            mh_xpf(mp_hxp(ka));
+        }
         mh_xput(mp_hxp(k), num, dk, 0);
         k = k + 1;
     }
@@ -357,6 +382,10 @@ fn mh_xfind(k: u64) -> u64 {
     let dk = mp_key(d32);
     let k = 0;
     while k < n && k < MP_HXN fuel MP_HXN {
+        let ka = wadd(k, MH_XPFD);
+        if ka < n && ka < MP_HXN {
+            mh_xpf(mp_hxp(ka));
+        }
         mh_xput(mp_hxp(k), num, dk, 1);
         k = k + 1;
     }

@@ -980,6 +980,23 @@ fn xe_src_gone(r: u64) -> u64 {
 // every validator pools every line, so most of a pool's records go in the
 // others' blocks), 2 when its valid_before is past (before now_s: no block
 // can include it), else 0.
+// xe_src_sweep's prefetch for ref r (a hint, nothing read past what
+// xe_src_fgone reads): k 0 its record's line, 1 its held mark (the record's
+// hash read: the line k 0 asked for).
+fn xe_src_pf(r: u64, k: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 && mh_xon == MhX.On && xsa_mpos(r) == 0 {
+            let x = xe_src_rec(r);
+            if k == 0 {
+                prefetch(x + XR_HASH);
+            } else {
+                mh_xpf(x + XR_HASH);
+            }
+        }
+    }
+    return 0;
+}
+
 fn xe_src_fgone(r: u64, now_s: u64) -> u64 {
     if XSV_ADM == 1 {
         if xin_src_on() == 1 && mh_xon == MhX.On && xsa_mpos(r) == 0 {
@@ -1008,7 +1025,10 @@ fn xe_src_fgone(r: u64, now_s: u64) -> u64 {
 const XSV_SWN = 131072;              // refs a sweep walks at most (XSV_N)
 const XSV_SWK = 4096;                // refs in a row kept that end it
 const XSV_SWB = 524288;              // XSV_SWN * 4
+const XSV_SWP = 32;                  // refs a sweep pops at a time (their lookups prefetched)
+const XSV_SWPB = 128;                // XSV_SWP * 4
 var xsv_one: [u8; 8];
+var xsv_swp: [u8; XSV_SWPB];         // the popped refs (u32)
 var xsv_sw: [u8; XSV_SWB];           // the kept refs (u32), back to the head
 var xsv_n_sweep: u64;                // refs the sweeps freed
 var xsv_n_swx: u64;                  // and dropped as expired
@@ -1021,29 +1041,57 @@ fn xe_src_sweep() -> u64 {
     let kept = 0;
     let run = 0;
     let c = 0;
-    while c < XSV_SWN && run < XSV_SWK fuel XSV_SWN {
-        c = c + 1;
-        if xe_src_pop(1, bufaddr(xsv_one)) == 0 {
+    let it = 0;
+    while it < XSV_SWN && c < XSV_SWN && run < XSV_SWK fuel XSV_SWN {
+        it = it + 1;
+        // XSV_SWP refs at a time: their records, then their held marks, on
+        // their way before each is asked (records of admission's slab and
+        // marks of node/pr_held.tl's 16 MiB tables: a miss each)
+        let m = xe_src_pop(XSV_SWP, bufaddr(xsv_swp));
+        if m == 0 || m > XSV_SWP {
             break;
         }
-        let r = xe_ld32(bufaddr(xsv_one));
-        let g = xe_src_fgone(r, now_s);
-        if g == 1 {
-            xe_src_fin(bufaddr(xsv_one), 1);
-            n = n + 1;
-            run = 0;
-        } else if g == 2 {
-            xe_src_drop(r);
-            xsv_n_swx = wadd(xsv_n_swx, 1);
-            n = n + 1;
-            run = 0;
-        } else {
-            xe_st32(mem_sl(bufaddr(xsv_sw), XSV_SWB, wmul(kept, 4), 4), r);
-            kept = kept + 1;
-            run = run + 1;
+        c = wadd(c, m);
+        let i = 0;
+        while i < m && i < XSV_SWP fuel XSV_SWP {
+            xe_src_pf(xe_ld32(mem_sl(bufaddr(xsv_swp), XSV_SWPB, wmul(i, 4), 4)), 0);
+            i = i + 1;
+        }
+        let i1 = 0;
+        while i1 < m && i1 < XSV_SWP fuel XSV_SWP {
+            xe_src_pf(xe_ld32(mem_sl(bufaddr(xsv_swp), XSV_SWPB, wmul(i1, 4), 4)), 1);
+            i1 = i1 + 1;
+        }
+        let i2 = 0;
+        while i2 < m && i2 < XSV_SWP fuel XSV_SWP {
+            let rp = mem_sl(bufaddr(xsv_swp), XSV_SWPB, wmul(i2, 4), 4);
+            let r = xe_ld32(rp);
+            let g = 0;
+            if run < XSV_SWK {
+                g = xe_src_fgone(r, now_s);    // (past the end: kept, back in order)
+            }
+            if g == 1 {
+                xe_st32(bufaddr(xsv_one), r);
+                xe_src_fin(bufaddr(xsv_one), 1);
+                n = wadd(n, 1);
+                run = 0;
+            } else if g == 2 {
+                xe_src_drop(r);
+                xsv_n_swx = wadd(xsv_n_swx, 1);
+                n = wadd(n, 1);
+                run = 0;
+            } else if kept < XSV_SWN {
+                xe_st32(mem_sl(bufaddr(xsv_sw), XSV_SWB, wmul(kept, 4), 4), r);
+                kept = kept + 1;
+                run = wadd(run, 1);
+            }
+            i2 = i2 + 1;
         }
     }
     let k = kept;
+    if k > XSV_SWN {
+        k = XSV_SWN;
+    }
     while k > 0 fuel XSV_SWN {
         k = k - 1;
         xe_src_requeue(xe_ld32(mem_sl(bufaddr(xsv_sw), XSV_SWB, wmul(k, 4), 4)));
