@@ -111,7 +111,8 @@ const X4_LOGM = 507;               // transferWithMemo's: 0xf9 0x01 0xf8, 157 + 
 // the header and the list's header in front of them (x4_rs_block)
 const X4_BODY = 131072;            // where the items start: room for the block's header before them
 const X4_BB = 8519680;             // X4_BODY + XPP_CAP
-const X4_SHT = 9043968;            // the shared region: Z's control region (X4_SHB), then the block buffer (X4_BB)
+const X4_SHT = 11141120;           // the shared region: Z's control region (X4_SHB), the block buffer (X4_BB), then the key workers' region (X4K_SHB at X4_KOFF)
+const X4_KOFF = 9043968;           // the key workers' region in it (X4_SHB + X4_BB)
 
 var x4_sh: u64;                    // Z's control region (shared), mapped once before the fork
 var x4_vb: u64;                    // Z: its values (private)
@@ -370,25 +371,36 @@ fn x4_fork_skip(on: u64) -> u64 {
     x4_wr(X4_C_REQ, 0);
     x4_wr(X4_C_DONE, 0);
     x4_seq = 0;
-    let me = xo_getpid();
-    flush();
-    x4_fork_skip(1);
-    let pid = xo_fork();
-    if pid == 0 {
-        ly_child();          // off the pinned leader's core (lib/layout.tl)
-        if x4_rseal == 1 {
-            ly_child_l3();   // and on the leader's L3: the seal's handoff stays in one CCD
-        }
-        x4_zmain(me);
-        xo_exit(0);
-        return 0;
-    }
-    x4_fork_skip(0);
+    let pid = x4_spawn(xo_getpid(), X4K_WMAX);
     if sk_bad(pid) == 1 {
         exit(X4_HALT);
     }
     x4_pid = pid;
     return 1;
+}
+
+// A child of L forked (one fork site for Z and the key workers): Z when w
+// is X4K_WMAX, else key worker w; L gets its pid. The child never returns
+// here: its loop runs until L dies (PDEATHSIG).
+fn x4_spawn(me: u64, w: u64) -> u64 {
+    flush();
+    x4_fork_skip(1);
+    let pid = xo_fork();
+    if pid == 0 {
+        ly_child();          // off the pinned leader's core (lib/layout.tl)
+        if w < X4K_WMAX {
+            x4k_main(me, w);
+        } else {
+            if x4_rseal == 1 {
+                ly_child_l3();   // and on the leader's L3: the seal's handoff stays in one CCD
+            }
+            x4_zmain(me);
+        }
+        xo_exit(0);
+        return 0;
+    }
+    x4_fork_skip(0);
+    return pid;
 }
 
 // Startup (drivers/sx_validator.tl main, once node_start forked the node's
@@ -417,27 +429,28 @@ fn x4_fork_skip(on: u64) -> u64 {
 // region with the post, and K copies them into its own globals before it
 // runs the passes. A dead or late K: L runs the part itself (x4k_wait).
 const X4K_SHB = 2097152;           // the region: control page, refs, two hint arrays
-const X4K_C_REQ = 0;               // L: the post's sequence number (K sleeps on it)
-const X4K_C_DONE = 64;             // K: the last sequence number it answered
-const X4K_C_H0 = 128;              // L: K's first position
+const X4K_C_REQ = 0;               // L: worker w's post's sequence number (it sleeps on it), at 256 w
+const X4K_C_DONE = 64;             // worker w: the last sequence number it answered
+const X4K_C_H0 = 128;              // L: worker w's first position
 const X4K_C_H1 = 192;              // L: its end
 const X4K_REFS = 4096;             // the refs (u32), by position
 const X4K_RKP = 135168;            // x3_rkp's words, by position
 const X4K_OKP = 397312;            // x3_okp's words, by position
 const X4K_MIN = 4096;              // smaller segments stay on L
-const X4K_SPIN = 4096;             // L's spins before it sleeps on K's answer
+const X4K_SPIN = 4096;             // L's spins before it sleeps on a worker's answer
+const X4K_WMAX = 8;                // workers at most (TL_X3_KW=1 .. 8)
 var x4k_k: [u8; 16] = "TL_X3_KW=";
-var x4k_sh: u64;                   // the region (0: none)
-var x4k_pid: u64;                  // K's pid (0: off)
+var x4k_nw: u64;                   // the workers forked (0: off)
+var x4k_pidv: [u64; 8];            // worker w's pid (0: dead or never forked)
 var x4k_seq: u64;
-var x4k_n_job: u64;                // L: posts K answered
-var x4k_n_late: u64;               // L: posts L ran itself (K dead)
-var x4k_n_wus: u64;                // L: us waited for K
-var x4k_why: u64;                  // L: 0 not asked (TL_X3_KW unset), 1 running, 2 the scratch already mapped, 3 the fork failed
+var x4k_n_job: u64;                // L: posts every worker answered
+var x4k_n_late: u64;               // L: parts L ran itself (a worker dead)
+var x4k_n_wus: u64;                // L: us waited for the workers
+var x4k_why: u64;                  // L: 0 not asked (TL_X3_KW unset), 1 running, 2 the scratch already mapped, 3 a fork failed
 
+// The workers' region: X4K_SHB bytes of Z's shared region (x4_regm).
 @span(return, X4K_SHB) fn x4k_m() -> u64 {
-    if x4k_sh == 0 { exit(X4_HALT); }
-    return x4k_sh;
+    return mem_sl(x4_regm(), X4_SHT, X4_KOFF, X4K_SHB);
 }
 
 @pre(o <= 4088) fn x4k_rd(o: u64) -> u64 {
@@ -449,89 +462,91 @@ var x4k_why: u64;                  // L: 0 not asked (TL_X3_KW unset), 1 running
     return 0;
 }
 
+// Worker w's control word at o (X4K_C_*): its 256-byte line.
+@pre(w < X4K_WMAX && o <= 192) fn x4k_cw(w: u64, o: u64) -> u64 {
+    return mem_sl(x4k_m(), X4K_SHB, 256 * w + o, 8);
+}
+
 // xe_x3.tl's scratch lines and key caches made shared (xe_glue.tl's
 // startup mappings call this before their first use; their accessors map
-// them private when still 0), under TL_XE=4 and TL_X3_KW=1 only.
-var x4k_shm: u64;                  // 1: x3_tsm_p and x3_mkm_p are shared mappings made here
+// them private when still 0), under TL_XE=4 and TL_X3_KW>=1 only.
+var x4k_tsm: u64;                  // the shared x3_tsm_p made here (0: none)
 fn x4k_pre() -> u64 {
-    if x4k_shm != 0 {
-        return 0;
-    }
-    x4k_shm = 2;
-    if xe_mode_env() != 4 || imp_env(bufaddr(x4k_k), 9, 0) != 1 || x3_tsm_p != 0 || x3_mkm_p != 0 {
+    if x3_tsm_p != 0 || x3_mkm_p != 0 || xe_mode_env() != 4 || imp_env(bufaddr(x4k_k), 9, 0) == 0 {
         return 0;
     }
     x3_tsm_p = nd_mmap_shared(X3_TSB);
     x3_mkm_p = nd_mmap_shared(X3_MKA);
-    x4k_shm = 1;
+    x4k_tsm = x3_tsm_p;
     return 0;
 }
 
-// K forked once (x4_warm) under TL_XE=4 and TL_X3_KW=1, before xe_x3.tl's
-// scratch and key caches exist (they are mapped shared then); nothing when
-// either was already made private.
+// The workers forked once (x4_warm) under TL_XE=4 and TL_X3_KW=N (N of
+// them, at most X4K_WMAX), before xe_x3.tl's scratch and key caches exist
+// (they are mapped shared then); nothing when either was already made
+// private.
 fn x4k_start() -> u64 {
-    if x4k_sh != 0 || xe_mode_env() != 4 {
+    if x4k_nw != 0 || x4_sh == 0 || xe_mode_env() != 4 {
         return 0;
     }
-    if imp_env(bufaddr(x4k_k), 9, 0) != 1 {
+    let nw = imp_env(bufaddr(x4k_k), 9, 0);
+    if nw == 0 {
         return 0;
+    }
+    if nw > X4K_WMAX {
+        nw = X4K_WMAX;
     }
     x4k_pre();
-    if x4k_shm != 1 {
+    if x4k_tsm == 0 || x4k_tsm != x3_tsm_p {
         x4k_why = 2;
         return 0;
     }
-    x4k_sh = xo_map(X4K_SHB, 0);
     xo_populate(x4k_m(), 4096);
-    x4k_wr(X4K_C_REQ, 0);
-    x4k_wr(X4K_C_DONE, 0);
     x4k_seq = 0;
-    let me = xo_getpid();
-    flush();
-    x4_fork_skip(1);
-    let pid = xo_fork();
-    if pid == 0 {
-        ly_child();
-        x4k_main(me);
-        xo_exit(0);
-        return 0;
-    }
-    x4_fork_skip(0);
-    if sk_bad(pid) == 1 {
-        x4k_sh = 0;
-        x4k_why = 3;
-        return 0;
-    }
-    x4k_pid = pid;
     x4k_why = 1;
-    return 1;
+    let me = xo_getpid();
+    let w = 0;
+    while w < nw && w < X4K_WMAX fuel X4K_WMAX {
+        store64(x4k_cw(w, X4K_C_REQ), 0);
+        store64(x4k_cw(w, X4K_C_DONE), 0);
+        let pid = x4_spawn(me, w);
+        if sk_bad(pid) == 1 {
+            x4k_why = 3;
+            break;
+        }
+        x4k_pidv[w] = pid;
+        w = w + 1;
+    }
+    x4k_nw = w;
+    return w;
 }
 
-// K's loop: a post's refs and hints into its own globals, then
+// Worker w's loop: a post's refs and hints into its own globals, then
 // x3_keys_at over its part; it dies with L.
-fn x4k_main(ppid: u64) -> u64 {
+@pre(w < X4K_WMAX) fn x4k_main(ppid: u64, w: u64) -> u64 {
     xo_pdeath(ppid);
     keccak_use_jit();
     // the keccak batch's pointer arrays (xe_nb.tl xe_kam) were in a mapping
-    // K forked without: its own
+    // the worker forked without: its own
     xe_ka = xo_map(XE_KAB, XO_PRIV);
     if xm_base != 0 {
         xm_attach(1 << XM_R_RECS);
     }
     let sh = x4k_m();
+    let rq = x4k_cw(w, X4K_C_REQ);
+    let dn = x4k_cw(w, X4K_C_DONE);
     let last = 0;
     let it = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
         it = it + 1;
-        let q = load64(mem_sl(sh, X4K_SHB, X4K_C_REQ, 8));
+        let q = load64(rq);
         if q == last {
             if it % 64 == 0 {
-                xo_wait(mem_sl(sh, X4K_SHB, X4K_C_REQ, 8), q, 100000000);
+                xo_wait(rq, q, 100000000);
             }
         } else {
-            let h0 = x4k_rd(X4K_C_H0);
-            let h1 = x4k_rd(X4K_C_H1);
+            let h0 = load64(x4k_cw(w, X4K_C_H0));
+            let h1 = load64(x4k_cw(w, X4K_C_H1));
             if h0 < h1 && h1 <= PR_MAXTX {
                 let i = h0;
                 while i < h1 fuel PR_MAXTX {
@@ -542,8 +557,8 @@ fn x4k_main(ppid: u64) -> u64 {
                 }
                 x3_keys_at(h0, h1);
             }
-            store64(mem_sl(sh, X4K_SHB, X4K_C_DONE, 8), q);
-            xo_wake(mem_sl(sh, X4K_SHB, X4K_C_DONE, 8), 1);
+            store64(dn, q);
+            xo_wake(dn, 1);
             last = q;
             it = 0;
         }
@@ -551,13 +566,49 @@ fn x4k_main(ppid: u64) -> u64 {
     return 0;
 }
 
-// x3_keys(h) on L: positions m .. h - 1 posted to K, 0 .. m - 1 run here,
-// then K's answer (or the part run here when K died).
+// Part k of nw + 1 equal parts of 0 .. h: its first position.
+fn x4k_cut(k: u64, nw: u64, h: u64) -> u64 {
+    let d = wadd(nw, 1);
+    if d == 0 {
+        return h;
+    }
+    return wmul(h, k) / d;
+}
+
+// Worker w's answer to post q, or its part run here when it died: 1 when
+// the worker answered.
+@pre(w < X4K_WMAX) fn x4k_wait(w: u64, q: u64, h0: u64, h1: u64) -> u64 {
+    let dn = x4k_cw(w, X4K_C_DONE);
+    let it = 0;
+    while it < 18446744073709551615 fuel 18446744073709551615 {
+        if load64(dn) == q {
+            return 1;
+        }
+        if it > X4K_SPIN {
+            xo_wait(dn, load64(dn), 2000000);
+            if it % 64 == 0 && xo_wait4(x4k_pidv[w], 1, RT_CH_XE_X4) == x4k_pidv[w] {
+                // the worker died: off from here on, its part run here
+                x4k_pidv[w] = 0;
+                x4k_n_late = wadd(x4k_n_late, 1);
+                x3_keys_at(h0, h1);
+                return 0;
+            }
+        }
+        it = it + 1;
+    }
+    x3_keys_at(h0, h1);
+    return 0;
+}
+
+// x3_keys(h) on L: 0 .. h split into nw + 1 parts, part 0 run here and
+// part w + 1 posted to worker w, then every worker's answer (or a dead
+// one's part run here).
 fn x4k_keys(h: u64) -> u64 {
-    if x4k_pid == 0 || x3_vm == 1 || h < X4K_MIN || h > PR_MAXTX {
+    let nw = x4k_nw;
+    if nw == 0 || nw > X4K_WMAX || x3_vm == 1 || h < X4K_MIN || h > PR_MAXTX {
         return x3_keys_at(0, h);
     }
-    let m = h / 2;
+    let m = x4k_cut(1, nw, h);
     let sh = x4k_m();
     let i = m;
     while i < h fuel PR_MAXTX {
@@ -566,33 +617,38 @@ fn x4k_keys(h: u64) -> u64 {
         store64(mem_sl(sh, X4K_SHB, X4K_OKP + 8 * i, 8), x3_okp[i]);
         i = i + 1;
     }
-    x4k_wr(X4K_C_H0, m);
-    x4k_wr(X4K_C_H1, h);
     x4k_seq = wadd(x4k_seq, 1);
     let q = x4k_seq;
-    x4k_wr(X4K_C_REQ, q);
-    xo_wake(mem_sl(sh, X4K_SHB, X4K_C_REQ, 8), 1);
+    let w = 0;
+    while w < nw && w < X4K_WMAX fuel X4K_WMAX {
+        if x4k_pidv[w] != 0 {
+            store64(x4k_cw(w, X4K_C_H0), x4k_cut(w + 1, nw, h));
+            store64(x4k_cw(w, X4K_C_H1), x4k_cut(w + 2, nw, h));
+            store64(x4k_cw(w, X4K_C_REQ), q);
+            xo_wake(x4k_cw(w, X4K_C_REQ), 1);
+        }
+        w = w + 1;
+    }
     x3_keys_at(0, m);
     let t0 = imp_now_us();
-    let it = 0;
-    while it < 18446744073709551615 fuel 18446744073709551615 {
-        if load64(mem_sl(sh, X4K_SHB, X4K_C_DONE, 8)) == q {
-            x4k_n_job = wadd(x4k_n_job, 1);
-            x4k_n_wus = wadd(x4k_n_wus, wsub(imp_now_us(), t0));
-            return 0;
+    let all = 1;
+    let w2 = 0;
+    while w2 < nw && w2 < X4K_WMAX fuel X4K_WMAX {
+        let a = x4k_cut(w2 + 1, nw, h);
+        let b = x4k_cut(w2 + 2, nw, h);
+        if x4k_pidv[w2] == 0 {
+            x3_keys_at(a, b);
+            all = 0;
+        } else if x4k_wait(w2, q, a, b) == 0 {
+            all = 0;
         }
-        if it > X4K_SPIN {
-            xo_wait(mem_sl(sh, X4K_SHB, X4K_C_DONE, 8), load64(mem_sl(sh, X4K_SHB, X4K_C_DONE, 8)), 2000000);
-            if it % 64 == 0 && xo_wait4(x4k_pid, 1, RT_CH_XE_X4) == x4k_pid {
-                // K died: off from here on, its part run here
-                x4k_pid = 0;
-                x4k_n_late = wadd(x4k_n_late, 1);
-                return x3_keys_at(m, h);
-            }
-        }
-        it = it + 1;
+        w2 = w2 + 1;
     }
-    return x3_keys_at(m, h);
+    if all == 1 {
+        x4k_n_job = wadd(x4k_n_job, 1);
+    }
+    x4k_n_wus = wadd(x4k_n_wus, wsub(imp_now_us(), t0));
+    return 0;
 }
 
 // ---- L: the posts -------------------------------------------------------------------
