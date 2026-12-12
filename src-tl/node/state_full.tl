@@ -876,10 +876,20 @@ fn sf_seal_pf(j: u64, jn: u64) -> u64 {
     prefetch(sf_set_ep + q);
     prefetch(sf_set_ep + q + 8);
     prefetch(sf_set_ep + q + 16);
+    // every line the walk reads: an account's bytes 32..143 (exists,
+    // nonce, balance, code hash, commitment: two or three lines of a
+    // 304-byte record), a slot's value at 40..71 (152-byte records, so 3
+    // in 8 values cross a line); the value's first line alone left the
+    // second a miss the walk waited on (~30% of its time)
     if load64(jr) == 1 {
-        prefetch(st_ar(e) + ST_A_NONCE);
+        let a = st_ar(e);
+        prefetch(a + ST_A_EXISTS);
+        prefetch(a + ST_A_CH + 16);
+        prefetch(a + ST_A_CC + 31);
     } else {
-        prefetch(st_sr(e) + ST_S_VAL);
+        let s = st_sr(e);
+        prefetch(s + ST_S_VAL);
+        prefetch(s + ST_S_VAL + 31);
     }
     return 0;
 }

@@ -59,6 +59,7 @@
 
 const XPP_CAP = 8388608;             // block bytes: PR_CAP
 const XPP_REFB = 131072;             // PR_MAXTX * 4: a block's refs
+const XPP_HPF = 16;                  // records ahead whose hash xe_seal_keep_pre prefetches
 const XPP_ROUNDS = 4;                // executions a block, at most
 const XFN_N = 64;                    // sealed blocks waiting for finalization
 const XFN_RN = 524288;               // their refs' ring (4 * XSV_N refs)
@@ -156,6 +157,7 @@ var xpp_th_tq: u64;                  // the post whose root the last xpp_txroot 
 // two passes over them) leaves L. 0: xpp_block on L.
 var xpp_k_blkh: [u8; 16] = "TL_XE_BLKH=";
 var xpp_n_bh: u64;                   // blocks sealed around the helper's list
+var xpp_n_kcp: u64;                  // of them (and the sealer's, TL_XE_RSEAL), copied into the builder's buffer to keep
 
 // TL_XE_SEALH (read once, at xpp_th_start, with TL_XE_TXRH): both of the
 // seal's tries on xe_seal.tl's helper. 0: as TL_XE_TXRH says. 1 (the
@@ -1702,6 +1704,12 @@ fn xe_seal_keep_pre() -> u64 {
     }
     let k = 0;
     while k < n && k < MP_HXN fuel PR_MAXTX {
+        // the hash XPP_HPF records ahead: each is a miss in admission's
+        // pool slab, which the copy below otherwise waits on in turn
+        let ka = k + XPP_HPF;
+        if ka < n && ka < MP_HXN {
+            prefetch(xe_src_rec(xe_ld32(bufaddr(xpp_refs) + ka * 4)) + XR_HASH);
+        }
         let r = xe_ld32(bufaddr(xpp_refs) + k * 4);
         let x = xe_src_rec(r);
         mem_copy(mp_hxp(k), x + XR_HASH, 32);
@@ -1795,6 +1803,18 @@ fn xpv_take() -> u64 {
         xpv_ok = 1;
     }
     return xpv_ok;
+}
+
+// The block x4_bkp holds (len bytes), when it is not the builder's
+// buffer, copied into it (rep movsb: node/voter.tl vt_copy): 1 copied.
+fn xpp_keep_cp(len: Len) -> u64 {
+    let b = x4_bkp();
+    if b == 0 || xpp_buf == 0 || b == xpp_buf || len > XPP_CAP || len < 4096 {
+        return 0;
+    }
+    vt_copy(mem_sl(xpp_buf, XPP_CAP, 0, len), b, XPP_CAP, len);
+    xpp_n_kcp = wadd(xpp_n_kcp, 1);
+    return 1;
 }
 
 @budget(stage=xe_seal, us_tx=1.5, ratchet=20, field=P.seal_us, per=P.t)
@@ -1953,7 +1973,15 @@ fn xpv_take() -> u64 {
     keccak256(bk + xpp_hoff, xpp_hlen, out);
     if xpp_dirty == 0 && vt_self_check == 0 {
         xe_seal_keep(out);
-        vt_node_keep(out, bk, len, num, ts_ms, parent);
+        // a block around a helper's list (TL_XE_BLKH, TL_XE_RSEAL) into
+        // the builder's buffer by x86_jit.tl's rep movsb, which the slot
+        // then takes by a swap (vt_keep_slot): its own copy was tl0's word
+        // loop, ~2.1 ms of each seal at ~4.2 MB a block
+        let kb = bk;
+        if xpp_keep_cp(len) == 1 {
+            kb = xpp_buf;
+        }
+        vt_node_keep(out, kb, len, num, ts_ms, parent);
         let s = vt_find(out);
         if s < VT_N && mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 1 {
             if vt_st[s] != VtSt.Valid && ovl_on() == 1 {
