@@ -8131,18 +8131,30 @@ fn imp_sv_end(n: u64) -> u64 {
     if imp_root_every <= 1 || imp_u(hdr, I_NUMBER) % imp_root_every == 0 {
         state_root_pre();
     }
-    if xe_rroot(imp_root_m()) == 0 {
-        if trie_root(imp_root_m()) != IfRes.Ok {
-            return ImpErr.UnavTrie;
+    // the receipts root on xe's helper (its last chunk posted it,
+    // xe/xe_x3v.tl xe_sv_rpost): taken after the state root, which runs
+    // while the helper roots them (imp_sv_rr); else rooted here
+    let rh = xe_sv_rposted();
+    if rh == 0 {
+        if xe_rroot(imp_root_m()) == 0 {
+            if trie_root(imp_root_m()) != IfRes.Ok {
+                return ImpErr.UnavTrie;
+            }
         }
-    }
-    if mem_eq(imp_root_m(), pool_span(fld(inner, I_RECEIPTS_ROOT), 32), 32) == 0 {
-        return ImpErr.ReceiptsRoot;
+        if mem_eq(imp_root_m(), pool_span(fld(inner, I_RECEIPTS_ROOT), 32), 32) == 0 {
+            return ImpErr.ReceiptsRoot;
+        }
     }
     if mem_eq(imp_bloom_m(), pool_span(fld(inner, I_BLOOM), 256), 256) == 0 {
         return ImpErr.Bloom;
     }
     if imp_root_every > 1 && imp_u(hdr, I_NUMBER) % imp_root_every != 0 {
+        if rh == 1 {
+            let re = imp_sv_rr(inner);
+            if re != 0 {
+                return re;
+            }
+        }
         imp_root_deferred = 1;
         if imp_exec_reached == ImpReach.Executed {
             imp_exec_reached = ImpReach.Rooted;
@@ -8158,8 +8170,31 @@ fn imp_sv_end(n: u64) -> u64 {
     if mem_eq(imp_root_m(), pool_span(fld(inner, I_STATE_ROOT), 32), 32) == 0 {
         return ImpErr.StateRoot;
     }
+    if rh == 1 {
+        let re2 = imp_sv_rr(inner);
+        if re2 != 0 {
+            return re2;
+        }
+    }
     if imp_exec_reached == ImpReach.Executed {
         imp_exec_reached = ImpReach.Rooted;
+    }
+    return 0;
+}
+
+// imp_sv_end's receipts root from xe's helper (xe/xe_pipe.tl xe_sv_rroot:
+// the receipts trie closed then), against the header's (inner its inner
+// list): 0 when equal, else the code.
+var imp_sv_rrb: [u8; 32];
+fn imp_sv_rr(inner: u64) -> u64 {
+    let rr = bufaddr(imp_sv_rrb);
+    if xe_sv_rroot(rr) == 0 {
+        if trie_root(rr) != IfRes.Ok {
+            return ImpErr.UnavTrie;
+        }
+    }
+    if mem_eq(rr, pool_span(fld(inner, I_RECEIPTS_ROOT), 32), 32) == 0 {
+        return ImpErr.ReceiptsRoot;
     }
     return 0;
 }

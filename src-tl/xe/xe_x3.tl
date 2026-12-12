@@ -4108,6 +4108,12 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
         }
         imp_gas_sum = cum;
         x3s_cum = cum;
+        // the chunk's receipts to xe_seal.tl's helper too (the receipts trie
+        // the innermost open one, its entries in key order: else nothing
+        // goes there and the finish roots the trie on L)
+        if sti_depth > 0 {
+            xsl_lput(sti_marks[sti_depth - 1], k0, h);
+        }
         return h;
     }
     x3_hb = 0;

@@ -1502,6 +1502,44 @@ fn xpp_th_take(q: u64, n: u64) -> u64 {
     return 1;
 }
 
+// node/import.tl imp_sv_end: 1 when the streamed block's receipts root is
+// on xe_seal.tl's helper (xe_x3v.tl xe_sv_rpost posted it), so the finish
+// takes the state root first and the receipts root after it
+// (xe_sv_rroot), else 0.
+fn xe_sv_rposted() -> u64 {
+    if x3s_rq != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// imp_sv_end's receipts root: the helper's answer to the stream's post
+// (xsl_rwait; its copy in the region rooted on L, xsl_rlocal, when the
+// helper died or refused), then the receipts trie closed as xe_rroot
+// closes it: 1. Without a post, or when neither gives a root (the trie
+// still open): xe_rroot's.
+@span(out, 32) fn xe_sv_rroot(out: u64) -> u64 {
+    let q = x3s_rq;
+    x3s_rq = 0;
+    if q == 0 || sti_depth == 0 {
+        return xe_rroot(out);
+    }
+    let m = sti_marks[sti_depth - 1];
+    if m >= mpt_n || mpt_n - m != xsl_rn {
+        xsl_rwait(q, bufaddr(xsl_hrr));  // (its answer goes nowhere: the trie is not the post's)
+        return xe_rroot(out);
+    }
+    if xsl_rwait(q, out) != 0 {
+        if xsl_rlocal(out) != 0 {
+            return xe_rroot(out);
+        }
+    }
+    x3s_n_rh = wadd(x3s_n_rh, 1);
+    sti_depth = sti_depth - 1;
+    mpt_truncate(m);
+    return 1;
+}
+
 // At the seal, the helper's receipts root for post q (the block's last
 // build's, xe_rroot) into xpp_rr: 0. Its answer lost (the helper died) or
 // refused, L roots its own copy of the trie (xsl_rlocal). TL_XE_SEALH=2:

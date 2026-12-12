@@ -945,6 +945,8 @@ var x3s_n_undo: u64;               // of those, their kernel run taken back (x3s
 var x3s_ran: u64;                  // the stream's positions the kernel ran (0 .. x3s_ran)
 var x3s_why: [u64; 16];            // by reason (above)
 var x3s_us: u64;                   // us in xe_sv_chunk
+var x3s_rq: u64;                   // the stream's receipts post (xe_sv_rpost: xe_seal.tl xsl_lpost's sequence number; 0: none)
+var x3s_n_rh: u64;                 // streams whose receipts root the helper gave (xe_pipe.tl xe_sv_rroot)
 
 @pre(w < 16) fn x3s_fail(w: u64) -> u64 {
     x3s_why[w] = wadd(x3s_why[w], 1);
@@ -961,6 +963,7 @@ fn xe_sv_abort() -> u64 {
         x3_arr = x3s_arr;
     }
     x3s_on = X3sOn.Off;
+    x3s_rq = 0;
     x3_arm = X3Arm.Off;
     x3_live = X3Live.Off;
     x3_valid = 0;                    // the arenas are neither block's: dropped at their next use, unless
@@ -1125,8 +1128,35 @@ fn x3s_undo() -> u64 {
         xsl_init();                  // x3_tail's encoder's constants (xe_seal.tl)
     }
     x3v_nb = 0;
+    x3s_rq = 0;
+    xsl_lbegin();                    // its receipts on the helper as the chunks run (xe_seal.tl)
     x3s_on = X3sOn.On;
     return 1;
+}
+
+// node/val_glue.tl, the stream's transaction count known (its final part):
+// told to xe_seal.tl's helper, which lays out the receipts trie of that
+// many ahead (xsl_ltot), so the post at the end finds the layout made.
+fn xe_sv_total(n: u64) -> u64 {
+    if x3s_on == X3sOn.Off || x3_vm == 0 {
+        return 0;
+    }
+    return xsl_ltot(n);
+}
+
+// node/val_glue.tl vg_sv_pump, the stream's last chunk run: its receipts
+// root posted to xe_seal.tl's helper (xsl_lpost: the values every chunk put
+// there, xe_x3.tl xe_hot_put, and the leaf hashes the helper made from
+// them meanwhile), so it roots them while the finish runs (node/voter.tl
+// vt_sv_finish) and node/import.tl imp_sv_end takes the answer
+// (xe_pipe.tl xe_sv_rroot) after the state root. Its sequence number, 0
+// when nothing was posted (the finish roots the trie on L).
+fn xe_sv_rpost() -> u64 {
+    if x3s_on == X3sOn.Off || x3_vm == 0 || x3s_rq != 0 {
+        return x3s_rq;
+    }
+    x3s_rq = xsl_lpost(x3s_n);
+    return x3s_rq;
 }
 
 @span(recs, n) fn xe_sv_chunk(recs: u64, n: u64, k: u64) -> u64 {
@@ -1379,7 +1409,7 @@ fn xe_sv_end() -> u64 {
     return h;
 }
 
-var x3s_w: [u8; 80] = "svr_blk svr_tx svr_ck svr_ab svr_us svr_why svr_undo ";
+var x3s_w: [u8; 80] = "svr_blk svr_tx svr_ck svr_ab svr_us svr_why svr_undo svr_rh ";
 
 // " <the k-th name of x3s_w>=<v>".
 fn x3s_kv(k: u64, v: u64) -> u64 {
@@ -1412,6 +1442,7 @@ fn x3s_summary() -> u64 {
     x3s_kv(3, x3s_n_ab);
     x3s_kv(4, x3s_us);
     x3s_kv(6, x3s_n_undo);
+    x3s_kv(7, x3s_n_rh);
     x3s_kv(5, x3s_why[1]);
     let w = 2;
     while w < 13 fuel 16 {

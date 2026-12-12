@@ -47,6 +47,10 @@ const XRC_E = 160;
 @total fn xe_sv_end() -> u64 { return 18446744073709551615; }
 @total fn xe_sv_abort() -> u64 { return 0; }
 @total fn xe_sv_close(e: u64) -> u64 { return 0; }
+@total fn xe_sv_rpost() -> u64 { return 0; }
+@total fn xe_sv_total(n: u64) -> u64 { return 0; }
+@total fn xe_sv_rposted() -> u64 { return 0; }
+@total @span(out, 32) fn xe_sv_rroot(out: u64) -> u64 { return 0; }
 
 // xe_pipe.tl's proposal: the plain build
 var xpp_xfail: u64;

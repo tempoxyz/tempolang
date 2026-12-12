@@ -286,6 +286,20 @@ const XSL_S_RTE = 608;            // and when it answered
 const XSL_S_R2TE = 640;           // the second helper's: when it answered
 const XSL_S_R2ON = 40;            // the caller's: the second helper's pid once its fork succeeded, else 0 (the first helper waits for its half only then)
 const XSL_R2MIN = 64;             // a deepest level of fewer nodes is not split
+// a streamed block's receipts on the helper (xsl_lbegin, xsl_lput,
+// xsl_lpost: node/val_glue.tl's TL_SVER through xe/xe_x3v.tl): the stream's
+// values copied into the receipts part chunk by chunk as it runs, and the
+// helper hashes their leaves while the stream goes on (xsl_lwork); the
+// receipts post at the stream's end then roots them taking those hashes
+// (xsl_lref), so only the branches and the leaves it has not reached are
+// left to it
+const XSL_S_LID = 704;            // the caller's: the stream whose values the receipts part holds (0: none)
+const XSL_S_LN = 712;             // the caller's: its values in place, 0 .. LN - 1
+const XSL_S_RLID = 720;           // the caller's: the receipts post's stream, whose leaf hashes it takes (0: none)
+const XSL_S_LTOT = 728;           // the caller's: the open stream's transaction count once known (0: not yet)
+const XSL_LVMAX = 4096;           // a value past this many bytes gets no leaf hash ahead
+const XSL_LHB = 4194304;          // XSL_MAXN * 32
+const XSL_LP0 = 72057594037927968; // xsl_hpw(i, kl, 0, 2): a leaf's empty path, 0x20, its one byte
 enum XslH2 {
     One,
     Two,
@@ -294,6 +308,16 @@ var xsl_h2want: XslH2;            // Two: xsl_start forks the second helper too
 var xsl_sh2: u64;                 // its references' mapping (0: no second helper)
 var xsl_h2pid: u64;
 var xsl_h2n: u64;                 // receipts roots the first helper took the second's half for
+var xsl_lh: [u8; XSL_LHB];        // the helper's: value k's leaf hash, its path empty (xsl_lhash)
+var xsl_lhid: [u64; XSL_MAXN];    // the stream that hash is of (0: none)
+var xsl_luse: u64;                // the helper's: the stream whose leaf hashes xsl_hlev takes (xsl_rserve; 0: none)
+var xsl_llid: u64;                // the helper's: the stream its leaf hashes follow
+var xsl_lhk: u64;                 // its values hashed, 0 .. xsl_lhk - 1
+var xsl_lho: u64;                 // their bytes' end in the region
+var xsl_lseq: u64;                // the caller's: the last stream's id
+var xsl_lid: u64;                 // the caller's: the open stream's (0: none, or its values left)
+var xsl_lk: u64;                  // its values in place
+var xsl_lo: u64;                  // their bytes' end in the region
 
 // ---- small helpers ----
 
@@ -1531,33 +1555,39 @@ fn xsl_pf(t: u64, x: u64) -> u64 {
             o = 0;
             h = 0;
         }
-        let len = xsl_fast(t, x, o);
-        if len == 0 {
-            xsl_flush(h);
-            o = 0;
-            h = 0;
-            len = xsl_fast(t, x, 0);
+        let hit = 0;
+        if xsl_luse != 0 {
+            hit = xsl_lref(x);       // its reference from the stream's leaf hashes
         }
-        if len == 0 || len == XSL_SBT {
-            let p = xsl_plen(t, x);
-            if p > XSL_SB - 16 {
-                return xsl_halt();
-            }
-            len = rlp_hlen(p) + p;
-            if len > XSL_SB - o {
+        if hit == 0 {
+            let len = xsl_fast(t, x, o);
+            if len == 0 {
                 xsl_flush(h);
                 o = 0;
                 h = 0;
+                len = xsl_fast(t, x, 0);
             }
-            if xsl_nput(t, x, o, p) != len {
+            if len == 0 || len == XSL_SBT {
+                let p = xsl_plen(t, x);
+                if p > XSL_SB - 16 {
+                    return xsl_halt();
+                }
+                len = rlp_hlen(p) + p;
+                if len > XSL_SB - o {
+                    xsl_flush(h);
+                    o = 0;
+                    h = 0;
+                }
+                if xsl_nput(t, x, o, p) != len {
+                    return xsl_halt();
+                }
+            }
+            if len > XSL_SB - o || h >= XSL_HB {
                 return xsl_halt();
             }
+            h = xsl_queue(x, o, len, h, out);
+            o = o + len;
         }
-        if len > XSL_SB - o || h >= XSL_HB {
-            return xsl_halt();
-        }
-        h = xsl_queue(x, o, len, h, out);
-        o = o + len;
         x = x + 1;
     }
     xsl_flush(h);
@@ -1711,7 +1741,7 @@ fn xsl_serve(ppid: u64) -> u64 {
             if rq != rlast {
                 xsl_rserve(rq);
                 rlast = rq;
-            } else {
+            } else if xsl_lwork() == 0 {
                 xo_wait(sh + XSL_S_BELL, bell, 100000000);
             }
         } else if r == XSL_STOP {
@@ -1848,7 +1878,9 @@ fn xsl_rserve(q: u64) -> u64 {
     if n <= XSL_MAXN {
         e = xsl_rvals(n);
         if e == 0 {
+            xsl_luse = load64(sh + XSL_S_RLID);
             e = xsl_root2(q, n, bufaddr(xsl_hrr));
+            xsl_luse = 0;
         }
     }
     std_bytes_cp32(sh + XSL_S_RROOT, bufaddr(xsl_hrr));
@@ -2196,6 +2228,7 @@ fn xsl_hgone() -> u64 {
 // helper, entries xsl_mpt_root would not take, more bytes than the region
 // holds, or the helper died), and the caller roots them itself.
 fn xsl_rpost(m: u64) -> u64 {
+    xsl_lid = 0;                     // an open stream's values are overwritten: its root is the caller's
     if xsl_sh == 0 || xsl_ready == XslReady.Unset || m >= mpt_n {
         return 0;
     }
@@ -2229,6 +2262,7 @@ fn xsl_rpost(m: u64) -> u64 {
     }
     xsl_rn = n;
     store64(sh + XSL_S_RN, n);
+    store64(sh + XSL_S_RLID, 0);
     xsl_rseq = wadd(xsl_rseq, 1);
     if xsl_rseq >= XSL_STOP {
         xsl_rseq = 1;
@@ -2286,6 +2320,237 @@ fn xsl_rpost(m: u64) -> u64 {
         return e;
     }
     return xsl_root(n, out);
+}
+
+// ---- a streamed block's receipts (XSL_S_LID) ----
+
+// The caller: a stream opens (node/val_glue.tl TL_SVER, xe_x3v.tl
+// xe_sv_begin), no value in place yet: any receipts post still unanswered
+// waited for (the region is rewritten from here), the stream's id (never
+// 0, never again) given to the helper. Its id, else 0 (no helper: the
+// stream's receipts root stays the caller's).
+fn xsl_lbegin() -> u64 {
+    xsl_lid = 0;
+    if xsl_sh == 0 || xsl_ready == XslReady.Unset {
+        return 0;
+    }
+    let sh = xsl_shp();
+    if xsl_rseq != 0 && load64(sh + XSL_S_RDONE) != xsl_rseq {
+        if xsl_rwait(xsl_rseq, bufaddr(xsl_hrr)) == XSL_E_HELPER {
+            return 0;
+        }
+    }
+    if xsl_sh == 0 {
+        return 0;
+    }
+    xsl_lseq = wadd(xsl_lseq, 1);
+    xsl_lid = xsl_lseq;
+    xsl_lk = 0;
+    xsl_lo = XSL_S_RV;
+    xsl_rn = 0;                      // no post's copy left in the region (xsl_rlocal)
+    // its count before its id, so the helper never reads the last
+    // stream's count under this id (x86 keeps stores in order)
+    store64(sh + XSL_S_LN, 0);
+    store64(sh + XSL_S_LTOT, 0);
+    store64(sh + XSL_S_LID, xsl_lid);
+    return xsl_lid;
+}
+
+// The caller: the open stream's transaction count n (its receipts trie's
+// entries at its end), so the helper lays that trie out while idle
+// (xsl_lwork) and the post at the end finds it made (xsl_shape's n). 0.
+fn xsl_ltot(n: u64) -> u64 {
+    if xsl_lid == 0 || xsl_sh == 0 || n > XSL_MAXN {
+        return 0;
+    }
+    let sh = xsl_shp();
+    store64(sh + XSL_S_LTOT, n);
+    store64(sh + XSL_S_BELL, wadd(load64(sh + XSL_S_BELL), 1));
+    xo_wake(sh + XSL_S_BELL, 1);
+    return 0;
+}
+
+// The caller: the open stream's values k0 .. k1 - 1, mpt.tl's entries
+// m + k0 .. m + k1 - 1 (entry m + k's key rlp(k), as xsl_mpt_root takes
+// them), copied into the region's receipts part after its earlier ones,
+// then the helper told, so it hashes their leaves while the stream goes
+// on. 0, else 1: the stream's values left (an entry not in order, or past
+// the region), its root the caller's.
+fn xsl_lput(m: u64, k0: u64, k1: u64) -> u64 {
+    if xsl_lid == 0 || xsl_sh == 0 || k0 != xsl_lk || k1 < k0 || k1 > XSL_MAXN || m > mpt_n {
+        xsl_lid = 0;
+        return 1;
+    }
+    let sh = xsl_shp();
+    let lp = mpt_sl(sh, XSL_SH, XSL_S_RL, 8 * XSL_MAXN);
+    let o = xsl_lo;
+    let k = k0;
+    while k < k1 && k < XSL_MAXN fuel XSL_MAXN {
+        let e = wadd(m, k);
+        if e >= mpt_n || xsl_mkey(e, k) == 0 {
+            xsl_lid = 0;
+            return 1;
+        }
+        let vl = mpt_vl(e);
+        if vl == 0 || vl > XSL_VMAX || o > XSL_SH || vl > XSL_SH - o {
+            xsl_lid = 0;
+            return 1;
+        }
+        xsl_vcopy(mpt_sl(sh, XSL_SH, o, vl), mpt_vp(e, vl), vl);
+        store64(lp + 8 * k, vl);
+        o = o + vl;
+        k = k + 1;
+    }
+    xsl_lo = o;
+    xsl_lk = k1;
+    // the values and lengths before the count, and it before the doorbell
+    store64(sh + XSL_S_LN, k1);
+    store64(sh + XSL_S_BELL, wadd(load64(sh + XSL_S_BELL), 1));
+    xo_wake(sh + XSL_S_BELL, 1);
+    return 0;
+}
+
+// The caller: the open stream's receipts root posted, its n values in
+// place (xsl_lput): the helper roots them as an xsl_rpost's, taking the
+// leaf hashes it made ahead (xsl_rserve, xsl_lref); xsl_rwait takes the
+// root, xsl_rlocal roots the region's copy when the helper died. Its
+// sequence number, else 0: nothing posted, the caller roots the trie.
+fn xsl_lpost(n: u64) -> u64 {
+    let lid = xsl_lid;
+    xsl_lid = 0;
+    if lid == 0 || xsl_sh == 0 || n != xsl_lk || n < 2 || n > XSL_MAXN {
+        return 0;
+    }
+    let sh = xsl_shp();
+    xsl_rn = n;
+    store64(sh + XSL_S_RN, n);
+    store64(sh + XSL_S_RLID, lid);
+    xsl_rseq = wadd(xsl_rseq, 1);
+    if xsl_rseq >= XSL_STOP {
+        xsl_rseq = 1;
+    }
+    if xsl_h2pid != 0 {
+        store64(sh + XSL_S_R2REQ, xsl_rseq);
+        xo_wake(sh + XSL_S_R2REQ, 1);
+    }
+    store64(sh + XSL_S_RT0, xo_now());
+    store64(sh + XSL_S_RREQ, xsl_rseq);
+    store64(sh + XSL_S_BELL, wadd(load64(sh + XSL_S_BELL), 1));
+    xo_wake(sh + XSL_S_BELL, 1);
+    return xsl_rseq;
+}
+
+// The helper, idle between posts: the leaves of the stream the caller
+// names (XSL_S_LID) hashed up to its values in place (XSL_S_LN), at most
+// 1024 a call so a post waits at most one batch. 1 when it hashed some,
+// else 0 (nothing new: it waits on the doorbell).
+fn xsl_lwork() -> u64 {
+    let sh = xsl_shp();
+    let lid = load64(sh + XSL_S_LID);
+    if lid == 0 {
+        return 0;
+    }
+    if lid != xsl_llid {
+        xsl_llid = lid;
+        xsl_lhk = 0;
+        xsl_lho = XSL_S_RV;
+    }
+    let ln = load64(sh + XSL_S_LN);
+    let hk = xsl_lhk;
+    if ln > XSL_MAXN || hk >= ln {
+        // its leaves caught up: its trie's layout made ahead once its
+        // count is known (an n the post then finds, xsl_shape)
+        let lt = load64(sh + XSL_S_LTOT);
+        if lt >= 2 && lt <= XSL_MAXN && lt != xsl_sn {
+            xsl_shape(lt);
+            return 1;
+        }
+        return 0;
+    }
+    let k1 = ln;
+    if wsub(ln, hk) > 1024 {
+        k1 = wadd(hk, 1024);
+    }
+    xsl_lhash(lid, hk, k1);
+    return 1;
+}
+
+// The helper: values k0 .. k1 - 1 of stream lid (the region's receipts
+// part, from xsl_lho), each one's leaf with an empty path (rlp([0x20,
+// value]), the leaf a value whose key the branches above it take whole)
+// hashed into xsl_lh in keccak256_many batches and tagged lid. A length
+// out of range (the caller rewriting the region for another stream) stops
+// this stream's hashes; values of one byte or past XSL_LVMAX get none.
+fn xsl_lhash(lid: u64, k0: u64, k1: u64) -> u64 {
+    let sh = xsl_shp();
+    let lp = mpt_sl(sh, XSL_SH, XSL_S_RL, 8 * XSL_MAXN);
+    let sb = bufaddr(xsl_sb);
+    let o = xsl_lho;
+    let so = 0;
+    let h = 0;
+    let k = k0;
+    while k < k1 && k < XSL_MAXN fuel XSL_MAXN {
+        let vl = load64(lp + 8 * k);
+        if vl == 0 || vl > XSL_VMAX || o > XSL_SH || vl > XSL_SH - o {
+            xsl_flush(h);
+            xsl_lhk = XSL_MAXN + 1;    // no more for this stream
+            return 0;
+        }
+        xsl_lhid[k] = 0;
+        if vl >= 2 && vl <= XSL_LVMAX {
+            let vh = xsl_hw(0x80, vl);
+            let vhl = (vh >> 56) & 7;
+            let p = 1 + vhl + vl;
+            let lh = xsl_hw(0xc0, p);
+            let lhl = (lh >> 56) & 7;
+            let len = lhl + p;
+            if so > XSL_SBF || h >= XSL_HB || len > XSL_SB - so {
+                xsl_flush(h);
+                so = 0;
+                h = 0;
+            }
+            let w = mpt_sl(sb, XSL_SBT, so, 32);
+            store64(w, lh & 0xffffffffffffff);
+            store64(w + lhl, 0x20);
+            store64(w + lhl + 1, vh & 0xffffffffffffff);
+            let d = mpt_sl(sb, XSL_SB, wadd(so, wsub(len, vl)), vl);
+            xsl_vcopy(d, mpt_sl(sh, XSL_SH, o, vl), vl);
+            xsl_hs[h] = sb + so;
+            xsl_hl[h] = len;
+            xsl_hd[h] = mpt_sl(bufaddr(xsl_lh), XSL_LHB, 32 * k, 32);
+            xsl_lhid[k] = lid;       // (read only once this returns, after the flush)
+            h = h + 1;
+            so = so + len;
+        }
+        o = o + vl;
+        k = k + 1;
+    }
+    xsl_flush(h);
+    xsl_lho = o;
+    xsl_lhk = k;
+    return 0;
+}
+
+// xsl_hlev, the helper rooting stream xsl_luse's receipts: node x's
+// reference from xsl_lh when x is a leaf (not the root) of an entry whose
+// leaf hash that stream made, its path empty in this layout (the leaf
+// xsl_lhash encoded): 1, else 0 (the node is encoded and hashed as usual).
+fn xsl_lref(x: u64) -> u64 {
+    if x == 0 || x >= XSL_MAXND {
+        return 0;
+    }
+    if (xsl_nk[x] & 255) != 0 || xsl_nh[x] != XSL_LP0 {
+        return 0;
+    }
+    let i = xsl_nc[x];
+    if i >= XSL_MAXN || xsl_lhid[i] != xsl_luse {
+        return 0;
+    }
+    let rs = XSL_RE * x;
+    xsl_ref[rs] = 33;
+    xsl_ref[rs + 8] = 0xa0;
+    std_bytes_cp32(mpt_sl(bufaddr(xsl_ref), XSL_REB, rs + 9, 32), mpt_sl(bufaddr(xsl_lh), XSL_LHB, 32 * i, 32));
+    return 1;
 }
 
 // ---- a block ----

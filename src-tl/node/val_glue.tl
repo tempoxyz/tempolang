@@ -5306,6 +5306,7 @@ fn vg_sl_stats() -> u64 {
 // falls by reason (VG_SV_W*).
 const VG_SV_K = 512;               // transactions a node_idle pass runs at most (TL_SVER_K)
 const VG_SV_KMAX = 32768;          // a pass's transactions at most (PR_MAXTX)
+const VG_SV_KT = 2048;             // a chunk's transactions at most in node_verify's tail (vg_sv_take): xe's helper hashes a chunk's receipt leaves while the next one runs
 const VG_SV_W_OPEN = 1;            // its parent not verified, or the open failed
 const VG_SV_W_REC = 2;             // a record past its part
 const VG_SV_W_XE = 3;              // a transaction the kernel did not run hot
@@ -5708,6 +5709,7 @@ fn vg_sv_open(s: u64) -> u64 {
         vg_sv_fin = VgSvFin.Fin;
         vg_sv_tot = bpx_n[s];
         mem_copy(bufaddr(vga_sv_d), mem_sl(bufaddr(bpx_dig), 64, s * 32, 32), 32);
+        xe_sv_total(vg_sv_tot);
     }
     vg_n_sv_open = wadd(vg_n_sv_open, 1);
     return 1;
@@ -5768,6 +5770,7 @@ fn vg_sv_pump(lim: u64) -> u64 {
     if vg_sv_k >= rk {
         if vg_sv_fin == VgSvFin.Fin && vg_sv_k == vg_sv_tot {
             vg_sv_st = VgSvSt.Done;
+            xe_sv_rpost();           // its receipts root on xe's helper while the finish runs
         }
         return 0;
     }
@@ -5817,6 +5820,7 @@ fn vg_sv_pump(lim: u64) -> u64 {
     vg_sv_k = wadd(vg_sv_k, c);
     if vg_sv_fin == VgSvFin.Fin && vg_sv_k == vg_sv_tot {
         vg_sv_st = VgSvSt.Done;
+        xe_sv_rpost();               // its receipts root on xe's helper while the finish runs
     }
     return 1;
 }
@@ -5879,7 +5883,7 @@ fn vg_sv_idle() -> u64 {
     }
     let r = 0;
     while vg_sv_st == VgSvSt.Run && r < 64 fuel 64 {
-        if vg_sv_pump(VG_SV_KMAX) == 0 {
+        if vg_sv_pump(VG_SV_KT) == 0 {
             break;
         }
         r = r + 1;
@@ -6043,6 +6047,7 @@ var vg_m_svp: [u8; 32] = " sv senders pool/job/took ";
         vg_sv_fin = VgSvFin.Fin;               // TL_SVER: the digest node_verify finishes it for
         vg_sv_tot = total;
         mem_copy(bufaddr(vga_sv_d), digest, 32);
+        xe_sv_total(total);
     }
     return 1;
 }
