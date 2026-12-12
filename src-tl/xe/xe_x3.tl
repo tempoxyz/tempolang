@@ -3556,6 +3556,9 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
                     x3_cand[h] = pk;     // (h <= j: a candidate already taken)
                 }
                 h = wadd(h, 1);
+                if (h & 2047) == 0 {
+                    xbp_hot_run(h);      // TL_SVER=1: the segment's first h are final: out as the kernel runs
+                }
             }
         }
         j = j + 1;

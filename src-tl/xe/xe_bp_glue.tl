@@ -16,7 +16,8 @@
 // form). xg_propose1 opens the stream once the parent is loaded and the
 // block's timestamp fixed (the env vg_bp_open writes is the header's:
 // xe_pipe.tl xpp_header); x3_hot puts the hot segment right after
-// x3_order fixed it, and the part goes out (xbp_hot); after the rounds the
+// x3_order fixed it, and the part goes out (xbp_hot; most of it already
+// went as the kernel ran, xbp_hot_run); after the rounds the
 // rest goes, and the part (xbp_rest); after the seal, the final part
 // (xbp_close), only when the stream carried exactly the block's xpp_n;
 // xpp_fail aborts it (xbp_abort). Each hook does nothing without an open
@@ -133,6 +134,46 @@ fn xbp_flush() -> u64 {
     return 1;
 }
 
+// x3_hot's kernel loop (xe_x3.tl), every 2048 transactions it ran to a
+// plain success: x3_cand[0..h) are the hot segment's first h and final (a
+// later one that fails goes past the segment; an undo that fails drops the
+// cache, and xbp_rest finds the refs sent differ and sends the block again
+// from part 0), so x3_cand[xbp_s..h) go out now, each as the ref x3_order
+// will put at its position (xpp_refs[x3_cand[k]], xpp_refs still in
+// selection order): the peers start on the segment while the kernel runs
+// the rest of it, ~17 ms earlier at 32k transactions a block.
+fn xbp_hot_run(h: u64) -> u64 {
+    if xbp_live == XbpLive.Off || h > PR_MAXTX || h > xpp_n {
+        return 0;
+    }
+    let t0 = imp_now_us();
+    let rb = bufaddr(xpp_refs);
+    let k = xbp_s;
+    while k < h && k < PR_MAXTX fuel PR_MAXTX {
+        let pk = x3_cand[k];
+        if pk >= PR_MAXTX {
+            return xbp_abort();
+        }
+        let r = xe_ld32(mem_sl(rb, XPP_REFB, wmul(pk, 4), 4));
+        let x = xe_src_rec(r);
+        let m = xr_raw_len(x);
+        if vg_bp_sk >= BP_TXS || (vg_bp_sk > 0 && wadd(vg_bp_sb, m) > BP_BYTES) {
+            if xbp_flush() == 0 {
+                return 0;
+            }
+        }
+        if vg_bp_put(xe_src_rawx(r, x, m), m) == 0 {
+            return xbp_abort();
+        }
+        xe_st32(mem_sl(bufaddr(xbp_refs), XPP_REFB, wmul(k, 4), 4), r);
+        k = k + 1;
+    }
+    xbp_s = h;
+    let rr = xbp_flush();
+    xbp_us = wadd(xbp_us, wsub(imp_now_us(), t0));
+    return rr;
+}
+
 // x3_hot (xe_x3.tl), right after x3_order: the hot segment, h refs at
 // xpp_refs[0..h), is the block's first h (the rounds execute and strike
 // only past it), so it goes out now, with the env as part 0.
@@ -140,11 +181,11 @@ fn xbp_hot(h: u64) -> u64 {
     if xbp_live == XbpLive.Off || h == 0 {
         return 0;
     }
-    if h > xpp_n || xbp_s != 0 {
+    if h > xpp_n || xbp_s > h {
         return xbp_abort();
     }
     let t0 = imp_now_us();
-    let r = xbp_put(0, h);
+    let r = xbp_put(xbp_s, h);           // what xbp_hot_run did not send yet
     if r == 1 {
         r = xbp_flush();
     }

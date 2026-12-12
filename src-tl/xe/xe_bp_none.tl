@@ -7,6 +7,7 @@
 @deterministic;
 @total fn xbp_open(view: View, ts_ms: Millis) -> u64 { return 0; }
 @total fn xbp_hot(h: u64) -> u64 { return 0; }
+@total fn xbp_hot_run(h: u64) -> u64 { return 0; }
 @total fn xbp_rest() -> u64 { return 0; }
 @total @span(out, 32) fn xbp_close(out: u64) -> u64 { return 0; }
 @total fn xbp_abort() -> u64 { return 0; }
