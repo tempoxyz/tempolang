@@ -83,7 +83,7 @@
 
 const AF_MAXCD = 65536;       // calldata bytes the fast path counts
 const AF_EXPIRY = 300;        // the nonce precompile's MAX_EXPIRY_SECS (T11+)
-const AF_RING_CAP = 3000000;  // its ring capacity (T11+)
+const AF_RING_CAP = 6000000;  // its ring capacity (T11+)
 const AF_PB = 4096;           // signing payload + sender bytes the replay hash takes here
 
 var af_on: u64;               // TL_ADM_FAST: 0 off, else on (default 1)

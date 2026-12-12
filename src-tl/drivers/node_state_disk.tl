@@ -645,7 +645,7 @@ fn d_ncap() -> u64 {
     if d_nwrap > 0 {
         return d_nwrap;
     }
-    return 3000000;
+    return 6000000;
 }
 
 // ring[p] to ring[p + k - 1] read into the checksum, each with an index

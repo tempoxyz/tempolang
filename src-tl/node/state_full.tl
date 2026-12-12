@@ -315,7 +315,7 @@ fn sf_gnm_check() -> u64 {
 // reads to tell that the ring did not come round since this genesis. One
 // pass over the account's slots and at most SF_GX_RN ring keys hashed and
 // looked up, at the seal only.
-const SF_GX_RN = 3000000;           // the ring's capacity from T11 (xe_kern.tl XE_RN)
+const SF_GX_RN = 6000000;           // the ring's capacity from T11 (xe_kern.tl XE_RN)
 const SF_GX_RN0 = 300000;           // and before (xe_x3.tl X3_RN0)
 const SF_GX_KB = 256;               // ring keys hashed together
 var sf_gx: u64;
@@ -447,7 +447,7 @@ fn sf_gx_scan() -> u64 {
     // they number big (sf_gx_batch: SF_GX_KB a call)
     let rb = 0;
     let i = 0;
-    while rb < big && i < SF_GX_RN fuel 11719 {
+    while rb < big && i < SF_GX_RN fuel 23438 {
         rb = rb + sf_gx_batch(ar, i);
         i = i + SF_GX_KB;
     }

@@ -97,7 +97,7 @@ var mz_i_cg: u64;                 // its seen cells around the homes
     }
     mz_home[q] = home;
     let a = bufaddr(mz_h) + 32 * q;
-    store64(a, ((wadd(q, 1) * 40503) << 45) | (home << 22) | (wadd(q, 7) * 977));
+    store64(a, ((wadd(q, 1) * 40503) << 47) | (home << 23) | (wadd(q, 7) * 977));
     store64(a + 8, xy_mix(q + 11));
     store64(a + 16, xy_mix(q + 23));
     store64(a + 24, xy_mix(q + 37));
