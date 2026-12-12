@@ -25,7 +25,7 @@ const ST_A_DIRTY = 184;
 const ST_A_SLOTS = 192;   // slot record list head
 const ST_A_PSEQ = 200;    // persist pass that last listed it (state_kv.tl)
 const ST_A_WIPED = 208;   // destroyed this block (journaled)
-const ST_A_DSL = 216;     // persist pass: changed slot list head
+const ST_A_FREE = 216;    // its freed slot records (st_sfree), linked by ST_S_FNEXT: st_snew takes them first
 const ST_A_MPEND = 224;   // 1: on the tries' catch-up list (r3 roots: store/state_r3.tl)
 const ST_A_JEP = 232;     // journal epoch of its last journal entry
 const ST_A_SROOT = 240;   // 32: committed storage root (persisted mode)
@@ -39,8 +39,8 @@ const ST_S_VAL = 40;      // 32
 const ST_S_HSLOT = 72;    // 32: keccak(slot), the storage trie key
 const ST_S_DIRTY = 104;
 const ST_S_NEXT = 112;
-const ST_S_PSEQ = 120;    // persist pass that last listed it (state_kv.tl)
-const ST_S_DNEXT = 128;   // persist pass: next on the account's DSL list
+const ST_S_PSEQ = 120;    // unused (the persist pass's, state_kv.tl, deleted)
+const ST_S_FNEXT = 128;   // freed (ST_S_ACCT 0): the next on its account's ST_A_FREE list
 const ST_S_MPEND = 136;   // 1: on the tries' catch-up list (r3 roots: store/state_r3.tl)
 const ST_S_JEP = 144;     // journal epoch of its last journal entry
 const ST_S_SIZE = 152;
@@ -418,6 +418,8 @@ var st_mfn: [u8; 16];      // a memfd's name
     st_trk_a = mpt_block(8 * st_awl, 1);
     st_trk_s = mpt_block(8 * st_swl, 1);
     st_hsrc = mpt_block(ST_HB_B, 1);
+    // the freed slot candidates' ring (virtual until blocks stage some)
+    st_fc = mpt_block(ST_FC_B, 1);
     st_keccak256(bufaddr(st_tb), 0, bufaddr(st_keb));
     if mpt_eroot == 0 {
         exit(84);
@@ -892,9 +894,11 @@ var st_n_far: u64;               // probes continued past ST_MAXP cells
 // (state_hint_set) to its next bk_state_account, bk_state_sload, bk_state_set_account
 // or bk_state_sstore, which takes it
 // when it is a record of its own slab holding that very key, without the
-// table probes. Records are never freed or moved (st_tab_reset clears the
-// counts, so its old records fall outside the slab's range), and a key has
-// one record, so a record holding the key is the one the probe would find;
+// table probes. Records never move (st_tab_reset clears the counts, so its
+// old records fall outside the slab's range); a freed slot record (st_sfree_one)
+// holds account 0, which no key names, until st_snew gives it a key again;
+// and a key has one record, so a record holding the key is the one the
+// probe would find;
 // any other address (a record made after the fork, at an address where the
 // committer keeps another key) is refused and the probe runs as before.
 var st_want: u64;     // the record offered to the next read (0: none)
@@ -1596,9 +1600,29 @@ fn st_q_flush() -> u64 {
     return 0;
 }
 
-// A zeroed slot record of account a for slot32 at table cell c; ST_FULL
-// when the slab is used up.
+// A zeroed slot record of account a for slot32 at table cell c: one of
+// a's freed records (st_sfree_one) when it has one, else the slab's next;
+// ST_FULL when the slab is used up.
 @span(a, ST_A_SIZE, slot32, 32, c, 8) fn st_snew(a: u64, slot32: u64, c: u64) -> u64 {
+    let f = load64(a + ST_A_FREE);
+    if f != 0 {
+        let fe = st_sr(f);
+        if load64(fe + ST_S_ACCT) == 0 {
+            // still on a's slot list: its link kept
+            store64(a + ST_A_FREE, load64(fe + ST_S_FNEXT));
+            let nx = load64(fe + ST_S_NEXT);
+            st_zero(fe, ST_S_SIZE);
+            store64(fe + ST_S_ACCT, a);
+            st_cp32(fe + ST_S_RAW, slot32);
+            store64(fe + ST_S_NEXT, nx);
+            store64(c, f);
+            st_sfreen = wsub(st_sfreen, 1);
+            st_sreuse = wadd(st_sreuse, 1);
+            return f;
+        }
+        store64(a + ST_A_FREE, 0);   // not a freed record: the list dropped
+        st_sfree_lost = wadd(st_sfree_lost, 1);
+    }
     if st_sn >= st_cfg_slots {
         st_n_full = wadd(st_n_full, 1);
         return ST_FULL;
@@ -1653,6 +1677,252 @@ fn st_q_flush() -> u64 {
         }
     }
     return e;
+}
+
+// ---- freed slot records ------------------------------------------------
+// A slot written to zero keeps its record (its key's cell names it, its
+// account's list holds it), so a workload that keeps making new slots and
+// zeroing old ones (expiring nonce keys: about one each per transaction)
+// used the slab up in minutes. Once the block that zeroed it is final and
+// no history goto (node/state_full.tl sfh_goto) reaches below it, the
+// record is freed: its cell deleted, ST_S_ACCT 0, and it goes on its
+// account's ST_A_FREE list, which st_snew takes from first. It stays on
+// the account's slot list, a zero slot as before (list walkers skip zero
+// values; the trie rebuilds' st_list_slots and st_put_sub skip account 0),
+// and st_sn stays the slab's high-water mark.
+// Candidates: ovl_seal's walk (node/state_full.tl sf_walk) stages each
+// slot it saw become zero with its journal epoch (st_fc_push) in a ring;
+// the overlay's range of it is queued when the overlay is committed
+// (st_fc_final), and st_fc_run frees the queued ranges' records between
+// blocks. A record is freed only when nothing wrote it since (its epoch
+// unchanged: a later write, journaled, bumps it; so no live overlay's or
+// filed block's records name it as written after), it is still zero, clean
+// (no dirty or r3 catch-up list holds it) and in the big table or the
+// overlay (not the TL_PAR small tables). Never while delta tracking is on
+// (node/snap.tl reads every tracked record's account), on a disk store, or
+// in a TL_PARX worker (it frees nothing of the committer's).
+const ST_FC_CAP = 8388608 - TL_WASM * (8388608 - 65536);    // staged candidates (2^23; 2^16 in wasm)
+const ST_FC_B = 134217728 - TL_WASM * (134217728 - 1048576); // 16 * ST_FC_CAP: record, epoch
+const ST_FR_CAP = 4096;    // committed ranges queued
+var st_fc: u64;            // the ring (mapped by the store's setup)
+var st_fcw: u64;           // candidates staged so far (the ring's next: st_fcw mod ST_FC_CAP)
+var st_fr_s: [u64; 4096];  // a queued range: its first candidate, count, block number
+var st_fr_n: [u64; 4096];
+var st_fr_b: [u64; 4096];
+var st_frh: u64;           // queue head (oldest), tail
+var st_frt: u64;
+var st_sfreen: u64;        // records on free lists
+var st_sfreed: u64;        // stats: records freed, taken again (st_snew), candidates skipped, lost
+var st_sreuse: u64;
+var st_sfree_skip: u64;
+var st_sfree_lost: u64;
+
+// Candidate i's 16 bytes in the ring (halts when unmapped).
+@span(return, 16) fn st_fc_at(i: u64) -> u64 {
+    if st_fc == 0 {
+        exit(81);
+    }
+    return st_sl(st_fc, ST_FC_B, 16 * (i & (ST_FC_CAP - 1)), 16);
+}
+
+// Slot record s, just seen written to zero by the block being sealed.
+@span(s, ST_S_SIZE) fn st_fc_push(s: u64) -> u64 {
+    if st_trk == StTrack.On || st_nojr == 1 || st_fetch != 0 {
+        return 0;
+    }
+    let p = st_fc_at(st_fcw);
+    store64(p, s);
+    store64(p + 8, load64(s + ST_S_JEP));
+    st_fcw = wadd(st_fcw, 1);
+    return 0;
+}
+
+// The ring's position (a walk's first candidate), and back to w (a
+// dropped walk's candidates unstaged).
+@total fn st_fc_mark() -> u64 {
+    return st_fcw;
+}
+
+@total fn st_fc_back(w: u64) -> u64 {
+    if w <= st_fcw {
+        st_fcw = w;
+    }
+    return 0;
+}
+
+// Candidates cs.. (n of them) of committed block num queued for freeing.
+fn st_fc_final(cs: u64, n: u64, num: u64) -> u64 {
+    if n == 0 {
+        return 0;
+    }
+    if wsub(st_frt, st_frh) >= ST_FR_CAP {
+        st_sfree_lost = wadd(st_sfree_lost, n);
+        return 0;
+    }
+    let i = st_frt & (ST_FR_CAP - 1);
+    st_fr_s[i] = cs;
+    st_fr_n[i] = n;
+    st_fr_b[i] = num;
+    st_frt = wadd(st_frt, 1);
+    return 0;
+}
+
+// Nothing queued (the state replaced: st_tab_reset, a load, an image).
+@total fn st_fc_clear() -> u64 {
+    st_frh = st_frt;
+    return 0;
+}
+
+// Delete record e's cell from table tab (cap cells, linear probes from
+// hv's): 1 when it held e. Later cells of its run move back (Knuth's
+// algorithm R), so every other key's probe still reaches its cell.
+@span(tab, cap * 8) fn st_sdel(tab: u64, cap: u64, e: u64, hv: u64) -> u64 {
+    let m = wsub(cap, 1);
+    let i = hv & m;
+    let n = 0;
+    while n < cap fuel 17592186044416 {
+        if i >= cap {
+            return 0;
+        }
+        let c = load64(tab + 8 * i);
+        if c == 0 {
+            return 0;
+        }
+        if c == e {
+            break;
+        }
+        i = wadd(i, 1) & m;
+        n = n + 1;
+    }
+    if n >= cap {
+        return 0;
+    }
+    let j = i;
+    let k = 0;
+    while k < cap fuel 17592186044416 {
+        j = wadd(j, 1) & m;
+        if j >= cap || i >= cap {
+            return 0;
+        }
+        let c = load64(tab + 8 * j);
+        if c == 0 {
+            break;
+        }
+        let r = st_sr(c);
+        let h = st_shv(load64(r + ST_S_ACCT), r + ST_S_RAW) & m;
+        // c stays when its home h lies cyclically in (i, j]
+        let stay = 0;
+        if i <= j {
+            if i < h && h <= j {
+                stay = 1;
+            }
+        } else if i < h || h <= j {
+            stay = 1;
+        }
+        if stay == 0 {
+            store64(tab + 8 * i, c);
+            i = j;
+        }
+        k = k + 1;
+    }
+    if i >= cap {
+        return 0;
+    }
+    store64(tab + 8 * i, 0);
+    return 1;
+}
+
+// Candidate e (staged at epoch jep) freed when nothing wrote it since and
+// it is a zero, clean slot in the big table or the overlay; 1 when freed.
+fn st_sfree_one(e: u64, jep: u64) -> u64 {
+    let s = st_sr(e);
+    let a = load64(s + ST_S_ACCT);
+    if a == 0 || load64(s + ST_S_JEP) != jep || load64(s + ST_S_DIRTY) != 0 || load64(s + ST_S_MPEND) != 0 || st_is_zero32(s + ST_S_VAL) == 0 {
+        st_sfree_skip = wadd(st_sfree_skip, 1);
+        return 0;
+    }
+    let ar = st_ar(a);
+    let hv = st_shv(a, s + ST_S_RAW);
+    if st_stab == 0 {
+        st_sfree_skip = wadd(st_sfree_skip, 1);
+        return 0;
+    }
+    if st_sdel(st_stab, st_scap, e, hv) == 0 {
+        let gone = 0;
+        if st_xon == StXOverlay.On && st_xmem != 0 {
+            gone = st_sdel(st_xmem, ST_XCAP, e, hv);
+        }
+        if gone == 0 {
+            st_sfree_skip = wadd(st_sfree_skip, 1);
+            return 0;
+        }
+        if st_xn > 0 {
+            st_xn = st_xn - 1;
+        }
+    }
+    store64(s + ST_S_ACCT, 0);
+    store64(s + ST_S_FNEXT, load64(ar + ST_A_FREE));
+    store64(ar + ST_A_FREE, e);
+    st_sfreen = wadd(st_sfreen, 1);
+    st_sfreed = wadd(st_sfreed, 1);
+    return 1;
+}
+
+// Between blocks: the queued ranges of blocks up to lim freed (a range
+// the ring wrote over since is lost); how many records.
+const ST_FC_PF = 16;       // candidates ahead whose records are prefetched
+fn st_fc_run(lim: u64) -> u64 {
+    if st_in_block != StBlock.Between || st_trk == StTrack.On || st_fetch != 0 || st_nojr == 1 || st_fc == 0 || st_stab == 0 {
+        return 0;
+    }
+    let freed = 0;
+    let q = 0;
+    while st_frh != st_frt && q < ST_FR_CAP fuel ST_FR_CAP {
+        let i = st_frh & (ST_FR_CAP - 1);
+        if st_fr_b[i] > lim {
+            return freed;
+        }
+        let cs = st_fr_s[i];
+        let n = st_fr_n[i];
+        st_frh = wadd(st_frh, 1);
+        q = q + 1;
+        if wsub(st_fcw, cs) > ST_FC_CAP || n > wsub(st_fcw, cs) {
+            st_sfree_lost = wadd(st_sfree_lost, n);
+        } else {
+            let k = 0;
+            while k < n && k < ST_FC_CAP fuel ST_FC_CAP {
+                if k + ST_FC_PF < n {
+                    let pe = st_sr(load64(st_fc_at(wadd(cs, k + ST_FC_PF))));
+                    prefetch(pe + ST_S_ACCT);
+                    prefetch(pe + ST_S_DIRTY);
+                }
+                let p = st_fc_at(wadd(cs, k));
+                freed = wadd(freed, st_sfree_one(load64(p), load64(p + 8)));
+                k = k + 1;
+            }
+        }
+    }
+    return freed;
+}
+
+// Stats: slot records in use (st_sn less the freed ones), freed so far.
+@total fn bk_state_slots_live() -> u64 {
+    return wsub(st_sn, st_sfreen);
+}
+
+@total fn bk_state_sfreed() -> u64 {
+    return st_sfreed;
+}
+
+// Freed records taken again (0), candidates skipped (1), lost (2).
+@total fn bk_state_sfree_info(i: u64) -> u64 {
+    if i == 0 {
+        return st_sreuse;
+    }
+    if i == 1 {
+        return st_sfree_skip;
+    }
+    return st_sfree_lost;
 }
 
 // A code entry for hash ch32 with room for len bytes, entered at cell h;
@@ -2621,17 +2891,22 @@ const ST_SYNC_SORT = 512;
 }
 
 // The slot records of account record a in st_srt, each marked clean when
-// clean is 1; how many.
+// clean is 1; how many. Its freed records (st_sfree_one: account 0, zero
+// slots with no trie leaf) are left out.
 @span(a, ST_A_SIZE) fn st_list_slots(a: u64, clean: u64) -> u64 {
     let s = load64(a + ST_A_SLOTS);
     let n = 0;
-    while s != 0 && n < ST_LIST_MAX fuel ST_LIST_MAX {
+    let it = 0;
+    while s != 0 && it < ST_LIST_MAX fuel ST_LIST_MAX {
+        it = it + 1;
         let r = st_sr(s);
-        if clean == 1 {
-            store64(r + ST_S_DIRTY, 0);
+        if load64(r + ST_S_ACCT) != 0 {
+            if clean == 1 {
+                store64(r + ST_S_DIRTY, 0);
+            }
+            store64(st_srt_at(n), s);
+            n = n + 1;
         }
-        store64(st_srt_at(n), s);
-        n = n + 1;
         s = load64(r + ST_S_NEXT);
     }
     return n;
@@ -2982,7 +3257,7 @@ fn st_load_count(a: u64, k: u64) -> u64 {
     let k = 0;
     while s != 0 && k < ST_LIST_MAX fuel ST_LIST_MAX {
         let r = st_sr(s);
-        if ((mask >> (load8(r + ST_S_HSLOT) >> 4)) & 1) == 1 {
+        if load64(r + ST_S_ACCT) != 0 && ((mask >> (load8(r + ST_S_HSLOT) >> 4)) & 1) == 1 {
             store64(st_srt_at(n), s);
             n = wadd(n, 1);
         }
@@ -3381,7 +3656,10 @@ fn st_tab_reset() -> u64 {
     }
     i = 0;
     while i < st_sn && i < ST_LIST_MAX fuel ST_LIST_MAX {
-        st_unlink(st_stab, st_scap, st_srec(i), 40);
+        let s = st_srec(i);
+        if load64(s + ST_S_ACCT) != 0 {
+            st_unlink(st_stab, st_scap, s, 40);   // a freed record (0) has no cell
+        }
         i = i + 1;
     }
     i = 0;
@@ -3391,6 +3669,8 @@ fn st_tab_reset() -> u64 {
     }
     st_an = 0;
     st_sn = 0;
+    st_sfreen = 0;
+    st_fc_clear();
     st_cn = 0;
     st_cbn = 0;
     st_jn = 0;
@@ -3510,6 +3790,7 @@ fn st_load_open(number: BlockNum) -> u64 {
         sr3_rebase();
     }
     sr3_pool_w();
+    st_fc_clear();
     st_number = number;
     st_jn = 0;
     st_jep = wadd(st_jep, 1);
@@ -3640,7 +3921,7 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
     store64(g + 64, mm_pp);
     store64(g + 72, mm_gap);
     st_cp32(g + 80, bufaddr(st_rootb));
-    store64(g + 112, 0);
+    store64(g + 112, st_sfreen);
     store64(g + 120, 0);
     let r = g + 8 * ST_IMG_G;
     store64(r, st_atab);
@@ -3710,6 +3991,8 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
     let g = w + 8 * ST_IMG_FP;
     st_an = load64(g);
     st_sn = load64(g + 8);
+    st_sfreen = load64(g + 112);
+    st_fc_clear();
     st_cn = load64(g + 16);
     st_cbn = load64(g + 24);
     st_atrie = load64(g + 32);

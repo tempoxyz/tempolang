@@ -162,6 +162,8 @@ var sf_cgen: u64;
 var sf_blk_first: BlockNum;        // number of the first block of the open stack
 var sf_ov_num: [BlockNum; SF_OV_MAX];   // an overlay's block number
 var sf_ov_first: [BlockNum; SF_OV_MAX]; // and the first block its records cover
+var sf_ov_cs: [u64; SF_OV_MAX];  // its freed-slot candidates (store/state.tl st_fc_final): the first
+var sf_ov_cn: [u64; SF_OV_MAX];  // and how many
 // Where the tries are (sf_tpos): a block's state_root leaves them holding
 // the tables' values exactly (no dirty record), and ovl_seal keeps that
 // position as the overlay's slot + 2 (1: the committed head, once
@@ -885,8 +887,10 @@ fn sf_seal_pf(j: u64, jn: u64) -> u64 {
 // ovl_seal's walk: each journal entry's record taken once (the capture
 // set), the changed ones kept from sf_pn on: the first record's index
 // (the caller's rs).
+var sf_wcs: u64;   // the last walk's first freed-slot candidate (store/state.tl st_fc_push)
 fn sf_walk() -> u64 {
     sf_init();
+    sf_wcs = st_fc_mark();
     let jn = st_jn;
     sf_set_epoch(jn);
     let rs = sf_pn;
@@ -935,6 +939,9 @@ fn sf_walk() -> u64 {
                 st_cp32(r + 144, s + ST_S_VAL);
                 if st_eq(r + 32, r + 144, 32) == 0 {
                     sf_pn = wadd(sf_pn, 1);
+                    if st_is_zero32(r + 144) == 1 {
+                        st_fc_push(s);   // freed once the block is final
+                    }
                 }
             }
             // the cell names the record kept for e (sf_lz_head_s), 0 none
@@ -973,6 +980,7 @@ var sf_pre_ep: u64;
 var sf_pre_b: u64;
 var sf_pre_c: u64;
 @range(SF_SET - 1) var sf_pre_m: u64;
+var sf_pre_cs: u64;
 fn ovl_seal_pre() -> u64 {
     sf_init();
     ovl_seal_drop();
@@ -990,6 +998,7 @@ fn ovl_seal_pre() -> u64 {
     sf_pre_c = sf_set_c;
     sf_pre_m = sf_set_m;
     sf_pre_rs = sf_walk();
+    sf_pre_cs = sf_wcs;
     sf_pre_jn = st_jn;
     sf_pre_ep = sf_epoch;
     sf_pre = SfPre.Walked;
@@ -1001,6 +1010,7 @@ fn ovl_seal_pre() -> u64 {
 fn ovl_seal_drop() -> u64 {
     if sf_pre == SfPre.Walked {
         sf_pn = sf_pre_rs;
+        st_fc_back(sf_pre_cs);
         sf_set_b = sf_pre_b;
         sf_set_c = sf_pre_c;
         sf_set_m = sf_pre_m;
@@ -1031,12 +1041,15 @@ fn ovl_seal_drop() -> u64 {
     }
     // the walk ovl_seal_pre took ahead, else this one
     let rs = 0;
+    let cs = 0;
     if sf_pre == SfPre.Walked && sf_pre_jn == st_jn && sf_pre_ep == sf_epoch {
         rs = sf_pre_rs;
+        cs = sf_pre_cs;
         sf_pre = SfPre.Off;
     } else {
         ovl_seal_drop();
         rs = sf_walk();
+        cs = sf_wcs;
     }
     if tsf_seal() == 1 && sf_pn > rs {
         sf_pn = sf_pn - 1;
@@ -1048,6 +1061,8 @@ fn ovl_seal_drop() -> u64 {
     sf_ov_par[slot] = sf_open_par;
     sf_ov_rs[slot] = rs;
     sf_ov_rn[slot] = wsub(sf_pn, rs);
+    sf_ov_cs[slot] = cs;
+    sf_ov_cn[slot] = wsub(st_fc_mark(), cs);
     st_cp32(bufaddr(sf_ov_dg) + 32 * slot, d32);
     // the path holds live overlays only, so it is shorter than SF_OV_MAX
     // while a slot was free
@@ -1216,6 +1231,7 @@ fn sf_under(i: u64, x: u64) -> u64 {
         if if_nohist == 0 {
             sfh_file(sf_ov_first[o], sf_ov_num[o], sf_ov_rs[o], sf_ov_rn[o]);
         }
+        st_fc_final(sf_ov_cs[o], sf_ov_cn[o], sf_ov_num[o]);
         h = h + 1;
     }
     // live: 1 kept, 2 on the committed path, 3 a fork (dropped)
@@ -1279,6 +1295,12 @@ fn sf_under(i: u64, x: u64) -> u64 {
     // live overlays was ~3 ms of each finalize on the leader at 200k tx/s)
     if sf_pn > SF_RECS / SF_CMP_AT {
         sf_compact();
+    }
+    // the slots final blocks zeroed freed, past every block a history
+    // goto reaches (it writes their old values back through the records)
+    if sfh_pos == SfhPos.Home {
+        let lim = sfh_oldest();
+        st_fc_run(lim);
     }
     if sf_ml != 0 {
         sf_ml_op(2, d32, d32, 0, bufaddr(sf_mlhb), 0);

@@ -1686,6 +1686,19 @@ fn st_q_step(n: u64) -> u64 {
     return 0;
 }
 
+// Slot records in use and freed (store/state.tl's; this backend frees none).
+@total fn bk_state_slots_live() -> u64 {
+    return 0;
+}
+
+@total fn bk_state_sfreed() -> u64 {
+    return 0;
+}
+
+@total fn bk_state_sfree_info(i: u64) -> u64 {
+    return 0;
+}
+
 // The disk3 speculative build child's hooks (node/state_disk3_fx.tl, from
 // node/propose.tl pr_fork and pr_fx_*): none here. pr_fork's child forks
 // as before (nd_fork) and builds on its copy of this state.

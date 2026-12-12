@@ -91,7 +91,9 @@
 //                   run since the last line and the handler's fast lanes'
 //                   takes: node/handler_ft.tl), far= (this process's
 //                   state-table probes past 1,024 cells since the last
-//                   line), wait_us= (node_propose on this thread: the
+//                   line), sl= sfr= sfu= sfs= sfl= (slot records in use;
+//                   freed, taken again, candidates skipped and lost so
+//                   far: store/state.tl st_sfree_one), wait_us= (node_propose on this thread: the
 //                   critical path), send_us= (the broadcast, done before
 //                   the line), oc_us= (an outcome's computation). The
 //                   build seals what executed by VG_BUILD_MS.
@@ -7378,6 +7380,11 @@ var vg_k_ftn: [u8; 8] = "ft_n";
 var vg_k_ftf: [u8; 8] = "ft_f";
 var vg_k_ftt: [u8; 8] = "ft_t";
 var vg_k_far: [u8; 8] = "far";
+var vg_k_sl: [u8; 8] = "sl";
+var vg_k_sfr: [u8; 8] = "sfr";
+var vg_k_sfu: [u8; 8] = "sfu";
+var vg_k_sfs: [u8; 8] = "sfs";
+var vg_k_sfl: [u8; 8] = "sfl";
 var vg_k_wait: [u8; 8] = "wait_us";
 var vg_k_send: [u8; 8] = "send_us";
 var vg_k_oc: [u8; 8] = "oc_us";
@@ -7673,6 +7680,12 @@ var vg_m_gdx: [u8; 16] = " xin_us=";
     // the state tables' probes past their first 1,024 cells since the last
     // line (exec/state.tl sx_p_far, store/state.tl st_p_far): about 0
     vg_kv(bufaddr(vg_k_far), 8, wadd(sx_far_take(), bk_state_far_take()));
+    // slot records in use and freed so far (store/state.tl st_sfree_one)
+    vg_kv(bufaddr(vg_k_sl), 8, bk_state_slots_live());
+    vg_kv(bufaddr(vg_k_sfr), 8, bk_state_sfreed());
+    vg_kv(bufaddr(vg_k_sfu), 8, bk_state_sfree_info(0));
+    vg_kv(bufaddr(vg_k_sfs), 8, bk_state_sfree_info(1));
+    vg_kv(bufaddr(vg_k_sfl), 8, bk_state_sfree_info(2));
     if vg_pace_ms > 0 {
         vg_kv(bufaddr(vg_k_pace), 8, vg_pace_ms);
     }

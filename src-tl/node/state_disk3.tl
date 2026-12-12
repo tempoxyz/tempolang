@@ -3060,4 +3060,17 @@ fn sf_store_block() -> u64 {
     return 0;
 }
 
+// Slot records in use and freed (store/state.tl's; this backend frees none).
+@total fn bk_state_slots_live() -> u64 {
+    return 0;
+}
+
+@total fn bk_state_sfreed() -> u64 {
+    return 0;
+}
+
+@total fn bk_state_sfree_info(i: u64) -> u64 {
+    return 0;
+}
+
 unitless d3_cbytes.len "a byte length, kept u64: callers pass D3_CODE_CAP and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";

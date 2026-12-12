@@ -6663,7 +6663,12 @@ Semantics:
   - state_sstore and state_set_code on a missing account create it
     (nonce 0, balance 0); state_set_code also sets the code hash to
     keccak(code) and keeps nonce and balance.
-  - zero slots are kept as records but left out of the storage trie.
+  - zero slots are kept as records but left out of the storage trie;
+    once the overlay that zeroed one is committed and no history goto
+    reaches below its block, nothing having written it since, its record
+    is freed (st_fc_run: cell deleted, account 0, on its account's free
+    list, which st_snew takes from first), so a stream of new slots
+    zeroed later (expiring nonce keys) no longer uses the slab up.
   - code is content addressed and never undone (an aborted block's code
     stays readable by hash; harmless, it is not in the root).
   - state_begin_block checks parent_root32 against the current root
