@@ -149,7 +149,13 @@ const XAD_HALT = 90;
 // largest, XAD_PMAX, and only the part a cap uses is ever touched.
 const XAD_PMAX = 524288;       // pool slots at most (2^19): every per-slot table's size
 const XAD_PMK = XAD_PMAX - 1;
-const XAD_PMIN = 262144;       // the node's pool slots at least (2^18)
+// The node's pool slots at least: XAD_PMAX (2^19, 640 MiB at XAD_SLOTCOST).
+// With every mempool-file line at every validator, a pool holds the other
+// validators' included records until a sweep frees them; over the nodes'
+// rate 2^18 slots filled, admission refused new lines as full, and the
+// leaders' queues drained to empty blocks (n4 RATE 270000: ~30 empty of
+// ~150 blocks, 179k tx/s; 2^19: 1 empty, 194k tx/s, Dec 12 2026).
+const XAD_PMIN = 524288;
 const XAD_PMIN0 = 1024;        // xe_adm_init's cap at least (drivers and tests)
 const XAD_RAWC = 512;          // raw bytes per slot
 const XAD_SLOTB = XR_SZ + XAD_RAWC;   // shared bytes a slot: its record, its raw bytes

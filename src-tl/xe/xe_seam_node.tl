@@ -406,8 +406,7 @@ fn xe_adm_size() -> u64 {
     }
     let want = imp_env(bufaddr(xsn_k_pool), 11, 0);
     // a rate only when TL_XE_POOL_RATE sets one: without it the floor
-    // (larger pools measured no tx/s or memory difference at 150k-200k
-    // offered)
+    // (xe_adm.tl XAD_PMIN)
     let rate = imp_env(bufaddr(xsn_k_prate), 16, 0);
     if rate > 1000000000 {
         rate = 1000000000;
@@ -621,10 +620,19 @@ var xsn_ps: [u8; 32];          // the slot queued
 
 // ---- admission in a process of its own (the header's caches) ----
 
-const XSN_SB = 524288;         // seen buckets, 64 bytes each: seq, then 3 cells of key and valid_before, then
+// The seen table holds every admitted transaction still live: about RATE *
+// VW (n4: 280k tx/s valid 8 s, 2.2M). A cell overwritten while live raises
+// its bucket's watermark, and a later record there with a valid_before at or
+// under it is not known (xsn_sunk): sent today's path (xe_in.tl xin_dup, a
+// pipe write and pl_admit on the consensus thread). 2^19 buckets (1.57M
+// cells) at 2.2M live overwrote most buckets; 2^22 (12.6M cells, 256 MiB)
+// keeps a bucket's 3 cells over its ~0.5 live keys.
+const XSN_SB = 4194304;        // seen buckets, 64 bytes each: seq, then 3 cells of key and valid_before, then
                                // the latest valid_before of a cell of another key the bucket overwrote (@56)
-const XSN_SBM = 524287;
-const XSN_SEENB = 33554432;    // XSN_SB * 64
+const XSN_SBM = 4194303;
+const XSN_SEENB = 268435456;   // XSN_SB * 64
+const XSN_MPSBM = 524287;      // the mempool table's buckets - 1 (today's path's transactions: far fewer)
+const XSN_MPB = 33554432;      // its bytes: 2^19 * 64
 const XSN_T_SEEN = 0;          // key tables (xsn_kv): the seen values of sealed blocks' admitted transactions
 const XSN_T_MP = 1;            // the transactions today's path took into the mempool (hash -> head time + XSN_MPT)
 const XSN_MPT = 600;           // seconds a mempool transaction stays in XSN_T_MP (the expiring window is 300)
@@ -689,7 +697,7 @@ var xsn_mapped: u64;
     }
     xsn_baln = cap & 67108863;
     xsn_seen0 = xo_map(XSN_SEENB, XO_POP);
-    xsn_mp0 = xo_map(XSN_SEENB, XO_POP);
+    xsn_mp0 = xo_map(XSN_MPB, XO_POP);
     xsn_bal0 = xo_map(64 * xsn_baln, XO_POP);
     xsn_new0 = xo_map(XSN_NBB, XO_POP);
     xsn_tok0 = xo_map(XSN_TOKB, XO_POP);
@@ -780,7 +788,7 @@ fn xsn_ap_shard(rq: u64, j: u64, ixq: u64) -> u64 {
     xsn_shard = j;
     if j != 0 {
         xsn_ixq = ixq;
-        xsn_seen0 = xo_map(XSN_SEENB, XO_PRIV | XO_POP);
+        xsn_seen0 = xo_map(XSN_SEENB, XO_PRIV);   // (faulted in as used: a shard's senders fill 1/K of it)
         if xsn_seen0 == 0 {
             return 1;
         }
@@ -804,7 +812,7 @@ fn xsn_ap_on() -> u64 {
         if xsn_mp0 == 0 {
             rt_fatal(97);
         }
-        return mem_sl(xsn_mp0, XSN_SEENB, 64 * (i & XSN_SBM), 64);
+        return mem_sl(xsn_mp0, XSN_MPB, 64 * (i & XSN_MPSBM), 64);
     }
     if xsn_seen0 == 0 {
         rt_fatal(97);

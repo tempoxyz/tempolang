@@ -312,6 +312,8 @@ var xpp_multi_x: u64;                // 1: TL_XE_MULTI=1 set (on whatever the va
 var xpp_nv: u64;                     // the validator count at the glue's last proposal (vd_n)
 var xfn_fz: [u64; XFN_N];            // 1: finalized (xe_fin_note), freed at the next xe_fin_poll
 const XPP_HELDB = 524288;            // XSV_N * 4: held refs a selection (two blocks' and more)
+const XPP_DROPW = 524288;            // gone or expired refs a selection drops at most (4 XSV_N)
+const XPP_WALK = 655360;             // XSV_N + XPP_DROPW: a selection's pops at most
 var xpp_held: [u8; XPP_HELDB];       // the selection's held refs (u32), back to the head after it
 var xpp_one: [u8; 8];                // one ref (u32) for xe_src_fin
 var xpp_l_gone: u64;                 // the last selection's stale and held refs
@@ -894,8 +896,16 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     if ring == 1 && vt_build_empty != VtBuild.Empty {
         xpp_l_stop = 4;              // the cold tier's cap (xn_selcap) binds
     }
-    while n < cap && n < PR_MAXTX && c < XSV_N fuel XSV_N {
-        c = c + 1;
+    // a ref a finalized block included (gone) or past its valid_before
+    // (expired) is dropped for good and counts against XPP_DROPW, not the
+    // walk's XSV_N: over the nodes' rate (n4 RATE 270000, every line at
+    // every validator) the queue's head held 131072 such refs in a row and
+    // the leader proposed an empty block (~30 of ~150 a run) having dropped
+    // them, the next selection taking the transactions behind them
+    let dr = 0;
+    let it = 0;
+    while n < cap && n < PR_MAXTX && c < XSV_N && dr < XPP_DROPW && it < XPP_WALK fuel XPP_WALK {
+        it = it + 1;
         if wadd(sum, 21000) > glim {
             xpp_l_stop = 2;
             break;
@@ -916,19 +926,23 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
                 xe_st32(bufaddr(xpp_one), r);
                 xe_src_fin(bufaddr(xpp_one), 1);
                 xpp_l_gone = wadd(xpp_l_gone, 1);
+                dr = dr + 1;
                 continue;
             }
             if g == 2 && nh < XSV_N {
                 xe_st32(mem_sl(bufaddr(xpp_held), XPP_HELDB, wmul(nh, 4), 4), r);
                 nh = nh + 1;
+                c = c + 1;
                 continue;
             }
         }
         if xpp_expired(r, ts_ms) == 1 {
             xe_src_drop(r);
             xpp_l_expd = wadd(xpp_l_expd, 1);
+            dr = dr + 1;
             continue;
         }
+        c = c + 1;
         let x = xe_src_rec(r);
         sum = wadd(sum, load64(x + XR_GAS));
         bytes = wadd(bytes, xpp_sel_len(xr_raw_len(x)));
