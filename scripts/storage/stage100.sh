@@ -63,7 +63,7 @@ export TXGEN_TEMPO_BIN=${TXGEN_TEMPO_BIN:-$SD/bin/txgen-tempo} TXGEN_BENCH_BIN=$
 export TL_FRONT_DISK3=${TL_FRONT_DISK3:-$SD/bundle/tl-disk3}
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:$PATH"
 GROUP=${GROUP:-s100-$(hostname -s)}
-NU_VERSION=${NU_VERSION:-0.117.0}; TXGEN_REF=${TXGEN_REF:-b80ae327d82dcca1b6ae20035b31f832ad805026}
+NU_VERSION=${NU_VERSION:-0.117.0}; TXGEN_REF=${TXGEN_REF:-e6231209b04a672708c236cf094f21e40c077e79}
 SUDO=; [ "$(id -u)" = 0 ] || SUDO=sudo
 log() { echo "stage100 $(date -u +%H:%M:%S): $*" >&2; }
 die() { log "$*"; exit 1; }
