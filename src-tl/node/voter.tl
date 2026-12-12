@@ -3551,6 +3551,10 @@ var vt_k_fw: [u8; 16] = "TL_XE_FIN_W=";
 var vt_rx_pin: [u64; 32];
 var vt_rx_cur: u64;                // vt_rx_commit's entry + 1 while it files (0 none)
 var vt_n_rxwait: u64;              // saves skipped: every entry held for the filer
+// The entry a build executes straight into (vt_rx_bld_on), + 1: 0 none.
+// vt_rx_pick never hands it out while it is.
+var vt_rx_bld1: u64;
+var vt_n_rxdir: u64;               // saves whose receipts the build wrote in place (no copy)
 
 // An entry's mapping: import.tl's buffers in a row (3 * IMP_KEPT_REC +
 // IMP_KEPT_CAP: the senders, the kept words, the fee payers, the logs) and
@@ -3593,7 +3597,9 @@ const VT_RXCAP = 73400328;
     let held = VT_RXN;
     let e = 0;
     while e < VT_RXN fuel VT_RXN {
-        if vt_rx_ok[e] == 0 {
+        if e + 1 == vt_rx_bld1 {
+            held = e;           // the running build's (vt_rx_bld_on)
+        } else if vt_rx_ok[e] == 0 {
             if vt_rx_pin[e] == 0 {
                 return e;
             }
@@ -3640,7 +3646,15 @@ fn vt_rx_inplace() -> u64 {
     }
     let n = imp_kept_n;
     let u = imp_kept_used;
-    let e = vt_rx_pick(d32);
+    // the build's own entry, when its execution wrote there (vt_rx_bld_on)
+    let dir = 0;
+    let e = VT_RXN;
+    if vt_rx_bld1 != 0 && vt_rx_bld1 <= VT_RXN && vt_rx_find(d32) == VT_RXN && vt_rx_bld_aimed(vt_rx_bld1 - 1) == 1 {
+        e = vt_rx_bld1 - 1;
+        dir = 1;
+    } else {
+        e = vt_rx_pick(d32);
+    }
     if e == VT_RXN && vt_rx_pid != 0 {
         return 0;           // every entry the filer's (vt_rx_pick)
     }
@@ -3653,9 +3667,13 @@ fn vt_rx_inplace() -> u64 {
         return 0;           // never: vt_init maps every entry at VT_RXCAP
     }
     let k = n * 32;
-    vt_copy(vtx_rxm(e, 0, k), imp_senders_m(), IMP_KEPT_REC, k);
-    vt_copy(vtx_rxm(e, IMP_KEPT_REC, k), imp_kept_m(), IMP_KEPT_REC, k);
-    vt_copy(vtx_rxm(e, 3 * IMP_KEPT_REC, u), imp_kept_logs_m(), IMP_KEPT_CAP, u);
+    if dir == 1 {
+        vt_n_rxdir = wadd(vt_n_rxdir, 1);
+    } else {
+        vt_copy(vtx_rxm(e, 0, k), imp_senders_m(), IMP_KEPT_REC, k);
+        vt_copy(vtx_rxm(e, IMP_KEPT_REC, k), imp_kept_m(), IMP_KEPT_REC, k);
+        vt_copy(vtx_rxm(e, 3 * IMP_KEPT_REC, u), imp_kept_logs_m(), IMP_KEPT_CAP, u);
+    }
     if imp_kept_fp != ImpFp.Off {
         vt_copy(vtx_rxm(e, 2 * IMP_KEPT_REC, k), bufaddr(imp_kept_fpb), IMP_KEPT_REC, k);   // the fee payers (node/import.tl imp_kept_fp)
     }
@@ -3816,6 +3834,67 @@ var vt_rxv_s: u64;                 // the senders pointer vt_rx_unalias puts bac
         }
         imp_kv = 0;
         imp_kvl = 0;
+    }
+    return 0;
+}
+
+// A build's receipts written straight into a kept entry (xe/xe_pipe.tl
+// xg_propose1, TL_XE=4 with the filer's shared entries): before its
+// execution, a free entry is reserved (vt_rx_bld1; vt_rx_pick skips it)
+// and node/import.tl's senders pointer and kept words' and logs' getters
+// aimed at its rows, as vt_rx_alias aims them for a commit (the sealer Z
+// reads the kept rows there too: xe/xe_x4.tl x4_zrx); vt_rx_save then
+// files the block in that entry without copying its receipts (~10 MB at
+// a full block: ~2.2 ms of each seal on the leader), and vt_rx_bld_end
+// puts the import's own rows back. Its entry + 1, 0 none (the build
+// writes the import's own rows and vt_rx_save copies, as before).
+@total fn vt_rx_bld_on() -> u64 {
+    vt_rx_bld_end();
+    if VT_RX == 0 || vt_rx_pid == 0 || imp_kv != 0 || imp_senders == 0 || imp_kept == 0 || imp_kept_logs == 0 {
+        return 0;
+    }
+    if nd_getpid() != vt_rx_pid {
+        return 0;
+    }
+    let e = 0;
+    let f = VT_RXN;
+    while e < VT_RXN fuel VT_RXN {
+        if f == VT_RXN && vt_rx_ok[e] == 0 && vt_rx_pin[e] == 0 && vt_rx_mem[e] != 0 && vt_rx_cap[e] >= VT_RXCAP {
+            f = e;
+        }
+        e = e + 1;
+    }
+    if f >= VT_RXN {
+        return 0;
+    }
+    vt_rx_bld1 = f + 1;
+    vt_rxv_s = imp_senders;
+    imp_senders = vtx_rxm(f, 0, IMP_KEPT_REC);
+    imp_kv = vtx_rxm(f, IMP_KEPT_REC, IMP_KEPT_REC);
+    imp_kvl = vtx_rxm(f, 3 * IMP_KEPT_REC, IMP_KEPT_CAP);
+    return f + 1;
+}
+
+// 1 while node/import.tl's rows are still entry e's (vt_rx_bld_on's aim:
+// a commit's vt_rx_alias in between puts them back).
+@total fn vt_rx_bld_aimed(e: u64) -> u64 {
+    if e >= VT_RXN || vt_rx_mem[e] == 0 || vt_rx_cap[e] < VT_RXCAP {
+        return 0;
+    }
+    if imp_kv != vtx_rxm(e, IMP_KEPT_REC, IMP_KEPT_REC) || imp_kvl != vtx_rxm(e, 3 * IMP_KEPT_REC, IMP_KEPT_CAP) || imp_senders != vtx_rxm(e, 0, IMP_KEPT_REC) {
+        return 0;
+    }
+    return 1;
+}
+
+// vt_rx_bld_on undone: the import's own rows back, the entry no longer
+// reserved (kept if vt_rx_save filed it, free otherwise).
+@total fn vt_rx_bld_end() -> u64 {
+    if vt_rx_bld1 != 0 {
+        if vt_rx_bld1 <= VT_RXN && vt_rx_bld_aimed(vt_rx_bld1 - 1) == 1 {
+            vt_rx_unalias();
+        }
+        vt_rx_bld1 = 0;
     }
     return 0;
 }

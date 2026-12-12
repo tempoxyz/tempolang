@@ -2234,15 +2234,22 @@ var xpp_busy: u64;
     pr_stg[PR_G_MERGE] = xpp_l_sel;
     mem_copy(bufaddr(xpp_par), parent, 32);
     let tx0 = imp_now_ms();
+    // the receipts written straight into a kept entry (node/voter.tl
+    // vt_rx_bld_on), when the sealer Z can read it there (x4_rxe)
+    if x4_rxe_ok() == 1 {
+        x4_rxe(vt_rx_bld_on());
+    }
     let exe = xe_exec_run(sel, ts, view, nanc);
     let xms = wsub(imp_now_ms(), tx0);
     if exe == 0 {
+        xpp_rx_end();
         xpp_xfail = 1;
         xpp_n_xfail = wadd(xpp_n_xfail, 1);
         return xpp_fail(xpp_code);
     }
     xbp_rest();                      // TL_SVER=1: the general segment's part
     let sealed = xe_seal_block(exe, parent, ts, view, out);
+    xpp_rx_end();
     if sealed == 0 {
         x3_sealed(0, out);
         xpp_back_all();
@@ -2298,6 +2305,15 @@ var xpp_busy: u64;
     xpp_n_expd = wadd(xpp_n_expd, xpp_l_expd);
     xpp_n_cut = wadd(xpp_n_cut, xpp_l_cut);
     return 1;
+}
+
+// vt_rx_bld_on undone, and Z told (x4_rxe 0).
+fn xpp_rx_end() -> u64 {
+    if vt_rx_bld1 != 0 {
+        vt_rx_bld_end();
+        x4_rxe(0);
+    }
+    return 0;
 }
 
 fn xpp_fail(code: u64) -> u64 {

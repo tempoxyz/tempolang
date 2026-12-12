@@ -79,6 +79,8 @@ const X4_C_BODY = 184;             // L: 1: the block's transactions list too, i
 const X4_C_USED = 192;             // L: imp_kept_used after the block (with X4_OP_FIN)
 const X4_C_LAG = 200;              // L: TL_XE4_LAG: us Z waits before reading each request (tests: a FIN posted before Z read its HOT)
 const X4_C_NAP = 208;              // Z: the word its lag waits on (never written)
+const X4_C_RXE = 216;              // L: the kept entry (node/voter.tl vt_rx_bld_on) + 1 the block's kept rows are in, 0 L's own (x4_zrx)
+const X4_C_RXOK = 224;             // Z: 1 when it can read the kept entries (they were mapped shared before its fork)
 const X4_C_TOK = 256;              // L: token column c's address, the 20 bytes at + 32 c (XE_NTOK columns)
 const X4_C_ERR = 512;              // Z: 0, else what failed (X4_E_*)
 const X4_C_ZNS = 520;              // Z: ns its answer took
@@ -1241,9 +1243,45 @@ fn x4_zlist(bo: u64, blk: u64) -> u64 {
     x4_wr(X4_C_BOK, blk);
     return 0;
 }
+// L: 1 when Z runs and reads the kept entries (X4_C_RXOK).
+fn x4_rxe_ok() -> u64 {
+    if xe_x4 == 0 || x4_pid == 0 || x4_sh == 0 {
+        return 0;
+    }
+    if x4_rd(X4_C_RXOK) == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// L: the kept entry + 1 this block's kept rows are written to (0: L's own),
+// for Z's next requests.
+fn x4_rxe(e1: u64) -> u64 {
+    if x4_sh == 0 {
+        return 0;
+    }
+    x4_wr(X4_C_RXE, e1);
+    return 0;
+}
+
+// Z: node/import.tl's kept getters aimed as L's are (X4_C_RXE): at kept
+// entry e1 - 1's rows (node/voter.tl vtx_rxm), else its own.
+fn x4_zrx() -> u64 {
+    let e1 = x4_rd(X4_C_RXE);
+    if e1 != 0 && e1 <= VT_RXN && vt_rx_pid != 0 && vt_rx_mem[e1 - 1] != 0 && vt_rx_cap[e1 - 1] >= VT_RXCAP {
+        imp_kv = vtx_rxm(e1 - 1, IMP_KEPT_REC, IMP_KEPT_REC);
+        imp_kvl = vtx_rxm(e1 - 1, 3 * IMP_KEPT_REC, IMP_KEPT_CAP);
+    } else {
+        imp_kv = 0;
+        imp_kvl = 0;
+    }
+    return 0;
+}
+
 // Z's answer to one request.
 @run(report) fn x4_zserve() -> u64 {
     let t0 = xo_now();
+    x4_zrx();
     let op = x4_rd(X4_C_OP);
     let blk = x4_rd(X4_C_BLK);
     if (op & X4_OP_FIN) != 0 && x4_zblk != blk {
@@ -1594,6 +1632,14 @@ fn x4_zmain(ppid: u64) -> u64 {
     }
     x4_z2start(xo_getpid());
     let sh = x4_shm();
+    // the kept entries are shared with L when they were mapped before this
+    // fork (node/voter.tl vt_init under the filer): L may then name one
+    // (X4_C_RXE, x4_zrx)
+    if vt_rx_pid != 0 && vt_rx_pid == ppid && vt_rx_mem[0] != 0 {
+        x4_wr(X4_C_RXOK, 1);
+    } else {
+        x4_wr(X4_C_RXOK, 0);
+    }
     let last = 0;
     let it = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
