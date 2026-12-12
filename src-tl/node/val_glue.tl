@@ -6302,6 +6302,16 @@ fn vg_bp_view(now: u64) -> u64 {
     }
     vg_n_bp_skb = wadd(vg_n_bp_skb, 1);
     bp_cp32(bufaddr(vga_bp2_d), bufaddr(bps_dig));
+    // the transaction hashes its parts made (vg_sv_prep) kept for the
+    // block (mempool.tl mp_hx), so its arrival (voter.tl vt_vs_block), its
+    // streamed finish (vt_sv_held) and its finalization hash none again
+    let ho = wmul(s, VG_SVP * 32);
+    let hb = wmul(k, 32);
+    if vg_sv == VgSvOn.On && vg_svp_n[s] == k && k > 0 && k <= MP_HXN && hb <= MP_HXBYTES && ho <= VG_SVPH && hb <= VG_SVPH - ho {
+        mp_hx_open();
+        mem_copy(mp_hxw(hb), mem_sl(bufaddr(vga_svp_h), VG_SVPH, ho, hb), hb);
+        mp_hx_set(bufaddr(vga_bp2_d), k);
+    }
     // as a channel 3 block's, so vg_bp_blk compares it with the stream and
     // the streamed verify runs toward it
     let ch = np_ch;

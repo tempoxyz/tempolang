@@ -943,6 +943,7 @@ var vt_n_vsw_full: u64;            // not posted: the ring's job still with its 
 var vt_n_vsw_late: u64;            // not taken: not done by the deadline
 var vt_n_vsw_wus: u64;             // time vs_take waited for jobs (us)
 var vt_n_vshx: u64;                // blocks whose hashes came from their bank (vt_vs_hx_use)
+var vt_n_vsskip: u64;              // streamed blocks vt_vs_block posted nothing for
 var vt_n_ahead: u64;               // blocks kept ahead with their header alone decoded (vt_node_block_ahead)
 
 // The job at ring position p, and the wake word. Budgets (@insns): today's
@@ -1779,6 +1780,16 @@ fn vt_vs_block() -> u64 {
     // full keychain/fee-payer hints). Without a live pool (catch-up replay or
     // an unfed validator), every transaction is posted here.
     if mp_on == MpWatch.On && mp_live != 0 && pr_ready == PrReady.Ready {
+        return 0;
+    }
+    // a block rebuilt from the open stream's parts (node/val_glue.tl
+    // vgb_bp_skbuild, which kept its hashes): the stream's own hints carry
+    // its senders, so none is posted (a stream that falls back leaves the
+    // whole-block verify to recover what the sender cache lacks). At 32k
+    // transactions a block this was ~11 ms of the final part's handling,
+    // ahead of node_verify, and 32k recoveries for the sender workers.
+    if vt_sv_live == VtSvLive.On && mp_hx_find(bufaddr(imp_hash)) < MP_HXR {
+        vt_n_vsskip = wadd(vt_n_vsskip, 1);
         return 0;
     }
     if vt_vs_own() == 0 {
