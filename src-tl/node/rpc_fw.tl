@@ -65,7 +65,8 @@ const RFR_MAXB = 4096;       // calls of one request a front worker answers itse
 const RFR_EMSG = 256;
 const RFR_EDATA = 4352;
 const RFR_EBYTES = 8448;
-const FW_RING = 805314560;   // 128 * RWP_MAX + FW_MAX * RFR_N * RFR_ES
+const FW_RING0 = 805314560;  // 128 * RWP_MAX + FW_MAX * RFR_N * RFR_ES
+const FW_RING = 805445632;   // FW_RING0 + FW_MAX * FW_MAX * FW_MB (the balance mailboxes, fw_bal_box)
 var fw_ring: u64;            // the ring (nd_mmap_shared)
 var rfr_hold_ms: Millis;     // the validator's TL_RPC_HOLD_MS, set before the fork
 var fw_pep: [u64; 16];       // each worker's own epoll set + 1 (node/rpc_workers.tl rwp_fresh)
@@ -292,6 +293,7 @@ const FC_PV = 9;             // the parsed request's position + 1 (fw_preq's cac
 const FC_PHE = 10;           // its head's end
 const FC_PCL = 11;           // its body length | 1 << 63 when it has an eth_send... call
 const FC_RFT = 12;           // when its request first found the xe ring full (us + 1; fw_xring_full), 0: not waiting
+const FC_LD = 13;            // bytes read on it since the last balance window (fw_bal_step)
 const FL_ACT = 1;            // in fw_act
 const FL_RD = 2;             // the socket may have more bytes
 const FL_EOF = 4;            // the client sent its last bytes
@@ -427,7 +429,7 @@ var fw_k_xhi: [u8; 16] = "TL_FW_XHI=";
 const FW_UD_SND = 65536;     // a batched op's user data: a send's is FW_UD_SND + its connection (a receive's the connection)
 const FW_UD_EFD = 131072;    // and the eventfd write's
 var fw_ln: [u8; 512];        // the stats line
-var fw_lk: [u8; 128] = "fw_stats s= pid= loops= req= ep= zw= ent= clk= efd= rcv= snd= ut= st= cpu= zc= early= rec= xp= xi= xf= rfull= fy= fyus=";
+var fw_lk: [u8; 128] = "fw_stats s= pid= loops= req= ep= zw= ent= clk= efd= rcv= snd= ut= st= cpu= zc= early= rec= xp= xi= xf= rfull= fy= fyus= mo= mi=";
 
 @total fn fw_cg(c: u64, f: u64) -> u64 {
     if c >= FW_CN || f >= FW_CW {
@@ -1531,6 +1533,7 @@ fn fw_rgot(c: u64, r: u64) -> u64 {
         return 0;
     }
     fw_cs(c, FC_RD, rd + r);
+    fw_cs(c, FC_LD, wadd(fw_cg(c, FC_LD), r));
     if r < room && fw_has(c, FL_HUP) == 0 {
         fw_fclr(c, FL_RD);
     }
@@ -1903,6 +1906,188 @@ var fw_xq_t0: u64;           // when the oldest record now staged was staged (us
     return 0;
 }
 
+// ---- load balance: connections moved between workers --------------------------
+// A connection stays with the worker that accepted it, and the listener's
+// accepts are balanced by connection counts (fw_take), but clients load
+// their connections unevenly (a pooled HTTP client reuses its most recently
+// idle connection, so a few of a pipe's connections carry most of its
+// requests): at 640k offered over 20 txgen pipes the busiest of 16 workers
+// read 4.5x the requests of the idlest and ran at a full core. With
+// TL_FW_BAL=1 (the default in xe builds, FW_XE; 0 off) each worker publishes its CPU per
+// FW_BAL_US window (smoothed, header +96), and one more than an eighth over
+// the workers' mean and FW_BAL_MIN over the least loaded moves idle
+// connections to that worker, up to FW_BAL_K a window, till their share of
+// its reads makes up half the gap. Idle: no request pending or unparsed,
+// every answer sent, on no list. The fd leaves this worker's set (the
+// workers share one file table, CLONE_FILES) and goes in its mailbox to
+// the target (fw_bal_box: a ring of FW_MB_N fds after the request rings;
+// the sender writes the entries and the tail, the target the head), whose
+// wake (rfr_wake) has the target adopt the fds at its next loop
+// (fw_bal_recv: edge-triggered, epoll reports bytes that came meanwhile at
+// once).
+const FW_BAL_US = 100000;    // the window (us)
+const FW_BAL_MIN = 10000;    // a gap below this much CPU a window (us) moves nothing
+const FW_BAL_K = 32;         // connections moved a window at most
+const FW_MB = 512;           // a mailbox: tail +0, head +64, FW_MB_N entries at +128
+const FW_MB_N = 32;
+enum FwBal {
+    Off,
+    On,
+}
+var fw_k_bal: [u8; 16] = "TL_FW_BAL=";
+var fw_bal: FwBal;
+var fw_bal_end: u64;         // the window's end (us)
+var fw_bal_cpu: u64;         // this worker's CPU at its start (us)
+var fw_n_mvo: u64;           // connections moved out, in
+var fw_n_mvi: u64;
+
+// The mailbox from worker s to worker d.
+// (fw_mb0, written by no one, before the ring is mapped: never, as
+// fw_bal is on only in a worker, after rfr_start mapped it)
+var fw_mb0: [u8; 512];
+@span(return, FW_MB) fn fw_bal_box(d: u64, s: u64) -> u64 {
+    if fw_ring == 0 {
+        return bufaddr(fw_mb0);
+    }
+    return mem_sl(fw_ring, FW_RING, wadd(FW_RING0, FW_MB * (16 * (d & 15) + (s & 15))), FW_MB);
+}
+
+// fd into this worker's mailbox to worker d: 0, 1 when it is full.
+fn fw_bal_put(d: u64, fd: u64) -> u64 {
+    let b = fw_bal_box(d, rwp_ms);
+    let t = load64(b);
+    if wsub(t, load64(b + 64)) >= FW_MB_N {
+        return 1;
+    }
+    store64(b + 128 + 8 * (t & (FW_MB_N - 1)), wadd(fd, 1));
+    store64(b, wadd(t, 1));
+    return 0;
+}
+
+// The fds other workers moved here adopted.
+fn fw_bal_recv() -> u64 {
+    let s = 0;
+    while s < rwp_n && s < FW_MAX fuel FW_MAX {
+        let b = fw_bal_box(rwp_ms, s);
+        let h = load64(b + 64);
+        let t = load64(b);
+        let k = 0;
+        while h != t && k < FW_MB_N fuel FW_MB_N {
+            let v = load64(b + 128 + 8 * (h & (FW_MB_N - 1)));
+            h = wadd(h, 1);
+            store64(b + 64, h);
+            if v != 0 {
+                fw_adopt(wsub(v, 1));
+                fw_n_mvi = wadd(fw_n_mvi, 1);
+            }
+            k = k + 1;
+        }
+        s = s + 1;
+    }
+    return 0;
+}
+
+// 1 when connection c may move: open, no request pending or unparsed,
+// every answer sent, on no list, nothing held.
+@total fn fw_bal_idle(c: u64) -> u64 {
+    if fw_cg(c, FC_FD) == 0 || fw_cg(c, FC_QN) != 0 || fw_cg(c, FC_POS) != fw_cg(c, FC_RD) || fw_cg(c, FC_OH) != fw_cg(c, FC_ON) {
+        return 0;
+    }
+    if (fw_cg(c, FC_FL) & (FL_LISTS | FL_RD | FL_EOF | FL_CLOSE | FL_HAND | FL_HUP)) != 0 || fw_cg(c, FC_HOLD) != 0 || fw_cg(c, FC_RFT) != 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// At a window's end: this worker's load published, and one connection
+// moved when it is the more loaded (above). Every connection's window
+// count restarts.
+@span(h, 128) fn fw_bal_step(h: u64) -> u64 {
+    let now = fw_now_us();
+    if now < fw_bal_end {
+        return 0;
+    }
+    let cpu = fw_cpu_us();
+    let d = wsub(cpu, fw_bal_cpu);
+    fw_bal_cpu = cpu;
+    let first = 0;
+    if fw_bal_end == 0 {
+        first = 1;
+    }
+    fw_bal_end = wadd(now, FW_BAL_US);
+    if first == 1 {
+        return 0;
+    }
+    let ld = wadd(load64(h + 96), d) / 2;
+    store64(h + 96, ld);
+    let sum = 0;
+    let lo = ld;
+    let t = rwp_ms;
+    let s = 0;
+    while s < rwp_n && s < FW_MAX fuel FW_MAX {
+        let l = load64(rfr_hdr(s) + 96);
+        sum = wadd(sum, l);
+        if s != rwp_ms && l < lo {
+            lo = l;
+            t = s;
+        }
+        s = s + 1;
+    }
+    let nw = rwp_n;
+    if nw == 0 {
+        return 0;
+    }
+    let mean = sum / nw;
+    // the connections' reads this window, and the one to move
+    let tot = 0;
+    let c = 0;
+    while c < FW_CN fuel FW_CN {
+        if fw_cg(c, FC_FD) != 0 {
+            tot = wadd(tot, fw_cg(c, FC_LD));
+        }
+        c = c + 1;
+    }
+    let moved = 0;
+    if t != rwp_ms && ld > wadd(mean, mean / 8) && ld > wadd(lo, FW_BAL_MIN) && tot > 0 {
+        // idle connections with reads, till they make up the gap's half
+        // of this worker's CPU
+        let want = wsub(ld, lo) / 2;
+        let got = 0;
+        c = 0;
+        while c < FW_CN && moved < FW_BAL_K fuel FW_CN {
+            let b = fw_cg(c, FC_LD);
+            if b > 0 && fw_bal_idle(c) == 1 {
+                let sh = wmul(b, ld) / tot;
+                if wadd(got, sh) <= want {
+                    let fd1 = fw_cg(c, FC_FD);
+                    fw_ctl(2, wsub(fd1, 1), 0, 0);
+                    if fw_bal_put(t, wsub(fd1, 1)) == 0 {
+                        fw_cs(c, FC_FD, 0);
+                        fw_close_slot(c);
+                        fw_n_mvo = wadd(fw_n_mvo, 1);
+                        got = wadd(got, sh);
+                        moved = moved + 1;
+                    } else {
+                        // its mailbox is full: the connection stays
+                        fw_ctl(1, wsub(fd1, 1), c + 1, FW_EVM);
+                        break;
+                    }
+                }
+            }
+            c = c + 1;
+        }
+    }
+    c = 0;
+    while c < FW_CN fuel FW_CN {
+        fw_cs(c, FC_LD, 0);
+        c = c + 1;
+    }
+    if moved > 0 {
+        rfr_wake(t);
+    }
+    return 0;
+}
+
 // The loop's wait (fw_loop): io_uring's one enter (fw_zwait, TL_FW_ZC=1)
 // or epoll_wait and this loop's clock; then, for the early refusal, the
 // pooled count admission published. The event count.
@@ -1959,6 +2144,13 @@ fn fw_xpost() -> u64 {
     store64(h + 56, fw_nsys);
     if fw_st == FwStats.On && ((fw_iter & 63) == 0 || n == 0) {
         fw_stats();
+    }
+    // connections moved between the workers (fw_bal_step)
+    if fw_bal == FwBal.On {
+        fw_bal_recv();
+        if (fw_iter & 15) == 0 {
+            fw_bal_step(h);
+        }
     }
     return 0;
 }
@@ -2200,6 +2392,8 @@ fn fw_stats() -> u64 {
         o = fw_lput(o, mem_sl(k, 128, 109, 4), 4, xin_fy_k, 1);
         o = fw_lput(o, mem_sl(k, 128, 113, 6), 6, xin_fy_ns / 1000, 1);
     }
+    o = fw_lput(o, mem_sl(k, 128, 119, 4), 4, fw_n_mvo, 1);
+    o = fw_lput(o, mem_sl(k, 128, 123, 4), 4, fw_n_mvi, 1);
     if o < 510 {
         store8(mem_sl(bufaddr(fw_ln), 512, o, 1), 10);
         o = o + 1;
@@ -2324,6 +2518,9 @@ fn fw_child(armed: PdArmed) -> u64 {
     }
     if imp_env(bufaddr(fw_k_early), 12, 0) == 1 {
         fw_early = FwEarly.On;
+    }
+    if FW_XE == 1 && imp_env(bufaddr(fw_k_bal), 10, 1) == 1 && rwp_n > 1 && rwp_n <= FW_MAX {
+        fw_bal = FwBal.On;
     }
     if imp_env(bufaddr(fw_k_rfull), 12, 0) == 1 {
         fw_rfull = FwRfull.On;

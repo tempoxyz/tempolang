@@ -826,6 +826,7 @@ fn xin_achild(pp: u64, j: u64) -> ! {
         rt_fatal(97);
     }
     xin_role = XinRole.Adm;
+    xin_sink = imp_env(bufaddr(xin_k_sink), 11, 0);
     xin_f0 = xo_faults();
     xin_fs = xin_f0;
     xin_aloop();
@@ -2579,8 +2580,40 @@ fn xin_fins() -> u64 {
     return n;
 }
 
+// TL_XE_SINK=1 (a bench's, off by default; read by admission's process at
+// its start): admission's admitted refs are finalized at once in its own
+// process (their seen values put, their slots, pending cells and debits
+// freed, as xin_fins does for a finalized block's), never sent to the
+// leader, so a load measures the front workers and admission alone, above
+// what the leader's blocks carry (scripts/engine/xe_box.sh run with
+// TL_XE_SINK=1: the stats line's in/adm/rdy/fin rates; blocks stay empty).
+var xin_k_sink: [u8; 16] = "TL_XE_SINK=";
+var xin_sink: u64;
+
+fn xin_sink_step() -> u64 {
+    let t = bufaddr(xin_tmp4);
+    let j = 0;
+    while j < XIN_QN fuel XIN_QN {
+        if xe_adm_pop(mem_sl(t, 8, 0, 4), 1) != 1 {
+            break;
+        }
+        let r = xe_ld32(mem_sl(t, 8, 0, 4)) & XAD_PMK;
+        let x = xe_adm_rec(r);
+        if (xr_flags(x) & XR_F_SENDER) != 0 {
+            xsn_kv_put(XSN_T_SEEN, x + XR_SEEN, load64(x + XR_VB), xad_now);
+        }
+        xin_n_fin = wadd(xin_n_fin, xe_adm_fin(mem_sl(t, 8, 0, 4), 1));
+        j = j + 1;
+    }
+    xin_n_rdy = wadd(xin_n_rdy, j);
+    return j;
+}
+
 // Admission's ready queue onto the ready ring (in arrival order).
 fn xin_ready() -> u64 {
+    if xin_sink == 1 && xin_role == XinRole.Adm {
+        return xin_sink_step();
+    }
     let have = wadd(wsub(xad_rt, xad_rh), wsub(xad_lt, xad_lh));
     if have == 0 {
         return 0;
