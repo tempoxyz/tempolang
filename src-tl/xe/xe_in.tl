@@ -372,6 +372,20 @@ fn xin_acap() -> u64 {
 var xin_m_known: [u8; 16] = "already known";
 var xin_m_full: [u8; 16] = "txpool is full";
 var xin_m_incl: [u8; 48] = "expiring nonce transaction already included";
+// A batch request (a JSON array of hot calls, xin_fw_tryb) some of whose
+// verdicts send it on today's path: its decided calls' verdicts kept in a
+// slot (XIN_BSE bytes a call: kind @0, 1 admitted, 2 already known, 3 the
+// pool full, 4 included, 0 today's path's; the tx hash @8) until it is
+// answered, which rfr_dispatch then answers through xin_bov (armed: xin_bsa
+// the slot + 1, xin_bsi the next call; xin_bsu a slot's calls, 0 free).
+const XIN_BSN = 16;
+const XIN_BSE = 40;
+const XIN_BSV = 163840;          // XIN_BSN * XFE_B * XIN_BSE
+var xin_bsv: [u8; 163840];
+var xin_bsu: [u64; 16];
+var xin_bsa: u64;
+var xin_bsi: u64;
+var xin_n_bat: u64;              // batch requests staged
 
 // ---- setup ---------------------------------------------------------------
 
@@ -1128,6 +1142,9 @@ unitless xin_facts_gas "a store into the facts slot: its result is a status (0),
     }
     let hl = he - pos;
     let n = hl + clen;
+    if xe_fe_isarr(mem_sl(fw_ibuf(c), FW_IB, he, clen), clen) == 1 {
+        return xin_fw_tryb(c, he, clen);
+    }
     if xe_fe_count() >= XFE_B {
         xin_fw_flush();
     }
@@ -1182,6 +1199,111 @@ unitless xin_facts_gas "a store into the facts slot: its result is a status (0),
     xin_hn = xin_hn + 1;
     xin_next = wadd(p, 1);
     xin_n_st = wadd(xin_n_st, 1);
+    fw_cs(c, FC_POS, he + clen);
+    return 1;
+}
+
+// xin_fw_try's batch request: the body b[he..he + clen), a JSON array of
+// 1..XFE_B eth_sendRawTransaction calls, each staged as xin_fw_try stages
+// one, the request queued on c as one xe request (1 | 2 | 8 | 32: its
+// first position, its calls k) and listed once a position; 1, or 0 when
+// any call is not of the hot shape (today's path takes the request, none
+// staged), 3 when the ring or the staging has no room for all k (wait).
+@must fn xin_fw_tryb(c: u64, he: u64, clen: u64) -> u64 {
+    if he > FW_IB || clen > FW_IB - he {
+        return 0;
+    }
+    let bq = mem_sl(fw_ibuf(c), FW_IB, he, clen);
+    let k = xe_fe_bscan(bq, clen);
+    if k == 0 || k > XFE_B {
+        return 0;
+    }
+    if wsub(xin_next, xin_free) > XIN_N - k || xin_hn > XIN_N - k {
+        return 3;
+    }
+    let qn = fw_cg(c, FC_QN);
+    if qn >= FW_PQ {
+        return 0;
+    }
+    if xe_fe_count() > XFE_B - k {
+        xin_fw_flush();
+    }
+    let i0 = xe_fe_count();
+    if i0 > XFE_B - k {
+        return 3;
+    }
+    let j = 0;
+    let bad = 0;
+    while j < k && j < XFE_B fuel XFE_B {
+        let i = i0 + j;
+        let st = xe_fe_stage_el(bq, clen, j, mem_sl(xin_rawm(), XIN_RAWB, (i & 255) * XIN_RAWS, XIN_RAWS), XIN_RAWS);
+        if st != XfeStat.Ok {
+            bad = 1;
+            break;
+        }
+        if (xr_flags(xe_fe_rec(i)) & XR_F_HOT) == 0 || xe_fe_idn(i) > XFE_IDMAX {
+            bad = 1;
+            break;
+        }
+        j = j + 1;
+    }
+    if bad == 1 {
+        let d = 0;
+        while xe_fe_count() > i0 && d < XFE_B fuel XFE_B {
+            xe_fe_drop_last();
+            d = d + 1;
+        }
+        return 0;
+    }
+    if xin_wpooled() >= xin_full_at() {
+        // admission's pool nearly full: "txpool is full" for each call at once
+        rj_init();
+        rj_arr();
+        j = 0;
+        while j < k && j < XFE_B fuel XFE_B {
+            let idn = xe_fe_idn(i0 + j);
+            xin_rj_errel(mem_sl(xe_fe_idp(i0 + j), XFE_IDMAX, 0, idn), idn, XadRej.Full);
+            j = j + 1;
+        }
+        rj_end_arr();
+        let d = 0;
+        while xe_fe_count() > i0 && d < XFE_B fuel XFE_B {
+            xe_fe_drop_last();
+            d = d + 1;
+        }
+        xin_n_full = wadd(xin_n_full, k);
+        if fw_immediate(c, 1) != 0 {
+            return 1;
+        }
+        fw_cs(c, FC_POS, he + clen);
+        return 1;
+    }
+    let p0 = xin_next;
+    j = 0;
+    while j < k && j < XFE_B fuel XFE_B {
+        let p = wadd(p0, j);
+        let idn = xe_fe_idn(i0 + j);
+        hd_copy(mem_sl(xin_idp(p), XFE_IDMAX, 0, idn), mem_sl(xe_fe_idp(i0 + j), XFE_IDMAX, 0, idn), idn);
+        xin_idn[p & XIN_NM] = idn;
+        xin_ab[p & XIN_NM] = 0;
+        xin_tj[p & XIN_NM] = 0;
+        if xin_hn < XIN_N {
+            // (always: xin_fw_tryb checked the list's room for all k)
+            let hi = wadd(xin_hh, xin_hn) & XIN_NM;
+            xin_hc[hi] = c;
+            xin_hp[hi] = p;
+            xin_hn = xin_hn + 1;
+        }
+        j = j + 1;
+    }
+    fw_qs(c, qn, 0, 1 | 2 | 8 | 32);
+    fw_qs(c, qn, 1, he | (clen << 32));
+    fw_qs(c, qn, 2, p0);
+    fw_qs(c, qn, 3, k);
+    fw_cs(c, FC_QN, qn + 1);
+    xin_next = wadd(p0, k);
+    xin_n_st = wadd(xin_n_st, k);
+    xin_n_bat = wadd(xin_n_bat, 1);
     fw_cs(c, FC_POS, he + clen);
     return 1;
 }
@@ -1387,6 +1509,9 @@ fn xin_fw_ready(c: u64) -> u64 {
     if (w0 & 8) == 0 {
         return 1;
     }
+    if (w0 & 32) != 0 {
+        return xin_fw_readyb(c);
+    }
     let p = fw_qg(c, 0, 2);
     if xin_decided(p) == 0 || xin_parked(p) == 1 {
         return 0;
@@ -1434,6 +1559,169 @@ fn xin_fw_ready(c: u64) -> u64 {
     return 0;
 }
 
+// The verdict kind xin_bsv keeps for position p's decided record: 1
+// admitted, 2 already known, 3 the pool full, 4 included, 0 today's path's.
+fn xin_vkind(p: u64) -> u64 {
+    let fl = xr_flags(xin_ent(p));
+    let code = (fl >> 8) & 255;
+    if (fl & XR_F_ADMIT) != 0 {
+        return 1;
+    }
+    if code == XadRej.Dup {
+        return 2;
+    }
+    if code == XadRej.Full {
+        return 3;
+    }
+    if code == XadRej.Incl {
+        return 4;
+    }
+    return 0;
+}
+
+// xin_fw_ready for a batch request (xin_fw_tryb): 1 when every call is
+// decided with a verdict xin_fw_answer writes; when some go today's path,
+// the request goes there here (xin_fw_ready's single path), the others'
+// verdicts kept in a slot (xin_bsv) its answers take, and it waits.
+fn xin_fw_readyb(c: u64) -> u64 {
+    let p0 = fw_qg(c, 0, 2);
+    let k = fw_qg(c, 0, 3);
+    if k == 0 || k > XFE_B {
+        return 1;                    // never: xin_fw_answer closes it
+    }
+    let j = 0;
+    let nf = 0;
+    while j < k && j < XFE_B fuel XFE_B {
+        let p = wadd(p0, j);
+        if xin_decided(p) == 0 || xin_parked(p) == 1 {
+            return 0;
+        }
+        if xin_vkind(p) == 0 {
+            nf = nf + 1;
+        }
+        j = j + 1;
+    }
+    if nf == 0 {
+        return 1;
+    }
+    let w1 = fw_qg(c, 0, 1);
+    let bo = w1 & 4294967295;
+    let bn = w1 >> 32;
+    let room = wsub(wadd(fw_cons, RFR_N), fw_cur);
+    if bo > FW_IB || bn > FW_IB - bo || fw_dwait == FwDwait.Wait || room == 0 || room > RFR_N || fw_hn >= RFR_N {
+        return 0;
+    }
+    let sl = 0;
+    let t = 0;
+    while t < XIN_BSN fuel XIN_BSN {
+        if xin_bsu[t] == 0 {
+            sl = t + 1;
+            break;
+        }
+        t = t + 1;
+    }
+    if sl == 0 {
+        return 0;
+    }
+    j = 0;
+    while j < k && j < XFE_B fuel XFE_B {
+        let p = wadd(p0, j);
+        let v = mem_sl(bufaddr(xin_bsv), XIN_BSV, ((sl - 1) * XFE_B + j) * XIN_BSE, XIN_BSE);
+        let kd = xin_vkind(p);
+        store8(v, kd);
+        if kd == 1 {
+            hd_copy(mem_sl(v, XIN_BSE, 8, 32), mem_sl(xin_ent(p), XR_SZ, XR_HASH, 32), 32);
+        }
+        j = j + 1;
+    }
+    xin_bsa = sl;
+    xin_bsi = 0;
+    let base = fw_cur;
+    let ns = fw_rpc(1, base, room, mem_sl(fw_ibuf(c), FW_IB, bo, bn), bn);
+    xin_bsa = 0;
+    rfr_shed = RfrShed.No;
+    if rfr_main == RfrMain.Main || rfr_again == RfrAgain.Again || ns > room {
+        fw_flush();
+        return 0;
+    }
+    j = 0;
+    while j < k && j < XFE_B fuel XFE_B {
+        xin_ab[wadd(p0, j) & XIN_NM] = 1;
+        j = j + 1;
+    }
+    xin_n_old = wadd(xin_n_old, nf);
+    if ns == 0 {
+        // answered at once (rj holds it): kept as a stashed answer
+        return xin_stash(c);
+    }
+    xin_bsu[sl - 1] = k;
+    let fl2 = 1 | 2;
+    if rfr_ci == ns {
+        fl2 = fl2 | 4;
+    }
+    fw_qs(c, 0, 0, fl2 | (ns << 8));
+    fw_qs(c, 0, 2, base);
+    fw_qs(c, 0, 3, sl << 32);
+    fw_cur = wadd(base, ns);
+    if fw_hn < RFR_N {
+        let hi = wadd(fw_hh, fw_hn) & 4095;
+        fw_hc[hi] = c;
+        fw_he[hi] = fw_cur;
+        fw_hn = fw_hn + 1;
+    }
+    return 0;
+}
+
+// node/rpc_pool.tl rfr_dispatch's next call of a batch request whose
+// verdicts a slot keeps (armed by xin_bov_arm): its answer (1 an error, 0
+// a result) when the slot decided it, else 2 (staged as usual).
+fn xin_bov() -> u64 {
+    let sl = xin_bsa;
+    if sl == 0 || sl > XIN_BSN {
+        return 2;
+    }
+    let i = xin_bsi;
+    xin_bsi = wadd(i, 1);
+    if i >= XFE_B {
+        return 2;
+    }
+    let v = mem_sl(bufaddr(xin_bsv), XIN_BSV, ((sl - 1) * XFE_B + i) * XIN_BSE, XIN_BSE);
+    let kd = load8(v);
+    if kd == 1 {
+        return rj_hex(mem_sl(v, XIN_BSE, 8, 32), 32);
+    }
+    if kd == 2 {
+        return rpc_fail(1, 32000, bufaddr(xin_m_known), 16);
+    }
+    if kd == 3 {
+        return rpc_fail(1, 32003, bufaddr(xin_m_full), 16);
+    }
+    if kd == 4 {
+        return rpc_fail(1, 32000, bufaddr(xin_m_incl), 48);
+    }
+    return 2;
+}
+
+// node/rpc_fw.tl fw_answer: the slot sl (+ 1; 0 none) a batch request
+// kept armed for its answer (ph 2), or with a 0 freed.
+fn xin_bov_arm(sl: u64) -> u64 {
+    if sl == 0 || sl > XIN_BSN {
+        xin_bsa = 0;
+        return 0;
+    }
+    xin_bsa = sl;
+    xin_bsi = 0;
+    return 0;
+}
+
+fn xin_bov_free(sl: u64) -> u64 {
+    xin_bsa = 0;
+    if sl != 0 && sl <= XIN_BSN {
+        xin_bsu[sl - 1] = 0;
+    }
+    return 0;
+}
+
 // rj's answer kept as connection c's first request's stashed answer (as
 // node/rpc_fw.tl fw_immediate stashes one): 1, or 0 when it closed c.
 fn xin_stash(c: u64) -> u64 {
@@ -1465,6 +1753,9 @@ fn xin_stash(c: u64) -> u64 {
 // node/rpc_fw.tl fw_answer_head: connection c's first pending request, an
 // xe request xin_fw_ready found decided, answered.
 fn xin_fw_answer(c: u64) -> u64 {
+    if (fw_qg(c, 0, 0) & 32) != 0 {
+        return xin_fw_answerb(c);
+    }
     let p = fw_qg(c, 0, 2);
     let x = xin_ent(p);
     let fl = xr_flags(x);
@@ -1490,10 +1781,63 @@ fn xin_fw_answer(c: u64) -> u64 {
     return fw_put_rj(c, 1);
 }
 
+// xin_fw_answer for a batch request: every call's answer in one array, as
+// node/rpc.tl rpc_handle writes a batch's.
+fn xin_fw_answerb(c: u64) -> u64 {
+    let p0 = fw_qg(c, 0, 2);
+    let k = fw_qg(c, 0, 3);
+    let j = 0;
+    while j < k && j < XFE_B fuel XFE_B {
+        xin_ab[wadd(p0, j) & XIN_NM] = 1;
+        j = j + 1;
+    }
+    if k == 0 || k > XFE_B {
+        fw_close(c);
+        return 1;
+    }
+    rj_init();
+    rj_arr();
+    j = 0;
+    while j < k && j < XFE_B fuel XFE_B {
+        let p = wadd(p0, j);
+        let x = xin_ent(p);
+        let fl = xr_flags(x);
+        let idn = xin_idn[p & XIN_NM];
+        if idn > XFE_IDMAX {
+            fw_close(c);
+            return 1;
+        }
+        let id = mem_sl(xin_idp(p), XFE_IDMAX, 0, idn);
+        if (fl & XR_F_ADMIT) != 0 {
+            xin_n_ok = wadd(xin_n_ok, 1);
+            rj_obj();
+            rj_key(rk_jsonrpc); rj_strz(rk_v20);
+            rj_key(rk_id); rj_json(id, idn);
+            rj_key(rk_result);
+            rj_hex(mem_sl(x, XR_SZ, XR_HASH, 32), 32);
+            rj_end_obj();
+        } else {
+            xin_n_ref = wadd(xin_n_ref, 1);
+            xin_rj_errel(id, idn, (fl >> 8) & 255);
+        }
+        j = j + 1;
+    }
+    rj_end_arr();
+    return fw_put_rj(c, 1);
+}
+
 // rpc_one's error answer for request id[0..idn) into rj: "txpool is full"
 // (-32003) for XadRej.Full, else "already known" (-32000).
 @span(id, idn) fn xin_rj_err(id: u64, idn: u64, code: u64) -> u64 {
     rj_init();
+    return xin_rj_errel(id, idn, code);
+}
+
+// xin_rj_err's answer appended to rj (an element of a batch's).
+@span(id, idn) fn xin_rj_errel(id: u64, idn: u64, code: u64) -> u64 {
+    if idn > XFE_IDMAX {
+        return 0;                    // never: an id is at most XFE_IDMAX bytes
+    }
     rj_obj();
     rj_key(rk_jsonrpc); rj_strz(rk_v20);
     rj_key(rk_id); rj_json(id, idn);
@@ -1535,8 +1879,16 @@ fn xin_held(c: u64, p: u64) -> u64 {
     }
     if fw_cg(c, FC_QN) != 0 && (fw_qg(c, 0, 0) & 8) != 0 {
         let q = fw_qg(c, 0, 2);
-        if xin_decided(q) == 1 && xin_parked(q) == 1 {
-            return 1;
+        let k = 1;
+        if (fw_qg(c, 0, 0) & 32) != 0 {
+            k = fw_qg(c, 0, 3);
+        }
+        let j = 0;
+        while j < k && j < XFE_B fuel XFE_B {
+            if xin_decided(wadd(q, j)) == 1 && xin_parked(wadd(q, j)) == 1 {
+                return 1;
+            }
+            j = j + 1;
         }
     }
     return 0;
@@ -1642,7 +1994,7 @@ fn xin_fw_held(d: u64) -> u64 {
 
 // node/rpc_fw.tl fw_close: connection c's xe requests will never be
 // answered; their entries are free once decided.
-@insns(2210)
+@insns(289100)
 fn xin_fw_closed(c: u64) -> u64 {
     if xin_role != XinRole.Worker {
         return 0;
@@ -1650,8 +2002,19 @@ fn xin_fw_closed(c: u64) -> u64 {
     let qn = fw_cg(c, FC_QN);
     let j = 0;
     while j < qn && j < FW_PQ fuel FW_PQ {
-        if (fw_qg(c, j, 0) & 8) != 0 {
-            xin_ab[fw_qg(c, j, 2) & XIN_NM] = 1;
+        let w0 = fw_qg(c, j, 0);
+        if (w0 & 8) != 0 {
+            let k = 1;
+            if (w0 & 32) != 0 {
+                k = fw_qg(c, j, 3);
+            }
+            let t = 0;
+            while t < k && t < XFE_B fuel XFE_B {
+                xin_ab[wadd(fw_qg(c, j, 2), t) & XIN_NM] = 1;
+                t = t + 1;
+            }
+        } else if (w0 & 1) != 0 {
+            xin_bov_free(fw_qg(c, j, 3) >> 32);
         }
         j = j + 1;
     }

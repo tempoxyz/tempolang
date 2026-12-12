@@ -23,7 +23,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/cdprop.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/hold.sh, tests/xe/exp.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/fin.sh, tests/xe/lat.sh, tests/xe/multi.sh, tests/xe/pipe_verify.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/cdprop.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/batch.sh, tests/xe/hold.sh, tests/xe/exp.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/fin.sh, tests/xe/lat.sh, tests/xe/multi.sh, tests/xe/pipe_verify.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc, xe_x4),
 #              val_full (and par), sync_bench, fin_follow, conc (the
@@ -1668,6 +1668,14 @@ fi
 if [ -f tests/xe/in.sh ] && grp xe && want xe_in_c; then
   if XE_ENV=TL_XE_ADM_PROC=0 bash tests/xe/in.sh > "$T/xe_in_c.log" 2>&1 && grep -q "admission's last stats line" "$T/xe_in_c.log" && ! grep -q "admission's last stats line: .* ap cpu/" "$T/xe_in_c.log"; then ok "xe_in_c ($(tail -n 2 "$T/xe_in_c.log" | head -n 1 | cut -c1-200))"; else bad xe_in_c "$(grep FAIL "$T/xe_in_c.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_in_c
+fi
+# JSON-RPC batches at xe's intake (tests/xe/batch.sh: a lone STATE_FILES=xe
+# validator takes eth_sendRawTransaction calls in batches, a front worker
+# staging an all-hot batch's calls through xe_fe; its answers against today's
+# path's, every admitted one landed).
+if [ -f tests/xe/batch.sh ] && grp xe && want xe_batch; then
+  if bash tests/xe/batch.sh > "$T/xe_batch.log" 2>&1; then ok "xe_batch ($(tail -n 2 "$T/xe_batch.log" | head -n 1 | cut -c1-200))"; else bad xe_batch "$(grep FAIL "$T/xe_batch.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_batch
 fi
 # General records past the leader's general slots (tests/xe/gen.sh: a lone
 # STATE_FILES=xe validator with TL_XE_GEN=32 takes 96 EIP-1559 transfers;

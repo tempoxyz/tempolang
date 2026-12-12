@@ -120,6 +120,8 @@ var xfe_kd: [u8; 4096];
 var xfe_st: [u64; 16];       // item starts of a typed or legacy list (15: its payload)
 
 var xfe_used: u64;           // bytes the last staged request took
+var xfe_bb: [u64; 256];      // xe_fe_bscan: a batch body's element i at [xfe_bb[i], xfe_be[i])
+var xfe_be: [u64; 256];
 var xfe_chain: u64;          // xe_fe_cfg: the chain id, gp(GP_TX), gp(GP_TX_DATA_ZERO),
 var xfe_gtx: u64;            // gp(GP_TX_FLOOR_PER_TOKEN) and the expiring nonce's gas
 var xfe_gzero: u64;
@@ -1411,7 +1413,6 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
     if xfe_n == XFE_B {
         return XfeStat.Full;
     }
-    let s = xfe_n;
     let b = xfe_head(req, n);
     if b == 0 {
         return XfeStat.NotMine;
@@ -1429,7 +1430,19 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
     if b > n || cl > n - b {
         return XfeStat.More;
     }
-    let e = b + cl;
+    return xfe_stage_obj(req, n, b, b + cl, raw, rcap);
+}
+
+// The JSON object req[b..e) (a request's body, or one element of a batch
+// body: xe_fe_bscan), staged as xe_fe_stage stages a request's body.
+@must @span(req, n, raw, rcap) @pre(n <= 16777216 && rcap <= 16777216) fn xfe_stage_obj(req: u64, n: u64, b: u64, e: u64, raw: u64, rcap: u64) -> XfeStat {
+    if xfe_xr == 0 || b > e || e > n {
+        return XfeStat.NotMine;
+    }
+    if xfe_n >= XFE_B {
+        return XfeStat.Full;
+    }
+    let s = xfe_n;
     let rm0 = rcap;
     if rm0 > XFE_MAXRAW {
         rm0 = XFE_MAXRAW;
@@ -1564,6 +1577,87 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
     }
     xfe_used = e;
     return XfeStat.Ok;
+}
+
+// A batch body q[0..n): a JSON array of 1..XFE_B objects (each with no
+// nested object and no escape in its strings), their ranges in xfe_bb and
+// xfe_be: their count, 0 when it is not one (today's path takes it).
+@span(q, n) @pre(n <= 16777216) fn xe_fe_bscan(q: u64, n: u64) -> u64 {
+    let o = xfe_ws(q, n, 0);
+    if o >= n || load8(q + o) != '[' {
+        return 0;
+    }
+    o = o + 1;
+    let k = 0;
+    while k < XFE_B fuel XFE_B {
+        o = xfe_ws(q, n, o);
+        if o >= n || load8(q + o) != '{' {
+            return 0;
+        }
+        let b = o;
+        o = o + 1;
+        let ins = 0;
+        let e = 0;
+        while o < n fuel 16777216 {
+            let c = load8(q + o);
+            o = o + 1;
+            if ins == 1 {
+                if c == '"' {
+                    ins = 0;
+                } else if c == 92 {
+                    return 0;
+                }
+            } else if c == '"' {
+                ins = 1;
+            } else if c == '{' {
+                return 0;
+            } else if c == '}' {
+                e = o;
+                break;
+            }
+        }
+        if e == 0 {
+            return 0;
+        }
+        xfe_bb[k] = b;
+        xfe_be[k] = e;
+        k = k + 1;
+        o = xfe_ws(q, n, e);
+        if o >= n {
+            return 0;
+        }
+        let d = load8(q + o);
+        o = o + 1;
+        if d == ']' {
+            if xfe_ws(q, n, o) != n {
+                return 0;
+            }
+            return k;
+        }
+        if d != ',' {
+            return 0;
+        }
+    }
+    return 0;
+}
+
+// 1 when the body q[0..n) is a JSON array (its first byte after whitespace
+// '['), else 0.
+@span(q, n) @pre(n <= 16777216) fn xe_fe_isarr(q: u64, n: u64) -> u64 {
+    let o = xfe_ws(q, n, 0);
+    if o < n && load8(q + o) == '[' {
+        return 1;
+    }
+    return 0;
+}
+
+// Stages element j of the batch body q[0..n) xe_fe_bscan read, as
+// xe_fe_stage stages a request.
+@must @span(q, n, raw, rcap) @pre(n <= 16777216 && rcap <= 16777216) fn xe_fe_stage_el(q: u64, n: u64, j: u64, raw: u64, rcap: u64) -> XfeStat {
+    if j >= XFE_B {
+        return XfeStat.NotMine;
+    }
+    return xfe_stage_obj(q, n, xfe_bb[j], xfe_be[j], raw, rcap);
 }
 
 @total fn xe_fe_pido() -> u64 {

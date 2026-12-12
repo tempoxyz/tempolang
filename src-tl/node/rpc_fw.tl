@@ -248,6 +248,15 @@ fn fw_nofile() -> u64 {
     return rfr_ns;
 }
 
+// node/rpc_pool.tl rfr_dispatch: a batch request's call whose verdict xe
+// kept (src-tl/xe/xe_in.tl xin_bov), answered from it: 0 or 1, else 2.
+fn fw_bov() -> u64 {
+    if FW_XE == 1 {
+        return xin_bov();
+    }
+    return 2;
+}
+
 // ---- a worker's state --------------------------------------------------------
 
 const FW_CN = 2048 - TL_WASM_TF * (2048 - 64);          // connections per worker
@@ -1343,7 +1352,8 @@ fn fw_answer(s: Staged, c: u64) -> u64 {
         return 1;
     }
     // every call admitted: staging's answer, without parsing the request again
-    let pn = fw_qg(c, 0, 3);
+    let pn = fw_qg(c, 0, 3) & 4294967295;
+    let bs = fw_qg(c, 0, 3) >> 32;
     if (w0 & 16) != 0 && pn > 0 && pn <= FW_PAB && fw_pass(base, w0 >> 8) == 1 {
         let h = fw_head((w0 >> 1) & 1, pn);
         if h == 0 || h > 256 || fw_put(c, bufaddr(fw_hd), h) != 0 {
@@ -1353,7 +1363,13 @@ fn fw_answer(s: Staged, c: u64) -> u64 {
         return fw_put(c, mem_sl(fw_pacell(c, 0), FW_PAB, 0, pn), pn);
     }
     let b = fw_ibuf(c);
+    if FW_XE == 1 {
+        xin_bov_arm(bs);
+    }
     fw_rpc(2, base, (w0 >> 2) & 1, mem_sl(b, FW_IB, bo, bn), bn);
+    if FW_XE == 1 {
+        xin_bov_free(bs);
+    }
     return fw_put_rj(c, (w0 >> 1) & 1);
 }
 

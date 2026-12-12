@@ -3653,6 +3653,11 @@ fn m_txpool_from() -> u64 {
         rfr_main = RfrMain.Main;
         return rpc_fail(1, 32601, rm_nometh, 24);
     }
+    // a batch request's call xe decided (node/rpc_fw.tl fw_bov)
+    let bv = fw_bov();
+    if bv != 2 {
+        return bv;
+    }
     if rfr_ph == 2 && rfr_all == 1 {
         return rfr_reply();
     }
