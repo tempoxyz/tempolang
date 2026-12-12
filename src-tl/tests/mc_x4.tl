@@ -42,8 +42,8 @@
 // sleeps and polls wait4 every 2nd round, not every 64th (fewer scheduling
 // points; the same handshake); its wait4 poll reads Z's participant state
 // (mch_reaped) and its exit(X4_HALT) ends L (mch_zdead); x4_zmain returns
-// on X4_STOP instead of exiting, and a hook before its answer lets a run
-// kill it there (mch_zdie). x4_start's fork and mappings are the setup's.
+// on X4_STOP (as in the node, where x4_start's child block exits after it),
+// and a hook before its answer lets a run kill it there (mch_zdie). x4_start's fork and mappings are the setup's.
 
 const PR_MAXTX = 32768;
 const X3_U32 = 4294967295;
@@ -308,6 +308,14 @@ fn x4_zlist(bo: u64, blk: u64) -> u64 {
     return 0;
 }
 
+@trusted("mc harness: xe_x4.tl's TL_XE4_Z2 is off here: Z roots alone") fn x4_z2start(me: u64) -> u64 {
+    return 0;
+}
+
+@trusted("mc harness: x4_zroot without Z2 is xsl_root") @span(out, 32) fn x4_zroot(n: u64, out: u64) -> u64 {
+    return xsl_root(n, out);
+}
+
 @trusted("mc harness: xsl_root's stub: the running hash of n values into out") @span(out, 32) fn xsl_root(n: u64, out: u64) -> u64 {
     mc_hst(out, mx_f(mx_zacc, n));
     mc_hst(out + 8, n);
@@ -362,7 +370,7 @@ fn x4_zlist(bo: u64, blk: u64) -> u64 {
     imp_kept = xo_map(IMP_KEPT_REC, 0);
     imp_kept_logs = xo_map(MX_LOGB, 0);
     x4_sh = xo_map(X4_SHT, XO_POP);   // (xe_x4.tl x4_regm: the control region, then the block buffer)
-    x4_vb = xo_map(X4_VB, XO_PRIV);
+    x4_vb = xo_map(X4_VBT, XO_PRIV);
     x4_bc = 1;
     x4_wr(X4_C_REQ, 0);
     x4_wr(X4_C_DONE, 0);

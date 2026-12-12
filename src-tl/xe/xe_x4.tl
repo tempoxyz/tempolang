@@ -160,6 +160,35 @@ var x4_k1: [u8; 16] = "TL_XE4_TXR=";
 var x4_k3: [u8; 16] = "TL_XE4_LAG=";
 var x4_k4: [u8; 16] = "TL_XE_RSEAL=";
 var x4_lag: u64;                   // TL_XE4_LAG (us)
+var x4_k5: [u8; 16] = "TL_XE4_Z2=";
+// TL_XE4_Z2 (default 1): Z forks a second sealer Z2 once (x4_z2start), and
+// each receipts root Z takes (x4_zroot) splits the trie's deepest level as
+// xe_seal.tl's two receipts helpers do (xsl_root2, xsl_r2half): Z posts the
+// values' places (offset and length in its value buffer, which is shared
+// for this), Z2 hashes the level's upper half and copies its references
+// into a shared region of their own, Z hashes the lower half, takes Z2's
+// (or, when Z2 refused, died or is late, hashes them itself) and the
+// levels above. 0: Z roots the receipts alone.
+const X4_Z2_REQ = 0;               // Z: the post's sequence number (Z2 waits on it; X4_STOP: exit)
+const X4_Z2_DONE = 64;             // Z2: the sequence number it answered
+const X4_Z2_N = 128;               // Z: the values
+const X4_Z2_ERR = 136;             // Z2: 0, else it did nothing usable
+const X4_Z2_MID = 144;             // Z2: the first node it encoded
+const X4_Z2_TAB = 4096;            // Z: value k's offset in x4_vb at + 16 k, its length at + 16 k + 8 (PR_MAXTX)
+const X4_Z2_REF = 528384;          // Z2: the references, at xsl_ref's offsets (XSL_REB bytes)
+const X4_Z2B = 19402752;           // X4_Z2_REF + XSL_REB
+const X4_VBT = 120066048;          // X4_VB + X4_Z2B: x4_vb's mapping
+const X4_Z2MIN = 1024;             // fewer receipts: Z roots them alone
+var x4_z2want: u64;                // 1: x4_zmain forks Z2 (read in x4_init, so Z inherits it)
+machine X4Z2 {
+    Off, On;
+    * -> Off;
+    * -> On;
+}
+var x4_z2: X4Z2;                   // Z: On while Z2 runs (its region: x4_z2m)
+var x4_z2pid: u64;
+var x4_z2seq: u64;
+var x4_z2out: [u8; 32];            // Z2: xsl_hlev's root slot (never the root: a deepest level)
 // Z's per-block state
 var x4_zblk: u64;                  // the block whose hot receipts it built
 var x4_zh: u64;
@@ -203,9 +232,14 @@ var x4_n_rs: u64;
     return mem_sl(x4_regm(), X4_SHT, 0, X4_SHB);
 }
 
-@span(return, X4_VB) fn x4_vbm() -> u64 {
+// Z's value buffer (X4_VBT bytes, mapped by Z): its values (X4_VB), then
+// TL_XE4_Z2's region (X4_Z2B), touched only when Z2 runs.
+@span(return, X4_VBT) fn x4_vtm() -> u64 {
     if x4_vb == 0 { exit(X4_HALT); }
     return x4_vb;
+}
+@span(return, X4_VB) fn x4_vbm() -> u64 {
+    return mem_sl(x4_vtm(), X4_VBT, 0, X4_VB);
 }
 
 @span(return, X4_BCB) fn x4_bcm() -> u64 {
@@ -263,6 +297,7 @@ fn x4_init() -> u64 {
         // Z's transactions root is the seal's (and so computed)
         x4_txr = 1;
     }
+    x4_z2want = imp_env(bufaddr(x4_k5), 10, 1);
     x4_lag = xe_getenv(bufaddr(x4_k3), 11);
     if x4_lag > 1000000 {
         x4_lag = 1000000;
@@ -1314,7 +1349,7 @@ fn x4_zlist(bo: u64, blk: u64) -> u64 {
             k = k + 1;
         }
         if e == 0 {
-            if xsl_root(n, x4_c32(X4_C_RR)) != 0 {
+            if x4_zroot(n, x4_c32(X4_C_RR)) != 0 {
                 e = X4_E_ROOT;
             }
         }
@@ -1361,8 +1396,179 @@ fn x4_zlist(bo: u64, blk: u64) -> u64 {
     return e;
 }
 
-// Z's loop: wait for a request, answer it, wake L; exits on X4_STOP. It
-// dies with L.
+// ---- Z2 (TL_XE4_Z2) ---------------------------------------------------------------
+
+@span(return, X4_Z2B) fn x4_z2m() -> u64 {
+    return mem_sl(x4_vtm(), X4_VBT, X4_VB, X4_Z2B);
+}
+
+// (19402744: X4_Z2B - 8, the last word of the region)
+@pre(off <= 19402744) fn x4_z2rd(off: u64) -> u64 {
+    return load64(mem_sl(x4_z2m(), X4_Z2B, off, 8));
+}
+
+@pre(off <= 19402744) fn x4_z2wr(off: u64, v: u64) -> u64 {
+    store64(mem_sl(x4_z2m(), X4_Z2B, off, 8), v);
+    return 0;
+}
+
+// Z2's part of post n: the values from the table, n's layout, the deepest
+// level's upper half (xsl_r2cut) encoded and hashed, its references copied
+// out: 0, else 1 (nothing usable).
+fn x4_z2half(n: u64) -> u64 {
+    if n < 2 || n > PR_MAXTX {
+        return 1;
+    }
+    let k = 0;
+    while k < n && k < PR_MAXTX fuel PR_MAXTX {
+        let o = x4_z2rd(X4_Z2_TAB + 16 * k);
+        let l = x4_z2rd(X4_Z2_TAB + 16 * k + 8);
+        if l == 0 || o > X4_VB || l > X4_VB - o {
+            xsl_bad = 0;
+            return 1;
+        }
+        xsl_val(k, mem_sl(x4_vbm(), X4_VB, o, l), l);
+        k = k + 1;
+    }
+    if xsl_bad != 0 {
+        xsl_bad = 0;
+        return 1;
+    }
+    if xsl_shape(n) != 0 {
+        return 1;
+    }
+    let c = xsl_r2cut();
+    if c == 0 {
+        return 1;
+    }
+    let mid = (c >> 20) & 0xfffff;
+    let x1 = c >> 40;
+    if mid >= x1 || x1 > XSL_MAXND {
+        return 1;
+    }
+    xsl_hlev(0, mid, x1, bufaddr(x4_z2out));
+    mem_copy(mem_sl(x4_z2m(), X4_Z2B, X4_Z2_REF + XSL_RE * mid, XSL_RE * (x1 - mid)), mem_sl(bufaddr(xsl_ref), XSL_REB, XSL_RE * mid, XSL_RE * (x1 - mid)), XSL_RE * (x1 - mid));
+    x4_z2wr(X4_Z2_MID, mid);
+    return 0;
+}
+
+// Z2's loop: wait for a post, do its half, answer; exits on X4_STOP and
+// dies with Z.
+fn x4_z2main(ppid: u64) -> u64 {
+    xo_pdeath(ppid);
+    let last = 0;
+    let it = 0;
+    while it < 18446744073709551615 fuel 18446744073709551615 {
+        it = it + 1;
+        let r = x4_z2rd(X4_Z2_REQ);
+        if r == last {
+            xo_wait(mem_sl(x4_z2m(), X4_Z2B, X4_Z2_REQ, 8), r, 100000000);
+        } else if r == X4_STOP {
+            return 0;
+        } else {
+            let e = x4_z2half(x4_z2rd(X4_Z2_N));
+            x4_z2wr(X4_Z2_ERR, e);
+            x4_z2wr(X4_Z2_DONE, r);
+            xo_wake(mem_sl(x4_z2m(), X4_Z2B, X4_Z2_DONE, 8), 1);
+            last = r;
+        }
+    }
+    return 0;
+}
+
+// On Z (after its mappings and xsl_init): fork Z2 when TL_XE4_Z2 asks
+// (x4_vb shared). 1 when Z2 runs. A failed fork leaves the receipts to Z
+// alone.
+fn x4_z2start(me: u64) -> u64 {
+    if x4_z2want != 1 || x4_z2 == X4Z2.On {
+        return 0;
+    }
+    x4_z2wr(X4_Z2_REQ, 0);
+    x4_z2wr(X4_Z2_DONE, 0);
+    x4_z2seq = 0;
+    let pid = xo_fork();
+    if pid == 0 {
+        x4_z2 = X4Z2.On;
+        x4_z2main(me);
+        xo_exit(0);
+        return 0;
+    }
+    if sk_bad(pid) == 1 {
+        return 0;
+    }
+    x4_z2 = X4Z2.On;
+    x4_z2pid = pid;
+    return 1;
+}
+
+// Z's receipts root of values 0..n-1 (xsl_val, all in x4_vb) into out:
+// xsl_root's, with Z2's half of the deepest level when Z2 runs.
+@span(out, 32) fn x4_zroot(n: u64, out: u64) -> u64 {
+    if x4_z2 == X4Z2.Off || n < X4_Z2MIN || n > PR_MAXTX || xsl_bad != 0 {
+        return xsl_root(n, out);
+    }
+    let e = xsl_shape(n);
+    if e != 0 {
+        return e;
+    }
+    let c = xsl_r2cut();
+    let x0 = c & 0xfffff;
+    let mid = (c >> 20) & 0xfffff;
+    let x1 = c >> 40;
+    if c == 0 || x0 >= mid || mid >= x1 || x1 > XSL_MAXND {
+        return xsl_hash(0, out);
+    }
+    // the values' places for Z2
+    let vb = x4_vbm();
+    let k = 0;
+    while k < n && k < PR_MAXTX fuel PR_MAXTX {
+        let p = xsl_tp[k];
+        let l = xsl_tl[k];
+        if p < vb || p - vb > X4_VB {
+            return xsl_hash(0, out);
+        }
+        x4_z2wr(X4_Z2_TAB + 16 * k, p - vb);
+        x4_z2wr(X4_Z2_TAB + 16 * k + 8, l);
+        k = k + 1;
+    }
+    x4_z2seq = wadd(x4_z2seq, 1);
+    let q = x4_z2seq;
+    x4_z2wr(X4_Z2_N, n);
+    x4_z2wr(X4_Z2_REQ, q);
+    xo_wake(mem_sl(x4_z2m(), X4_Z2B, X4_Z2_REQ, 8), 1);
+    xsl_hlev(0, x0, mid, out);
+    let got = 0;
+    let it = 0;
+    while it < 40 fuel 40 {
+        let d = x4_z2rd(X4_Z2_DONE);
+        if d == q {
+            if x4_z2rd(X4_Z2_ERR) == 0 && x4_z2rd(X4_Z2_MID) == mid {
+                got = 1;
+            }
+            break;
+        }
+        xo_wait(mem_sl(x4_z2m(), X4_Z2B, X4_Z2_DONE, 8), d, 5000000);
+        it = it + 1;
+    }
+    if got == 1 {
+        mem_copy(mem_sl(bufaddr(xsl_ref), XSL_REB, XSL_RE * mid, XSL_RE * (x1 - mid)), mem_sl(x4_z2m(), X4_Z2B, X4_Z2_REF + XSL_RE * mid, XSL_RE * (x1 - mid)), XSL_RE * (x1 - mid));
+    } else {
+        xsl_hlev(0, mid, x1, out);
+    }
+    let lv = xsl_nlev;
+    if lv == 0 || lv >= XSL_NLEV {
+        return XSL_E_N;
+    }
+    lv = lv - 1;
+    while lv > 0 fuel XSL_NLEV {
+        lv = lv - 1;
+        xsl_hlev(0, xsl_lev[lv], xsl_lev[lv + 1], out);
+    }
+    return 0;
+}
+
+// Z's loop: wait for a request, answer it, wake L; returns on X4_STOP
+// (x4_start's child block exits then). It dies with L.
 fn x4_zmain(ppid: u64) -> u64 {
     xo_pdeath(ppid);
     // L's bloom cache (node/import.tl imp_bm, 10 MiB) may be inside a
@@ -1372,7 +1578,11 @@ fn x4_zmain(ppid: u64) -> u64 {
     keccak_use_jit();
     xsl_init();
     if x4_vb == 0 {
-        x4_vb = xo_map(X4_VB, XO_PRIV);
+        if x4_z2want == 1 {
+            x4_vb = xo_map(X4_VBT, 0);       // shared: Z2 reads the values
+        } else {
+            x4_vb = xo_map(X4_VBT, XO_PRIV);
+        }
     }
     if x4_bc == 0 {
         x4_bc = xo_map(X4_BCB, XO_PRIV);
@@ -1382,6 +1592,7 @@ fn x4_zmain(ppid: u64) -> u64 {
         // reads (TL_XE_SRC=1), into its page tables before its first block
         xm_attach(1 << XM_R_RECS);
     }
+    x4_z2start(xo_getpid());
     let sh = x4_shm();
     let last = 0;
     let it = 0;
@@ -1391,7 +1602,7 @@ fn x4_zmain(ppid: u64) -> u64 {
         if q == last {
             xo_wait(mem_sl(sh, X4_SHB, X4_C_REQ, 8), q, 100000000);
         } else if q == X4_STOP {
-            xo_exit(0);
+            return 0;
         } else {
             let lag = x4_rd(X4_C_LAG);
             if lag != 0 && lag <= 1000000 {
@@ -1400,7 +1611,7 @@ fn x4_zmain(ppid: u64) -> u64 {
             // the latest request (a FIN may have followed its block's HOT)
             let q2 = load64(mem_sl(sh, X4_SHB, X4_C_REQ, 8));
             if q2 == X4_STOP {
-                xo_exit(0);
+                return 0;
             }
             x4_zserve();
             store64(mem_sl(sh, X4_SHB, X4_C_DONE, 8), q2);
@@ -1413,3 +1624,5 @@ fn x4_zmain(ppid: u64) -> u64 {
 unitless x4_rd.off "a byte offset into the control page, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
 unitless x4_wr.off "a byte offset into the control page, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
 unitless x4_c32.off "a byte offset into the control page, left u64: callers pass constants and tl0c's inliner folds a constant argument only into a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless x4_z2rd.off "a byte offset into Z2's region, left u64 as x4_rd's: callers pass constants and table offsets";
+unitless x4_z2wr.off "a byte offset into Z2's region, left u64 as x4_wr's: callers pass constants and table offsets";
