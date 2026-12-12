@@ -397,8 +397,202 @@ fn x4_fork_skip(on: u64) -> u64 {
 // then x3_prep's lanes (xe_rl.tl xrl_start, TL_XE=3 or 4), after Z's fork.
 @init fn x4_warm() -> u64 {
     x4_start();
+    x4k_start();
     xrl_start();
     return 0;
+}
+
+// ---- K: the hot segment's keys split with a worker (TL_X3_KW=1) ---------------------
+//
+// xe_x3.tl x3_keys_at's four passes (the ring slots' keys, the evicted
+// hashes' seen keys, each slot's keys kept for its next turn, the new seen
+// entries' trie keys) are per position: each reads its position's scratch
+// line (x3_tsp), its record and the shared key caches, and writes only its
+// position's line and its ring position's cell (x3_ksc). K, a worker forked
+// once beside Z (x4_warm), runs positions m .. h - 1 while L runs 0 .. m - 1;
+// the outputs are the same bytes either way (each is a keccak256 of the
+// position's inputs, or a cached copy of one). The scratch lines and the key
+// caches are mapped shared for it (x3_tsm_p, x3_mkm_p set before their first
+// use); the refs and x3_ring_need's hints for its part are copied into K's
+// region with the post, and K copies them into its own globals before it
+// runs the passes. A dead or late K: L runs the part itself (x4k_wait).
+const X4K_SHB = 2097152;           // the region: control page, refs, two hint arrays
+const X4K_C_REQ = 0;               // L: the post's sequence number (K sleeps on it)
+const X4K_C_DONE = 64;             // K: the last sequence number it answered
+const X4K_C_H0 = 128;              // L: K's first position
+const X4K_C_H1 = 192;              // L: its end
+const X4K_REFS = 4096;             // the refs (u32), by position
+const X4K_RKP = 135168;            // x3_rkp's words, by position
+const X4K_OKP = 397312;            // x3_okp's words, by position
+const X4K_MIN = 4096;              // smaller segments stay on L
+const X4K_SPIN = 4096;             // L's spins before it sleeps on K's answer
+var x4k_k: [u8; 16] = "TL_X3_KW=";
+var x4k_sh: u64;                   // the region (0: none)
+var x4k_pid: u64;                  // K's pid (0: off)
+var x4k_seq: u64;
+var x4k_n_job: u64;                // L: posts K answered
+var x4k_n_late: u64;               // L: posts L ran itself (K dead)
+var x4k_n_wus: u64;                // L: us waited for K
+var x4k_why: u64;                  // L: 0 not asked (TL_X3_KW unset), 1 running, 2 the scratch already mapped, 3 the fork failed
+
+@span(return, X4K_SHB) fn x4k_m() -> u64 {
+    if x4k_sh == 0 { exit(X4_HALT); }
+    return x4k_sh;
+}
+
+@pre(o <= 4088) fn x4k_rd(o: u64) -> u64 {
+    return load64(mem_sl(x4k_m(), X4K_SHB, o, 8));
+}
+
+@pre(o <= 4088) fn x4k_wr(o: u64, v: u64) -> u64 {
+    store64(mem_sl(x4k_m(), X4K_SHB, o, 8), v);
+    return 0;
+}
+
+// xe_x3.tl's scratch lines and key caches made shared (xe_glue.tl's
+// startup mappings call this before their first use; their accessors map
+// them private when still 0), under TL_XE=4 and TL_X3_KW=1 only.
+var x4k_shm: u64;                  // 1: x3_tsm_p and x3_mkm_p are shared mappings made here
+fn x4k_pre() -> u64 {
+    if x4k_shm != 0 {
+        return 0;
+    }
+    x4k_shm = 2;
+    if xe_mode_env() != 4 || imp_env(bufaddr(x4k_k), 9, 0) != 1 || x3_tsm_p != 0 || x3_mkm_p != 0 {
+        return 0;
+    }
+    x3_tsm_p = nd_mmap_shared(X3_TSB);
+    x3_mkm_p = nd_mmap_shared(X3_MKA);
+    x4k_shm = 1;
+    return 0;
+}
+
+// K forked once (x4_warm) under TL_XE=4 and TL_X3_KW=1, before xe_x3.tl's
+// scratch and key caches exist (they are mapped shared then); nothing when
+// either was already made private.
+fn x4k_start() -> u64 {
+    if x4k_sh != 0 || xe_mode_env() != 4 {
+        return 0;
+    }
+    if imp_env(bufaddr(x4k_k), 9, 0) != 1 {
+        return 0;
+    }
+    x4k_pre();
+    if x4k_shm != 1 {
+        x4k_why = 2;
+        return 0;
+    }
+    x4k_sh = xo_map(X4K_SHB, 0);
+    xo_populate(x4k_m(), 4096);
+    x4k_wr(X4K_C_REQ, 0);
+    x4k_wr(X4K_C_DONE, 0);
+    x4k_seq = 0;
+    let me = xo_getpid();
+    flush();
+    x4_fork_skip(1);
+    let pid = xo_fork();
+    if pid == 0 {
+        ly_child();
+        x4k_main(me);
+        xo_exit(0);
+        return 0;
+    }
+    x4_fork_skip(0);
+    if sk_bad(pid) == 1 {
+        x4k_sh = 0;
+        x4k_why = 3;
+        return 0;
+    }
+    x4k_pid = pid;
+    x4k_why = 1;
+    return 1;
+}
+
+// K's loop: a post's refs and hints into its own globals, then
+// x3_keys_at over its part; it dies with L.
+fn x4k_main(ppid: u64) -> u64 {
+    xo_pdeath(ppid);
+    keccak_use_jit();
+    // the keccak batch's pointer arrays (xe_nb.tl xe_kam) were in a mapping
+    // K forked without: its own
+    xe_ka = xo_map(XE_KAB, XO_PRIV);
+    if xm_base != 0 {
+        xm_attach(1 << XM_R_RECS);
+    }
+    let sh = x4k_m();
+    let last = 0;
+    let it = 0;
+    while it < 18446744073709551615 fuel 18446744073709551615 {
+        it = it + 1;
+        let q = load64(mem_sl(sh, X4K_SHB, X4K_C_REQ, 8));
+        if q == last {
+            if it % 64 == 0 {
+                xo_wait(mem_sl(sh, X4K_SHB, X4K_C_REQ, 8), q, 100000000);
+            }
+        } else {
+            let h0 = x4k_rd(X4K_C_H0);
+            let h1 = x4k_rd(X4K_C_H1);
+            if h0 < h1 && h1 <= PR_MAXTX {
+                let i = h0;
+                while i < h1 fuel PR_MAXTX {
+                    xe_st32(mem_sl(bufaddr(xpp_refs), XPP_REFB, wmul(i, 4), 4), xe_ld32(mem_sl(sh, X4K_SHB, X4K_REFS + 4 * i, 4)));
+                    x3_rkp[i] = load64(mem_sl(sh, X4K_SHB, X4K_RKP + 8 * i, 8));
+                    x3_okp[i] = load64(mem_sl(sh, X4K_SHB, X4K_OKP + 8 * i, 8));
+                    i = i + 1;
+                }
+                x3_keys_at(h0, h1);
+            }
+            store64(mem_sl(sh, X4K_SHB, X4K_C_DONE, 8), q);
+            xo_wake(mem_sl(sh, X4K_SHB, X4K_C_DONE, 8), 1);
+            last = q;
+            it = 0;
+        }
+    }
+    return 0;
+}
+
+// x3_keys(h) on L: positions m .. h - 1 posted to K, 0 .. m - 1 run here,
+// then K's answer (or the part run here when K died).
+fn x4k_keys(h: u64) -> u64 {
+    if x4k_pid == 0 || x3_vm == 1 || h < X4K_MIN || h > PR_MAXTX {
+        return x3_keys_at(0, h);
+    }
+    let m = h / 2;
+    let sh = x4k_m();
+    let i = m;
+    while i < h fuel PR_MAXTX {
+        xe_st32(mem_sl(sh, X4K_SHB, X4K_REFS + 4 * i, 4), xpp_ref(i));
+        store64(mem_sl(sh, X4K_SHB, X4K_RKP + 8 * i, 8), x3_rkp[i]);
+        store64(mem_sl(sh, X4K_SHB, X4K_OKP + 8 * i, 8), x3_okp[i]);
+        i = i + 1;
+    }
+    x4k_wr(X4K_C_H0, m);
+    x4k_wr(X4K_C_H1, h);
+    x4k_seq = wadd(x4k_seq, 1);
+    let q = x4k_seq;
+    x4k_wr(X4K_C_REQ, q);
+    xo_wake(mem_sl(sh, X4K_SHB, X4K_C_REQ, 8), 1);
+    x3_keys_at(0, m);
+    let t0 = imp_now_us();
+    let it = 0;
+    while it < 18446744073709551615 fuel 18446744073709551615 {
+        if load64(mem_sl(sh, X4K_SHB, X4K_C_DONE, 8)) == q {
+            x4k_n_job = wadd(x4k_n_job, 1);
+            x4k_n_wus = wadd(x4k_n_wus, wsub(imp_now_us(), t0));
+            return 0;
+        }
+        if it > X4K_SPIN {
+            xo_wait(mem_sl(sh, X4K_SHB, X4K_C_DONE, 8), load64(mem_sl(sh, X4K_SHB, X4K_C_DONE, 8)), 2000000);
+            if it % 64 == 0 && xo_wait4(x4k_pid, 1, RT_CH_XE_X4) == x4k_pid {
+                // K died: off from here on, its part run here
+                x4k_pid = 0;
+                x4k_n_late = wadd(x4k_n_late, 1);
+                return x3_keys_at(m, h);
+            }
+        }
+        it = it + 1;
+    }
+    return x3_keys_at(m, h);
 }
 
 // ---- L: the posts -------------------------------------------------------------------
@@ -902,6 +1096,14 @@ fn x4_print(t: u64) -> u64 {
     }
     put(' '); put('x'); put('4'); put('_'); put('b'); put('l'); put('k'); put('=');
     put_num(x4_n_blk);
+    put(' '); put('x'); put('4'); put('k'); put('=');
+    put_num(x4k_why);
+    put(':');
+    put_num(x4k_n_job);
+    put(':');
+    put_num(x4k_n_wus);
+    put(':');
+    put_num(x4k_n_late);
     put(' '); put('x'); put('4'); put('_'); put('g'); put('e'); put('n'); put('=');
     put_num(x4_n_gen);
     put(' '); put('x'); put('4'); put('_'); put('e'); put('a'); put('r'); put('l'); put('y'); put('=');

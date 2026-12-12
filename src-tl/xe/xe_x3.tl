@@ -3024,7 +3024,7 @@ fn x3_blk_at(ts: Timestamp, bf: u64, gl: u64) -> u64 {
 // (keccak256(u(pos) . u(2))) and the evicted hash's seen key
 // (keccak256(old . u(1))), XE_KB at a time.
 fn x3_keys(h: u64) -> u64 {
-    return x3_keys_at(0, h);
+    return x4k_keys(h);           // TL_X3_KW=1: the upper part on the key worker (xe_x4.tl), else x3_keys_at(0, h)
 }
 
 // x3_keys over positions h0 .. h (a streamed block's chunk).
