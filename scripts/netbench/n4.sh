@@ -82,13 +82,16 @@ fi
 # verify 19.0 and 18.8 ms a height; the TL_XE=4 chain replayed OK. Before,
 # with the follower's verify off under TL_XE=4: 53.0k, 115 of 163 blocks
 # empty, verify 183 ms a height. TL_XE=3 in VAL_ENV runs the old mode.
-# TL_XE_SRC=1 TL_XE_MF=1: the mempool files go through xe's intake (the front workers,
+# TL_XE_SRC=1: the mempool files go through xe's intake (the front workers,
 # src-tl/xe/xe_in.tl xin_mf_step), off the consensus thread; every
 # validator takes every line, a peer's unfinalized block's transactions
 # held back (node/pr_held.tl mh_x*). 6 interleaved pairs (Dec 12 2026,
 # c7i.metal-48xl, RATE 190000): 159.1k -> 173.2k tx/s (+8.9%), lost 0
-# both, build 77.2 -> 53.6 ms a height; the chain replayed OK.
-VAL_ENV=${VAL_ENV:-TL_XE=4 TL_XE_MULTI=1 TL_SVER=1 TL_RX3=1 TL_FULL_R3=1 TL_STAGES=1 TL_XE_SRC=1 TL_XE_MF=1}
+# both, build 77.2 -> 53.6 ms a height; the chain replayed OK. Since
+# then the default on every validator (no TL_XE_MF): the lines that are not
+# of the hot shape go to the consensus thread's mempool through a pipe. 6
+# interleaved pairs against TL_XE_MF=1: 170.2k -> 170.8k (noise), lost 0.
+VAL_ENV=${VAL_ENV:-TL_XE=4 TL_XE_MULTI=1 TL_SVER=1 TL_RX3=1 TL_FULL_R3=1 TL_STAGES=1 TL_XE_SRC=1}
 # r3 linked: store/state_r3.tl's knob names are in the ELF (state_r3_none.tl has none)
 case " $VAL_ENV " in *" TL_FULL_R3=1 "*)
   [ "${ROOT_INLINE:-0}" = 1 ] || grep -aq 'TL_FULL_R3_W=' "$VAL" || { echo "n4: refused: $VAL has no r3 (built without FULL_R3=1), so TL_FULL_R3=1 would root inline; rebuild with STATE_FILES=xe FULL_R3=1, or ROOT_INLINE=1 to measure inline roots on purpose" >&2; exit 2; } ;;

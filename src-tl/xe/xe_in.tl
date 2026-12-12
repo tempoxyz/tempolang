@@ -1690,30 +1690,29 @@ fn xin_fw_due() -> u64 {
 
 // With xe's intake and the node input's "M <path>" (node/val_glue.tl
 // vg_mempool_open: scripts/netbench/n4.sh feeds every validator that way),
-// the file's transactions take the front workers' path, not the consensus
-// process's mempool when TL_XE_MF=1 (off by default, the old way: mp_poll reads it on the
-// consensus thread, xin_mfeed pools each line as a general record, 255 a
-// pass, and its recovery, preclassification and mirror stay on that
-// thread). xin_start hands the file to the workers before they fork
-// (xin_mf_take: the consensus process stops reading it); each worker reads
+// the file's transactions take the front workers' path (before, mp_poll
+// read it on the consensus thread, xin_mfeed pooled each line as a general
+// record, 255 a pass, and its recovery, preclassification and mirror stayed
+// on that thread: n4 159.1k -> 173.2k tx/s, Dec 12 2026). xin_start hands the
+// file to the workers before they fork (xin_mf_take); each worker reads
 // the whole file with pread at its own offset and stages its share of the
 // lines (line i is worker i mod xin_k's) through xe_fe_stage_hex, as a
 // hot request's record: recovered in xin_fw_flush's batch, published on
 // its ring, admitted by admission. A line's position is answered at once
 // (nobody waits for its answer): it is freed once admission decided it,
 // whatever the verdict. A line that is not one transaction of the hot shape
-// is dropped and counted (the stats line's mf <staged>/<dropped>): the
-// feed is a bench's, of hot transfers. A full ring or a nearly full pool
-// leaves the line for a later loop. Every validator takes every line, as
-// with transactions gossiped to all: a transaction a peer's block holds is
-// held back from this node's selections while that block is unfinalized
-// and freed once it is final (node/pr_held.tl mh_x*: without that the
-// leaders proposed what their parents held, 205 of 385 blocks empty on n4,
-// Dec 11 2026), and its sender goes to the sender cache so a peer's block
-// is not recovered again (xe_src_adm.tl xsa_sc). Off by default: the lone
-// pipe devnet's validator (tests/node/pipe_devnet, xe_rpc) includes none of
-// its file's transfers with it on.
-var xin_k_mf: [u8; 16] = "TL_XE_MF=";
+// goes to the consensus process's mempool through a pipe that process
+// reads in the file's place (xin_mf_fwd), as a general RPC request goes
+// there (the stats line's mf <staged>/<dropped>/<forwarded>). A full ring,
+// pipe or nearly full pool leaves the line for a later loop. Every
+// validator takes every line, as with transactions gossiped to all: a
+// transaction a peer's block holds is held back from this node's
+// selections while that block is unfinalized and freed once it is final
+// (node/pr_held.tl mh_x*: without that the leaders proposed what their
+// parents held, 205 of 385 blocks empty on n4, Dec 11 2026), and its
+// sender goes to the sender cache so a peer's block is not recovered
+// again (xe_src_adm.tl xsa_sc). Without front workers the file stays the
+// consensus process's.
 var xin_mf_fd: u64;            // the file (0: off), inherited by the workers
 var xin_mf_off: Off;           // its file offset read up to
 var xin_mf_ll: u64;            // its buffer's bytes
@@ -1727,14 +1726,28 @@ var xin_mf_st: u64;            // the first of them not taken
 var xin_mf_ln: u64;            // the file's lines taken (every worker's)
 var xin_n_mf: u64;             // its lines staged
 var xin_n_mfx: u64;            // and dropped
+var xin_n_mfg: u64;            // and forwarded to the consensus process's mempool (xin_mf_fwd)
+var xin_mf_wfd: u64;           // the forwarding pipe's write end + 1 (0: none), the workers'
+var xin_mf_pp: [u8; 8];        // pipe2's two fds
 
-// xin_start, before the workers fork: the mempool file theirs (1), or 0.
+// xin_start, before the workers fork: the mempool file theirs (1), or 0
+// (no workers, or no pipe). The consensus process reads, in
+// the file's place, a pipe the workers forward to it what is not of the hot
+// shape (xin_mf_fwd): its mempool and xe's general tier take those as they
+// took the file's lines before.
 fn xin_mf_take() -> u64 {
-    if xin_on != 1 || mp_fd == 0 || imp_env(bufaddr(xin_k_mf), 9, 0) == 0 {
+    if xin_on != 1 || mp_fd == 0 || xin_k == 0 {
         return 0;
     }
+    // pipe2, O_NONBLOCK: a full pipe leaves the line for a later loop
+    if xin_mf_sys(XinMfOp.Pipe, bufaddr(xin_mf_pp), 8) != 0 {
+        return 0;
+    }
+    let rfd = xin_mf_pp[0] | (xin_mf_pp[1] << 8) | (xin_mf_pp[2] << 16);
+    let wfd = xin_mf_pp[4] | (xin_mf_pp[5] << 8) | (xin_mf_pp[6] << 16);
     xin_mf_fd = mp_fd;
-    mp_rd_off = MpRd.Off;
+    xin_mf_wfd = wfd + 1;
+    mp_fd = rfd;
     mh_xon = MhX.On;                 // peers' unfinalized blocks' transactions held (node/pr_held.tl)
     return 1;
 }
@@ -1755,12 +1768,59 @@ var xin_mf_buf: [u8; XIN_MFB];
     return bufaddr(xin_mf_buf);
 }
 
-// The mempool file's world seam (tl0c/det.tl): pread(2) at this worker's
-// offset into the n bytes at p, the node input's transactions (as the RPC
-// sockets' bytes), outside block execution.
-world xin_mf_os { disk: xin_mf_pread; }
-@total @span(p, n) fn xin_mf_pread(p: u64, n: u64) -> u64 {
-    return syscall6(17, xin_mf_fd, p, n, xin_mf_off, 0, 0);
+// The mempool file's world seam (tl0c/det.tl), outside block execution,
+// one function for its three calls (op):
+//   Read   pread(2) at this worker's offset into the n bytes at p,
+//          the node input's transactions (as the RPC sockets' bytes)
+//   Write  write(2) of the n bytes at p to the forwarding pipe: what
+//          it took, or an error (EAGAIN when full: over n)
+//   Pipe   pipe2(O_NONBLOCK) into the n (8) bytes at p: its two fds
+//          (xin_mf_take, process setup before the workers fork; 64
+//          KB: a full one waits a loop); 0, or pipe2's error
+world xin_mf_os { disk: xin_mf_sys; }
+enum XinMfOp {
+    Read,
+    Write,
+    Pipe,
+}
+@total @span(p, n) fn xin_mf_sys(op: XinMfOp, p: u64, n: u64) -> u64 {
+    if op == XinMfOp.Read {
+        return syscall6(17, xin_mf_fd, p, n, xin_mf_off, 0, 0);
+    }
+    if op == XinMfOp.Write {
+        if xin_mf_wfd == 0 {
+            return wsub(0, 9);
+        }
+        return syscall6(1, wsub(xin_mf_wfd, 1), p, n, 0, 0, 0);
+    }
+    if n < 8 {
+        return 1;
+    }
+    return syscall6(293, p, 2048, 0, 0, 0, 0);
+}
+
+// This worker's line [st, i] (its line end at i) forwarded to the consensus
+// process's mempool through the pipe (xin_mf_take): 0 forwarded or dropped
+// (counted), 2 not now (the pipe full). One write of at most PIPE_BUF
+// (4096) bytes, atomic, so no two workers' lines interleave; a longer line
+// that is not of the hot shape (over ~2 KB of transaction) is dropped and
+// counted: send that one over RPC.
+fn xin_mf_fwd(st: u64, i: u64) -> u64 {
+    if i >= XIN_MFB || st > i || wsub(i, st) >= 4096 || xin_mf_wfd == 0 {
+        xin_n_mfx = wadd(xin_n_mfx, 1);
+        return 0;
+    }
+    let n = wadd(wsub(i, st), 1);
+    let r = xin_mf_sys(XinMfOp.Write, mem_sl(xin_mfbp(), XIN_MFB, st, n), n);
+    if r == n {
+        xin_n_mfg = wadd(xin_n_mfg, 1);
+        return 0;
+    }
+    if r > n {
+        return 2;                    // full (EAGAIN): from this line next loop
+    }
+    xin_n_mfx = wadd(xin_n_mfx, 1);  // (never: a short pipe write under PIPE_BUF)
+    return 0;
 }
 
 // Byte i of a worker's buffer (10, a line end, past it).
@@ -1809,7 +1869,7 @@ fn xin_mf_refill(st: u64, rest: u64) -> u64 {
         }
     }
     let room = XIN_MFB - rest;
-    let r = xin_mf_pread(mem_sl(xin_mfbp(), XIN_MFB, rest, room), room);
+    let r = xin_mf_sys(XinMfOp.Read, mem_sl(xin_mfbp(), XIN_MFB, rest, room), room);
     if r == 0 || r > room {
         return rest;
     }
@@ -1873,8 +1933,9 @@ fn xin_mf_line(st: u64, i: u64) -> u64 {
         }
     }
     if ok == 0 {
-        xin_n_mfx = wadd(xin_n_mfx, 1);
-        return 0;
+        // not of the hot shape: the consensus process's mempool's (as a
+        // general request over RPC goes to it)
+        return xin_mf_fwd(st, i);
     }
     let p = xin_next;
     xin_idn[p & XIN_NM] = 0;
@@ -1899,7 +1960,7 @@ fn xin_mf_step() -> u64 {
     }
     let kk = xin_k;
     let k = 0;
-    let x0 = xin_n_mfx;
+    let x0 = wadd(xin_n_mfx, xin_n_mfg);
     let it = 0;
     while it < 16384 fuel 16384 {
         it = it + 1;
@@ -1953,9 +2014,10 @@ fn xin_mf_step() -> u64 {
         xin_mf_ln = wadd(xin_mf_ln, 1);
         xin_mf_st = wadd(i, 1);
     }
-    if k > 0 || xin_n_mfx != x0 {
+    if k > 0 || wadd(xin_n_mfx, xin_n_mfg) != x0 {
         store64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * (xin_s & 15) + 24, 8), xin_n_mf);
         store64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * (xin_s & 15) + 32, 8), xin_n_mfx);
+        store64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * (xin_s & 15) + 40, 8), xin_n_mfg);
     }
     return k;
 }
@@ -2570,7 +2632,7 @@ var xin_m_st: [u8; 32] = "node: xin in/adm/rdy/fin/pool ";
 var xin_m_ref: [u8; 16] = " refused";
 var xin_m_mp: [u8; 16] = " mp/big/fp ";
 var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
-@insns(79390)
+@insns(81500)
 @total fn xin_stats() -> u64 {
     if xin_role != XinRole.Lead {
         return 0;
@@ -2625,21 +2687,7 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
     na_enum(xin_n_big);
     na_eput(47);
     na_enum(xin_n_fp);
-    if xin_mf_fd != 0 {
-        // the mempool file's lines the workers staged / dropped (xin_mf_step)
-        let ms = 0;
-        let mx = 0;
-        let w2 = 0;
-        while w2 < xin_k && w2 < 16 fuel 16 {
-            ms = wadd(ms, load64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * w2 + 24, 8)));
-            mx = wadd(mx, load64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * w2 + 32, 8)));
-            w2 = w2 + 1;
-        }
-        na_eputs(bufaddr(xin_m_mf), 4);
-        na_enum(ms);
-        na_eput(47);
-        na_enum(mx);
-    }
+    xin_mf_stats();
     return 0;
 }
 var xin_m_mf: [u8; 8] = " mf ";
@@ -2651,6 +2699,31 @@ fn xin_stats_end() -> u64 {
     xin_bigline();
     na_eputs(bufaddr(xin_m_dg), 7);
     na_enum(xe_adm_dgive(0));
+    return 0;
+}
+
+// The stats line's mempool-file field (xin_mf_take on): " mf <staged>/
+// <dropped>/<forwarded>", every worker's.
+@total fn xin_mf_stats() -> u64 {
+    if xin_mf_fd != 0 {
+        // the mempool file's lines the workers staged / dropped / forwarded (xin_mf_step)
+        let ms = 0;
+        let mx = 0;
+        let mg = 0;
+        let w2 = 0;
+        while w2 < xin_k && w2 < 16 fuel 16 {
+            ms = wadd(ms, load64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * w2 + 24, 8)));
+            mx = wadd(mx, load64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * w2 + 32, 8)));
+            mg = wadd(mg, load64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * w2 + 40, 8)));
+            w2 = w2 + 1;
+        }
+        na_eputs(bufaddr(xin_m_mf), 4);
+        na_enum(ms);
+        na_eput(47);
+        na_enum(mx);
+        na_eput(47);
+        na_enum(mg);
+    }
     return 0;
 }
 
@@ -2718,6 +2791,7 @@ fn xin_stats_end() -> u64 {
     na_enum(xin_n_big);
     na_eput(47);
     na_enum(wadd(xin_n_fp, xin_sv(ap, 5, 0)));
+    xin_mf_stats();
     xin_bigline();
     if ap == 1 {
         // admission's process: cpu + 1, passes a ring waited behind a record
