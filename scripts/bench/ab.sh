@@ -34,10 +34,14 @@ N=${N:-6}; REST=${REST:-15}
 # siblings 96-119 left idle), txgen on socket 1 alone (on socket 0 it pulls
 # the node's cores from ~3550 to ~2890 MHz under load), the 1 GiB-bloat
 # dataset, the r3 root engine, no verify (VERIFY_LAST for one). Offered
-# 420k tps, above the node's capacity, so the pool never runs dry and the
-# window measures the node, not txgen (at 300k offered the steady tps is
-# txgen's own rate, which differs box to box by ~4%); 12 pipes x 400
-# accounts is the dump's 9,600 senders, whose funds last 34 s at 420k.
+# 520k tps (Dec 12 2026; was 420k), above the node's capacity, so the pool
+# never runs dry and the window measures the node, not txgen (at 300k
+# offered the steady tps is txgen's own rate, which differs box to box by
+# ~4%; at 420k offered a node at 420-430k, 8a356b8, drained the ready queue
+# and paced); 12 pipes x 400 accounts is the dump's 9,600 senders, whose
+# funds last 34 s at 420k, so 27 s at 520k (DURATION=27: a 12 s window
+# after steady.py's 10 s warm-up and 5 s drain). steady.py sum drops
+# slow-clock runs (run_mhz 3% under the median, MHZ_DROP).
 # TXGEN_VALID_SECS=4: tip20's own 10 s expiring-nonce window caps expiring
 # traffic at the ring's 3,000,000 / 10 s = 300k tx/s (docs/ENGINE.md
 # section 10), so at 10 s the window measured the ring (304-307k, ~8 empty
@@ -51,7 +55,7 @@ N=${N:-6}; REST=${REST:-15}
 # xin_fw_tryb): the front's core time per transaction 24.0 -> 12.9 us and
 # +2.6% tps at N=6 (then at the offered 420k); an arm's own BENCH_RPC_BATCH=1
 # sends one call a request as before. An older bench ignores both variables.
-STD=(DS=bloat1gf TPS=420000 DURATION=34 PHASES=cold COLD=1 CPUS=0-23 MEM_CAP=64G
+STD=(DS=bloat1gf TPS=520000 DURATION=27 PHASES=cold COLD=1 CPUS=0-23 MEM_CAP=64G
   TXGEN_CPUS=48-95,144-191 TXGEN_PIPES=12 LOAD_ACCOUNTS=400 TXGEN_VALID_SECS=4
   BENCH_RPC_BATCH=16 BENCH_MAX_CONCURRENT=400
   TL_XE=4 TL_XE_SRC=1 TL_FULL_R3=1 GATE_MIN=${GATE_MIN:-3700} VERIFY=0)

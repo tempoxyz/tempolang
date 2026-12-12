@@ -25,7 +25,11 @@
 # the mean (Student t) of tps and block_mean_ms, the median p50/p90, the
 # lowest gate; then, when there are two arms, B - A paired by round (mean,
 # 95% interval, % of A) and a verdict: win/loss only when the interval
-# excludes zero, else noise. Rows whose valid is not 1 are listed, not used.
+# excludes zero, else noise. Rows whose valid is not 1 are listed, not used,
+# and so are slow-clock rows: run_mhz more than MHZ_DROP (3) % below the
+# median run_mhz of the valid rows (a box whose cores ran slower that run,
+# e.g. 3207 beside 3345-3423 MHz: -5.4%, its tps 329k beside 411-430k); the
+# paired B - A uses only rounds where both arms are kept.
 import json, math, os, sys
 
 FULL = float(os.environ.get("FULL_TXS", 32260))
@@ -81,6 +85,11 @@ def summ(path):
                  p50=float(f[5]), p90=float(f[6]), gate=f[7], valid=f[8],
                  mhz=float(f[9]) if len(f) > 9 and f[9] not in ("", "-") else 0.0)
         (rows if r["valid"] == "1" else bad).append(r)
+    mz = [r["mhz"] for r in rows if r["mhz"] > 0]; slow = []
+    if len(mz) >= 3:
+        lim = med(mz) * (1 - float(os.environ.get("MHZ_DROP", 3)) / 100)
+        slow = [r for r in rows if 0 < r["mhz"] < lim]
+        rows = [r for r in rows if r not in slow]
     arms = []
     for r in rows:
         if r["arm"] not in arms: arms.append(r["arm"])
@@ -110,6 +119,8 @@ def summ(path):
                   "win" if good else "loss" if badv else "noise"))
     for r in bad:
         print("excluded (valid=%s): %s tps=%.1f gate=%s" % (r["valid"], r["tag"], r["tps"], r["gate"]))
+    for r in slow:
+        print("excluded (slow clock: run_mhz %.0f, under %.0f): %s tps=%.1f" % (r["mhz"], lim, r["tag"], r["tps"]))
     return 0
 
 if __name__ == "__main__":

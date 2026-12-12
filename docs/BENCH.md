@@ -51,12 +51,16 @@ tps, eq_block_ms, p50, p90, gate MHz, valid, run MHz), `sum.txt`, `host.txt`
 
 ## The recipe, and why
 
-`DS=bloat1gf TPS=420000 DURATION=34 CPUS=0-23 TXGEN_CPUS=48-95,144-191
+`DS=bloat1gf TPS=520000 DURATION=27 CPUS=0-23 TXGEN_CPUS=48-95,144-191
 TXGEN_PIPES=12 LOAD_ACCOUNTS=400 TXGEN_VALID_SECS=4 TL_XE=4 TL_XE_SRC=1
 TL_FULL_R3=1 MEM_CAP=64G GATE_MIN=3700 VERIFY=0`, on a tmpfs `$SD`.
 
 Each choice comes from a measurement on three boxes running the same
-bundle (main 86da0b1, Dec 10 2026):
+bundle (main 86da0b1, Dec 10 2026); Dec 12 2026 the offered rate went to
+520k (DURATION 27, the same funds) once nodes at 420-430k (8a356b8) drained
+the ready queue at 420k offered and paced, and `steady.py sum` drops a run
+whose run_mhz is over 3% under the median (`MHZ_DROP`: a 3207 MHz run at
+329k beside 3345-3423 MHz runs at 411-430k):
 
 | Factor | Measured | Recipe |
 |---|---|---|
@@ -95,8 +99,8 @@ siblings 96-119 (irqbalance stopped). The node is pinned with taskset only
   which costs the node a little, so the number is the node's capacity
   while shedding load. At 4 s the window has no empty blocks; empty blocks
   in a window again mean a cap outside the node (the ring past 750k).
-- bloat1gf's funds cap DURATION at 34 s at 420k: a ~19 s window, ~200
-  blocks. A richer dataset (`BLOAT_BALANCE`) would allow longer runs.
+- bloat1gf's funds cap DURATION at 34 s at 420k, 27 s at 520k: a ~12 s
+  window, ~155 blocks. A richer dataset (`BLOAT_BALANCE`) would allow longer runs.
 - Compare arms only within one run of `ab` on one box. Numbers from
   different boxes or days differ by up to ~1%.
 
