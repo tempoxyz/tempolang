@@ -1716,6 +1716,9 @@ var kv_off_dbl: u64;
 var kv_off_madd: u64;
 var kv_dual: u64;           // 1 while kv_build emits the two-group routines
 var kv_off_mul2: u64;
+var kv_pair: u64;             // 1 while kv_build emits mulp / sqrp (kv_prd)
+var kv_off_mulp: u64;       // [r8] = [r9] [r10] and [rax] = [rcx] [rdx]
+var kv_off_sqrp: u64;       // [r8] = [r9]^2 and [rax] = [rcx]^2
 var kv_off_sqr2: u64;
 var kv_off_dbl2: u64;
 var kv_off_madd2: u64;
@@ -1942,6 +1945,42 @@ fn kv_c2(p: u64, k: u64) -> u64 {
     return 5 + 15 * p + k;
 }
 
+// mul2's operand bases: while kv_pair is 0, product p's destination,
+// factor a and factor b at r8, r9, r10 plus KV_DB p (groups A and B);
+// while it is 1 (mulp / sqrp: two independent products in one group),
+// product 0's at r8, r9, r10 and product 1's at rax, rcx, rdx.
+@pre(p < 2)
+fn kv_prd(p: u64) -> u64 {
+    if kv_pair == 1 && p == 1 {
+        return KJ_RAX;
+    }
+    return 8;
+}
+
+@pre(p < 2)
+fn kv_pra(p: u64) -> u64 {
+    if kv_pair == 1 && p == 1 {
+        return KJ_RCX;
+    }
+    return 9;
+}
+
+@pre(p < 2)
+fn kv_prb(p: u64) -> u64 {
+    if kv_pair == 1 && p == 1 {
+        return KJ_RDX;
+    }
+    return 10;
+}
+
+@pre(p < 2)
+fn kv_pro(p: u64) -> u64 {
+    if kv_pair == 1 {
+        return 0;
+    }
+    return KV_DB * p;
+}
+
 // mul2 (sq 0) or sqr2 (sq 1): kv_gen_mul's product for groups A and B at
 // once, [r8] = [r9] [r10] and [r8 + KV_DB] = [r9 + KV_DB] [r10 + KV_DB],
 // the two instruction streams interleaved. Each column's lo and hi halves
@@ -1956,13 +1995,34 @@ fn kv_gen_mul2(sq: u64) -> u64 {
     return off;
 }
 
+// mul2 (sq 0) or sqr2 (sq 1) as an entry into mulp / sqrp (kv_mul2_core
+// with kv_pair 1, two independent products [r8] = [r9] [r10] and [rax] =
+// [rcx] [rdx], or squares): rax, rcx, rdx = r8, r9, r10 plus KV_DB, then
+// mulp / sqrp, whose offset lands in kv_off_mulp / kv_off_sqrp. Returns
+// mul2's / sqr2's offset.
+fn kv_gen_pair(sq: u64) -> u64 {
+    let off = xj_pos;
+    kj_lea(KJ_RAX, 8, KV_DB);
+    kj_lea(KJ_RCX, 9, KV_DB);
+    kj_lea(KJ_RDX, 10, KV_DB);
+    if sq == 1 {
+        kv_off_sqrp = xj_pos;
+    } else {
+        kv_off_mulp = xj_pos;
+    }
+    kv_pair = 1;
+    kv_gen_mul2(sq);
+    kv_pair = 0;
+    return off;
+}
+
 // zmm0..4 = [r9] and zmm15..19 = [r9 + KV_DB] (mul2's factors a).
 fn kv_ld2() -> u64 {
     let i = 0;
     while i < 5 fuel 5 {
         let p = 0;
         while p < 2 fuel 2 {
-            xjk_vmovdqu64_load(i + 15 * p, 9, 64 * i + KV_DB * p);
+            xjk_vmovdqu64_load(i + 15 * p, kv_pra(p), 64 * i + kv_pro(p));
             p = p + 1;
         }
         i = i + 1;
@@ -1976,7 +2036,7 @@ fn kv_st2() -> u64 {
     while i < 5 fuel 5 {
         let p = 0;
         while p < 2 fuel 2 {
-            xjk_vmovdqu64_store_k(8, 64 * i + KV_DB * p, kv_c2(p, i), 0);
+            xjk_vmovdqu64_store_k(kv_prd(p), 64 * i + kv_pro(p), kv_c2(p, i), 0);
             p = p + 1;
         }
         i = i + 1;
@@ -2006,12 +2066,12 @@ fn kv_mul2_core(sq: u64) -> u64 {
             while i < 5 fuel 5 {
                 p = 0;
                 while p < 2 fuel 2 {
-                    xjz_madd52lo_m(kv_c2(p, i + j), i + 15 * p, 10, 64 * j + KV_DB * p);
+                    xjz_madd52lo_m(kv_c2(p, i + j), i + 15 * p, kv_prb(p), 64 * j + kv_pro(p));
                     p = p + 1;
                 }
                 p = 0;
                 while p < 2 fuel 2 {
-                    xjz_madd52hi_m(kv_c2(p, i + j + 1), i + 15 * p, 10, 64 * j + KV_DB * p);
+                    xjz_madd52hi_m(kv_c2(p, i + j + 1), i + 15 * p, kv_prb(p), 64 * j + kv_pro(p));
                     p = p + 1;
                 }
                 i = i + 1;
@@ -2178,6 +2238,34 @@ fn kv_sqr(d: u64, a: u64) -> u64 {
     return xj_asm_call32(kv_pick(kv_off_sqr, kv_off_sqr2));
 }
 
+// d = a b, or a^2 when a == b (kv_mul or kv_sqr).
+fn kv_mul1(d: u64, a: u64, b: u64) -> u64 {
+    if a == b {
+        return kv_sqr(d, a);
+    }
+    return kv_mul(d, a, b);
+}
+
+// d0 = a0 b0 and d1 = a1 b1 (a square when a == b), the second product
+// not reading d0: in one group (kv_dual 0) one mulp / sqrp call, whose two
+// independent dependency chains hide the IFMA latency as mul2's two groups
+// do (a mixed pair goes to mulp, its square as a product); in both groups
+// kv_mul1 for each, in order.
+fn kv_mulp(d0: u64, a0: u64, b0: u64, d1: u64, a1: u64, b1: u64) -> u64 {
+    if kv_dual == 1 {
+        kv_mul1(d0, a0, b0);
+        return kv_mul1(d1, a1, b1);
+    }
+    kv_args(d0, a0, b0);
+    kj_lea(KJ_RAX, kv_ob(d1), kv_od(d1, 0));
+    kj_lea(KJ_RCX, kv_ob(a1), kv_od(a1, 0));
+    kj_lea(KJ_RDX, kv_ob(b1), kv_od(b1, 0));
+    if a0 == b0 && a1 == b1 {
+        return xj_asm_call32(kv_off_sqrp);
+    }
+    return xj_asm_call32(kv_off_mulp);
+}
+
 // One term c a of kv_lc into zmm0..4: c = magnitude | 256 when negative.
 fn kv_term(a: u64, c: u64) -> u64 {
     if c == 0 {
@@ -2263,17 +2351,14 @@ fn kv_gen_dbl() -> u64 {
     let x = kv_s(KV_AX);
     let y = kv_s(KV_AY);
     let z = kv_s(KV_AZ);
-    kv_sqr(a, y);
-    kv_mul(b, x, a);
-    kv_sqr(c, x);
+    kv_mulp(a, y, y, c, x, x);
     kv_lc(y2, y, 2, 0, 0, 0, 0, KV_KP0);
-    kv_mul(z, y2, z);
+    kv_mulp(b, x, a, z, y2, z);
     kv_lc(m, c, 3, 0, 0, 0, 0, KV_KP0);
-    kv_sqr(d, m);
+    kv_mulp(d, m, m, e, a, a);
     kv_lc(x, d, 1, b, 256 | 8, 0, 0, KV_KP16);
     kv_lc(t, b, 4, x, 256 | 1, 0, 0, KV_KP2);
     kv_mul(f, m, t);
-    kv_sqr(e, a);
     kv_lc(y, f, 1, e, 256 | 8, 0, 0, KV_KP16);
     xj_asm_ret();
     return off;
@@ -2305,20 +2390,15 @@ fn kv_gen_madd() -> u64 {
     let oy = (KJ_R14 << 32) | KV_SL;
     let oz = (KJ_R14 << 32) | (2 * KV_SL);
     kv_sqr(t1, z1);
-    kv_mul(t2, t1, z1);
-    kv_mul(u, t1, kv_s(KV_PX));
-    kv_mul(s, t2, kv_s(KV_PY));
+    kv_mulp(t2, t1, z1, u, t1, kv_s(KV_PX));
     kv_lc(h, u, 1, x1, 256 | 1, 0, 0, KV_KP2);
+    kv_mulp(s, t2, kv_s(KV_PY), h2, h, h);
     kv_lc(r, s, 1, y1, 256 | 1, 0, 0, KV_KP2);
-    kv_mul(oz, z1, h);
-    kv_sqr(h2, h);
-    kv_mul(h3, h2, h);
-    kv_mul(t, x1, h2);
-    kv_sqr(r2, r);
+    kv_mulp(h3, h2, h, t, x1, h2);
+    kv_mulp(r2, r, r, oz, z1, h);
     kv_lc(ox, r2, 1, h3, 256 | 1, t, 256 | 2, KV_KP6);
     kv_lc(w, t, 1, ox, 256 | 1, 0, 0, KV_KP2);
-    kv_mul(ya, r, w);
-    kv_mul(yb, y1, h3);
+    kv_mulp(ya, r, w, yb, y1, h3);
     kv_lc(oy, ya, 1, yb, 256 | 1, 0, 0, KV_KP2);
     xj_asm_ret();
     return off;
@@ -2388,8 +2468,7 @@ fn kv_gen_add(g: u64, col: u64) -> u64 {
     let off = xj_pos;
     kv_gather(g, col, kv_s(KV_PX), kv_s(KV_PY));
     if g == 1 {
-        kv_mul(kv_s(KV_PX), kv_s(KV_PX), kv_s(KV_ZR2));
-        kv_mul(kv_s(KV_PY), kv_s(KV_PY), kv_s(KV_ZR3));
+        kv_mulp(kv_s(KV_PX), kv_s(KV_PX), kv_s(KV_ZR2), kv_s(KV_PY), kv_s(KV_PY), kv_s(KV_ZR3));
     }
     xj_asm_call32(kv_pick(kv_off_madd, kv_off_madd2));
     xj_asm_addi64(KJ_R12, 80);
@@ -2460,8 +2539,7 @@ fn kv_main_body() -> u64 {
     kv_copy(kv_s(KV_Z2), az);
     kv_sqr(kv_s(KV_ZZ), kv_s(KV_Z2));
     kv_mul(kv_s(KV_ZZZ), kv_s(KV_ZZ), kv_s(KV_Z2));
-    kv_mul(ax, kv_s(KV_RX), kv_s(KV_ZZ));
-    kv_mul(ay, kv_s(KV_RY), kv_s(KV_ZZZ));
+    kv_mulp(ax, kv_s(KV_RX), kv_s(KV_ZZ), ay, kv_s(KV_RY), kv_s(KV_ZZZ));
     kv_copy(az, kv_s(KV_ONE));
     kv_copy(kv_rt(0, 0), ax);
     kv_copy(kv_rt(0, 2), ay);
@@ -2476,24 +2554,25 @@ fn kv_main_body() -> u64 {
     // every entry to Z15: entry j times s = H15 ... H(j+1)
     let s = kv_s(KV_S);
     kv_copy(s, kv_s(KV_HS + 15));
+    // (s's next factor H(j) taken with entry j's y)
     j = 15;
     while j > 0 fuel 15 {
         j = j - 1;
-        if j < 14 {
-            kv_mul(s, s, kv_s(KV_HS + j + 1));
-        }
         kv_sqr(kv_s(KV_S2), s);
-        kv_mul(kv_s(KV_S3), kv_s(KV_S2), s);
-        kv_mul(kv_rt(j, 0), kv_rt(j, 0), kv_s(KV_S2));
-        kv_mul(kv_rt(j, 2), kv_rt(j, 2), kv_s(KV_S3));
+        kv_mulp(kv_s(KV_S3), kv_s(KV_S2), s, kv_rt(j, 0), kv_rt(j, 0), kv_s(KV_S2));
+        if j > 0 {
+            kv_mulp(kv_rt(j, 2), kv_rt(j, 2), kv_s(KV_S3), s, s, kv_s(KV_HS + j));
+        } else {
+            kv_mul(kv_rt(j, 2), kv_rt(j, 2), kv_s(KV_S3));
+        }
     }
     kv_mul(kv_s(KV_ZR), az, kv_s(KV_Z2));
     kv_sqr(kv_s(KV_ZR2), kv_s(KV_ZR));
     kv_mul(kv_s(KV_ZR3), kv_s(KV_ZR2), kv_s(KV_ZR));
     j = 0;
-    while j < 16 fuel 16 {
-        kv_mul(kv_rt(j, 1), kv_rt(j, 0), kv_s(KV_BETA));
-        j = j + 1;
+    while j < 16 fuel 8 {
+        kv_mulp(kv_rt(j, 1), kv_rt(j, 0), kv_s(KV_BETA), kv_rt(j + 1, 1), kv_rt(j + 1, 0), kv_s(KV_BETA));
+        j = j + 2;
     }
     // the top R digits
     kv_gather(0, 0, ax, ay);
@@ -3402,14 +3481,14 @@ fn kv_build() -> u64 {
         xj_begin();
         kv_off_mul = kv_gen_mul(0);
         kv_off_sqr = kv_gen_mul(1);
+        kv_off_mul2 = kv_gen_pair(0);
+        kv_off_sqr2 = kv_gen_pair(1);
         kv_off_dbl = kv_gen_dbl();
         kv_off_madd = kv_gen_madd();
         kv_off_add[0] = kv_gen_add(0, 0);
         kv_off_add[1] = kv_gen_add(0, 1);
         kv_off_add[2] = kv_gen_add(1, 0);
         kv_off_add[3] = kv_gen_add(1, 1);
-        kv_off_mul2 = kv_gen_mul2(0);
-        kv_off_sqr2 = kv_gen_mul2(1);
         kv_dual = 1;
         kv_off_dbl2 = kv_gen_dbl();
         kv_off_madd2 = kv_gen_madd();
