@@ -82,10 +82,35 @@ Noise at this recipe (main 164f959, one box, Dec 12 2026): an N=8 A/A gave
 B - A +0.12%, 95% [-0.08%, +0.33%]: noise, every run stalls=0. The 420k
 turbo recipe it replaces gave a ±0.58% interval on its N=6 A/A (and 1-3
 feed stalls a run). So an N=8 pair resolves about 0.3%; quote a smaller
-win only with more rounds. Not yet solved: with BENCH_RPC_BATCH=16 (main
-8a12b478c, same box, same cap) N=10 gave 423.5k at CV 0.51% (run_mhz
-3233-3240, stalls=0 in every run), so the batched sender adds noise the
-clock cap does not remove; until that is found, run N>=10 for a 0.3% call. Sources checked and ruled out on that box:
+win only with more rounds.
+
+With the batched sender (BENCH_RPC_BATCH=16, main 64dd3de, Dec 12 2026,
+one c7i.metal-48xl, N=10 an arm) the per-run CV stays at 0.3-0.5% whatever
+the harness does:
+
+| Run | tps | CV |
+|---|---|---|
+| BENCH_RPC_BATCH=16 / 4 / 1, interleaved | 438.1k / 433.4k / 417.1k | 0.36% / 0.31% / 0.53% |
+| A/A, ASLR off (randomize_va_space=0) | 436.9k vs 438.3k | 0.31% / 0.33% |
+| A/A, clock capped at 3.0 GHz (run_mhz 2966-2972) | 422.0k vs 422.2k | 0.40% / 0.50% |
+| A/A, 38 s on a richer dataset (BLOAT_BALANCE=2^40-1, a 23 s window) | 431.1k vs 431.7k | 0.65% / 0.48% |
+
+What that rules out: the clock (pinned to +-3 MHz at 3.0 GHz, the CV did
+not drop), address-space layout, feed stalls (stalls=0 in every run), and
+window length (a longer run is worse: past ~22 s blocks slow down as the
+state grows). Front workers are uneven (with 16-call batches the busiest
+of 16 takes ~3x the mean's requests, 0.9-1.0 core against 0.07-0.14 for
+the idlest), but the spread does not track tps run to run (correlations
+-0.3 to +0.4, the sign changing between arms), and no worker saturates.
+Inside a run the block interval wanders: 10-block means vary 2.4x more
+than independent blocks would, so a ~165-block window carries ~0.4% of
+noise by itself. Fixed block-count windows (blocks 100-280 after the first
+transfer) gave 0.27-0.36%, no better than steady.py's.
+
+So read an N=10 pair as resolving ~0.5%, not 0.3%: the batched-path A/A
+above came out "win +0.30%, 95% [+0.04%, +0.55%]" between two arms on one
+bundle. For a call under 0.5%, run N=20 or repeat the pair, and treat a
+single N=10 interval that barely excludes zero as noise. Sources checked and ruled out on that box:
 NUMA (the node's memory 99.97% on node 0), device interrupts (none on
 CPUs 0-23 past the timer), THP (madvise), the page cache (drop_caches and
 tmpfs before every run), txgen's own rate (393-415k offered over the run,
