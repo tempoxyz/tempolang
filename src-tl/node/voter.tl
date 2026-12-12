@@ -2819,7 +2819,9 @@ fn vt_settle(site: VtSite) -> u64 {
             vt_n_dsfail = wadd(vt_n_dsfail, 1);
         }
         vt_ds_sl = wsub(imp_now_us(), t1);
+        vt_dsh_run();
     }
+    vt_dsh_n = 0;
     vt_rewind_lazy();               // the overlay stays applied for its finalization
     vt_ds_us = wsub(imp_now_us(), t0);
     return 1;
@@ -2982,6 +2984,45 @@ var vt_n_svh: u64;                 // streamed blocks whose entries were marked
     return 0;
 }
 
+// With xe's intake on the mempool file (the pool empty, the marks by hash:
+// pr_held.tl mh_xblock, ~32k entries a full block) a streamed block whose
+// seal waits for its vote (vt_ds) is marked then too: vt_sv_finish keeps
+// its transactions and number (vt_dsh_n, vt_dsh_num) and vt_settle marks
+// them from the hashes kept for it (mempool.tl mp_hx: its parts', its
+// transactions root worker's or its arrival's), so the marks, which only
+// this validator's next selection reads, leave the time to its vote.
+var vt_dsh_n: u64;                 // 0: none pending
+var vt_dsh_num: u64;
+var vt_n_dshx: u64;                // pending marks whose hashes were not kept (left unmarked)
+fn vt_dsh_can() -> u64 {
+    if vt_svh_on == 0 {
+        vt_svh_on = mp_env_flag_d(bufaddr(vt_svh_k), 11, 1) + 1;
+    }
+    if vt_svh_on == 1 || mh_enabled() == 0 || mp_on == MpWatch.Off || mp_live != 0 || mh_xon != MhX.On {
+        return 0;
+    }
+    return 1;
+}
+fn vt_dsh_run() -> u64 {
+    let n = vt_dsh_n;
+    vt_dsh_n = 0;
+    if n == 0 || n > MP_HXN {
+        return 0;
+    }
+    let d = bufaddr(vt_ds_d);
+    let f = mp_hx_find(d);
+    if f < MP_HXR && mp_hx_n[f & 7] == n {
+        mp_hx_c = f;
+    } else if vtr_hx_use(d, n) == 0 && vt_vs_hx_use(d, n) == 0 {
+        vt_n_dshx = wadd(vt_n_dshx, 1);
+        return 0;
+    }
+    mh_begin(d, vt_dsh_num);
+    mh_xblock(d, vt_dsh_num, n);
+    vt_n_svh = wadd(vt_n_svh, 1);
+    return 0;
+}
+
 // node_verify's streamed block, slot s holding its bytes, its n
 // transactions run into the open block (node/val_glue.tl vg_sv_take):
 // vt_apply's checks on the bytes, then the open block's epilogue (xe_sv_end,
@@ -3052,7 +3093,12 @@ var vt_n_svh: u64;                 // streamed blocks whose entries were marked
     vt_sv_live = VtSvLive.Off;
     vt_code[s] = 0;
     vt_mark_ok(s);
-    vt_sv_held(dg);
+    if vt_ds_want == 1 && vt_ds == VtDs.None && vt_dsh_can() == 1 {
+        vt_dsh_n = vt_ap_ntx;        // its marks after the vote too (vt_dsh_run)
+        vt_dsh_num = imp_u(hdr, I_NUMBER);
+    } else {
+        vt_sv_held(dg);
+    }
     if vt_ds_want == 1 && vt_ds == VtDs.None {
         vt_ds = VtDs.Open;           // sealed after the vote (vt_settle)
         mem_copy(bufaddr(vt_ds_d), dg, 32);

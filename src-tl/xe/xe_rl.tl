@@ -521,7 +521,7 @@ var xrl_sl: [u8; 256];
 
 // Forks the workers once, at startup under TL_XE=3 or 4 (xe_x4.tl x4_warm
 // in the validator, drivers/node_build_xe.tl's first proposal): one fewer
-// than the CPUs this process may run on, at most TL_XRL_N when that is set
+// than the pool's CPUs (lib/layout.tl ly_pool), at most TL_XRL_N when that is set
 // (not 0) and XRL_MAXW, else at most XRL_DEFW. 1 when at least
 // one runs; else xrl_n stays 0 and x3_prep runs its passes itself.
 var xrl_kn: [u8; 16] = "TL_XRL_N=";
@@ -534,7 +534,11 @@ var xrl_kn: [u8; 16] = "TL_XRL_N=";
     if m != 3 && m != 4 {
         return 0;
     }
-    let a = xo_allowed();
+    // the pool's CPUs (lib/layout.tl): the validator's leader pinned itself
+    // to its own core before this runs, so its affinity names one CPU and
+    // the lanes never started there; each lane narrows itself to the
+    // pool's (xrl_serve's ly_child)
+    let a = ly_pool();
     if a < 2 {
         return 0;
     }
