@@ -2283,9 +2283,16 @@ fn kv_term(a: u64, c: u64) -> u64 {
             }
         } else {
             kv_ldz(28, a, i);
-            if m == 3 {
-                xjz_vpsllq(29, 28, 1);
+            if m == 3 || m == 9 || m == 12 {
+                let s3 = 1;
+                if m == 9 {
+                    s3 = 3;
+                }
+                xjz_vpsllq(29, 28, s3);
                 xjz_vpaddq(28, 28, 29);
+                if m == 12 {
+                    xjz_vpsllq(28, 28, 2);
+                }
             } else {
                 let s = 1;
                 if m == 4 {
@@ -2336,7 +2343,9 @@ fn kv_lc1(d: u64, a1: u64, c1: u64, a2: u64, c2: u64, a3: u64, c3: u64, kp: u64)
 }
 
 // dbl: ACC = 2 ACC in place. A = Y^2, B = X A, C = X^2, M = 3C,
-// X3 = M^2 - 8B, Y3 = M (4B - X3) - 8 A^2, Z3 = 2Y Z.
+// X3 = M^2 - 8B, Y3 = M (4B - X3) - 8 A^2, Z3 = 2Y Z, as D = C^2:
+// X3 = 9D - 8B and 4B - X3 = 12B - 9D, both straight from the products
+// B and D (two linear combinations fewer on the dependency chain).
 fn kv_gen_dbl() -> u64 {
     let off = xj_pos;
     let a = kv_s(KV_T);
@@ -2353,12 +2362,12 @@ fn kv_gen_dbl() -> u64 {
     let z = kv_s(KV_AZ);
     kv_mulp(a, y, y, c, x, x);
     kv_lc(y2, y, 2, 0, 0, 0, 0, KV_KP0);
-    kv_mulp(b, x, a, z, y2, z);
+    kv_mulp(b, x, a, d, c, c);
+    kv_mulp(z, y2, z, e, a, a);
+    kv_lc(t, b, 12, d, 256 | 9, 0, 0, KV_KP18);
     kv_lc(m, c, 3, 0, 0, 0, 0, KV_KP0);
-    kv_mulp(d, m, m, e, a, a);
-    kv_lc(x, d, 1, b, 256 | 8, 0, 0, KV_KP16);
-    kv_lc(t, b, 4, x, 256 | 1, 0, 0, KV_KP2);
     kv_mul(f, m, t);
+    kv_lc(x, d, 9, b, 256 | 8, 0, 0, KV_KP16);
     kv_lc(y, f, 1, e, 256 | 8, 0, 0, KV_KP16);
     xj_asm_ret();
     return off;
@@ -2366,7 +2375,8 @@ fn kv_gen_dbl() -> u64 {
 
 // madd: [r14] = ACC + (PX, PY) (madd-2004-hmv): T1 = Z1^2, T2 = T1 Z1,
 // U = T1 x2, S = T2 y2, H = U - X1, R = S - Y1, Z3 = Z1 H, H2 = H^2,
-// H3 = H2 H, T = X1 H2, X3 = R^2 - H3 - 2T, Y3 = R (T - X3) - Y1 H3.
+// H3 = H2 H, T = X1 H2, X3 = R^2 - H3 - 2T, Y3 = R (T - X3) - Y1 H3
+// (T - X3 = 3T + H3 - R^2, from the products, beside X3).
 // The output may be ACC itself.
 fn kv_gen_madd() -> u64 {
     let off = xj_pos;
@@ -2397,7 +2407,7 @@ fn kv_gen_madd() -> u64 {
     kv_mulp(h3, h2, h, t, x1, h2);
     kv_mulp(r2, r, r, oz, z1, h);
     kv_lc(ox, r2, 1, h3, 256 | 1, t, 256 | 2, KV_KP6);
-    kv_lc(w, t, 1, ox, 256 | 1, 0, 0, KV_KP2);
+    kv_lc(w, t, 3, h3, 1, r2, 256 | 1, KV_KP2);
     kv_mulp(ya, r, w, yb, y1, h3);
     kv_lc(oy, ya, 1, yb, 256 | 1, 0, 0, KV_KP2);
     xj_asm_ret();
@@ -3431,6 +3441,7 @@ fn kv_consts(kv: u64) -> u64 {
     kv_fill(kv, KV_KP2, 2 * p0, 2 * m, 2 * m, 2 * m, 2 * p4);
     kv_fill(kv, KV_KP6, 6 * p0, 6 * m, 6 * m, 6 * m, 6 * p4);
     kv_fill(kv, KV_KP16, 16 * p0, 16 * m, 16 * m, 16 * m, 16 * p4);
+    kv_fill(kv, KV_KP18, 18 * p0, 18 * m, 18 * m, 18 * m, 18 * p4);
     kv_fill(kv, KV_SEVEN, 7, 0, 0, 0, 0);
     kv_fill(kv, KV_GA + 2, 2840257520987120, 2622023306330157, 341119537, 0, 0);
     kv_fill(kv, KV_GA + 4, 1, 0, 0, 0, 0);

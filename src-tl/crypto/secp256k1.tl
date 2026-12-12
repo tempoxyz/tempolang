@@ -6333,6 +6333,7 @@ const KV_KP6 = 28;
 const KV_KP16 = 29;
 const KV_RX = 30;       // R affine (filled per group)
 const KV_RY = 31;
+const KV_KP18 = 32;     // K p in rows, K = 18
 const KV_Z2 = 34;
 const KV_ZZ = 35;
 const KV_ZZZ = 36;
