@@ -17,16 +17,16 @@
 //             the account), XF_SLOW (the account needs the generic path: it
 //             has code, a retired root key, is a precompile, a TIP-20, the
 //             fee manager, a reserved or virtual address), XF_WIDE.
-//   ring      XE_RN (3,000,000) 32-byte replay hashes: NonceManager's
+//   ring      XE_RN (6,000,000) 32-byte replay hashes: NonceManager's
 //             expiring_nonce_ring, zero = empty.
 //   seen      XE_SCAP 8-byte cells, open addressing with linear probing
 //             and backward-shift deletion: expiring_nonce_seen's keys. A
-//             cell is tag << 22 | (pos + 1), 0 = empty: tag the high 42
-//             bits of the hash's first 8 bytes (little-endian; its low 23
+//             cell is tag << 23 | (pos + 1), 0 = empty: tag the high 41
+//             bits of the hash's first 8 bytes (little-endian; its low 24
 //             bits are the home cell), pos the ring slot holding the whole
 //             hash (every live cell's pos holds its hash: the ring slot is
 //             written before the cell and the cell deleted before the slot
-//             is reused). XE_RN + 1 < 2^22, so pos + 1 fits.
+//             is reused). XE_RN + 1 < 2^23, so pos + 1 fits.
 //   exp       XE_RN u64 expiries by ring slot: exp[pos] is the stored
 //             expiring_nonce_seen value of the hash whose cell names pos
 //             (unread for a slot no cell names). Read only for the replay
@@ -59,14 +59,14 @@ const XE_MAXA = 2097152;          // accounts
 const XE_COLB = 33554432;         // XE_MAXA * 16: one token's column
 const XE_FLG = 134217728;         // XE_NTOK * XE_COLB
 const XE_RING = 136314880;        // XE_FLG + XE_MAXA
-const XE_RN = 3000000;            // ring slots from T11
-const XE_SEEN = 232783872;        // XE_RING + 96468992 (XE_RN * 32 rounded up to 2 MiB)
-const XE_SCAP = 8388608;          // seen cells (2^23): at most XE_RN live, load <= 0.36
-const XE_SMASK = 8388607;
-const XE_PMASK = 4194303;         // a cell's pos + 1 (22 bits)
-const XE_EXP = 299892736;         // XE_SEEN + XE_SCAP * 8 (64 MiB)
-const XE_MISC = 325058560;        // XE_EXP + 25165824 (XE_RN * 8 rounded up to 2 MiB)
-const XE_BYTES = 327155712;       // XE_MISC + 2 MiB: 156 huge pages
+const XE_RN = 6000000;            // ring slots from T11
+const XE_SEEN = 329252864;        // XE_RING + 192937984 (XE_RN * 32 rounded up to 2 MiB)
+const XE_SCAP = 16777216;         // seen cells (2^24): at most XE_RN live, load <= 0.36
+const XE_SMASK = 16777215;
+const XE_PMASK = 8388607;         // a cell's pos + 1 (23 bits)
+const XE_EXP = 463470592;         // XE_SEEN + XE_SCAP * 8 (128 MiB)
+const XE_MISC = 511705088;        // XE_EXP + 48234496 (XE_RN * 8 rounded up to 2 MiB)
+const XE_BYTES = 513802240;       // XE_MISC + 2 MiB: 245 huge pages
 
 // misc words (byte offsets from XE_MISC)
 const XM_PTR = 0;                 // expiring_nonce_ring_ptr
@@ -215,7 +215,7 @@ const XE_MEMO_LOG = 2131;
 // 0 when absent.
 @halts("unreviewed") @span(m, XE_BYTES, h, 32) fn xe_seen_find(m: u64, h: u64) -> u64 {
     let h0 = load64(h);
-    let tag = h0 >> 22;
+    let tag = h0 >> 23;
     let i = tag & XE_SMASK;
     let n = 0;
     while n < XE_SCAP fuel XE_SCAP {
@@ -223,7 +223,7 @@ const XE_MEMO_LOG = 2131;
         if cw == 0 {
             return 0;
         }
-        if (cw >> 22) == tag {
+        if (cw >> 23) == tag {
             let pos = wsub(cw & XE_PMASK, 1);
             if pos < XE_RN {
                 if xe_eq32(m + XE_RING + 32 * pos, h) == 1 {
@@ -266,7 +266,7 @@ const XE_MEMO_LOG = 2131;
             store64(m + XE_SEEN + 8 * (hole & XE_SMASK), 0);
             return 0;
         }
-        let home = (cw >> 22) & XE_SMASK;
+        let home = (cw >> 23) & XE_SMASK;
         if (wsub(j, home) & XE_SMASK) >= (wsub(j, hole) & XE_SMASK) {
             store64(m + XE_SEEN + 8 * (hole & XE_SMASK), cw);
             hole = j;
@@ -284,7 +284,7 @@ const XE_MEMO_LOG = 2131;
 // taken; exp[pos] = ex.
 @halts("unreviewed") @span(m, XE_BYTES, h, 32) @pre(pos < XE_RN) fn xe_seen_put(m: u64, h: u64, pos: u64, ex: u64) -> u64 {
     let h0 = load64(h);
-    let tag = h0 >> 22;
+    let tag = h0 >> 23;
     let i = tag & XE_SMASK;
     let n = 0;
     while n < XE_SCAP fuel XE_SCAP {
@@ -293,14 +293,14 @@ const XE_MEMO_LOG = 2131;
         let found = 0;
         if cw == 0 {
             found = 1;
-        } else if (cw >> 22) == tag {
+        } else if (cw >> 23) == tag {
             let p = wsub(cw & XE_PMASK, 1);
             if p < XE_RN {
                 found = xe_eq32(m + XE_RING + 32 * p, h);
             }
         }
         if found == 1 {
-            store64(c, (h0 & 18446744073705357312) | (pos + 1));
+            store64(c, (h0 & 18446744073701163008) | (pos + 1));
             store64(m + XE_EXP + 8 * pos, ex);
             return 0;
         }
@@ -365,7 +365,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 // before 13034ada's codegen). Cost-model target ~60 (1.3-1.7 cells).
 @insns(2250) @total @span(m, XE_BYTES, h, 32) fn xe_seen_kfind(m: u64, h: u64) -> u64 {
     let h0 = load64(h);
-    let tag = h0 >> 22;
+    let tag = h0 >> 23;
     let i = tag & XE_SMASK;
     let n = 0;
     while n < XE_SK fuel XE_SK {
@@ -373,7 +373,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
         if cw == 0 {
             return XE_SCAP + 1 + i;
         }
-        if (cw >> 22) == tag {
+        if (cw >> 23) == tag {
             let pos = wsub(cw & XE_PMASK, 1);
             if pos < XE_RN {
                 if xe_eq32(m + XE_RING + 32 * pos, h) == 1 {
@@ -410,7 +410,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 // before 13034ada). Target ~60.
 @insns(2390) @total @span(m, XE_BYTES, h, 32) @pre(pos < XE_RN) fn xe_seen_kput(m: u64, h: u64, pos: u64, ex: u64) -> u64 {
     let h0 = load64(h);
-    let tag = h0 >> 22;
+    let tag = h0 >> 23;
     let i = tag & XE_SMASK;
     let n = 0;
     while n < XE_SK fuel XE_SK {
@@ -419,14 +419,14 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
         let found = 0;
         if cw == 0 {
             found = 1;
-        } else if (cw >> 22) == tag {
+        } else if (cw >> 23) == tag {
             let p = wsub(cw & XE_PMASK, 1);
             if p < XE_RN {
                 found = xe_eq32(m + XE_RING + 32 * p, h);
             }
         }
         if found == 1 {
-            store64(c, (h0 & 18446744073705357312) | (pos + 1));
+            store64(c, (h0 & 18446744073701163008) | (pos + 1));
             store64(m + XE_EXP + 8 * pos, ex);
             return 0;
         }
@@ -461,7 +461,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
         // either way (when it stays, the hole is written again later: by
         // the next cell that moves, the final 0, or xe_seen_drun), and the
         // hole moves to j when cw's home is not between the hole and j
-        let home = (cw >> 22) & XE_SMASK;
+        let home = (cw >> 23) & XE_SMASK;
         let mv = (wsub(j, home) & XE_SMASK) >= (wsub(j, hole) & XE_SMASK);
         store64(m + XE_SEEN + 8 * (hole & XE_SMASK), cw);
         hole = hole ^ ((hole ^ j) & wsub(0, mv));
@@ -509,7 +509,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 
 // The cell a hash whose first word is h0 probes first (its home).
 @total fn xe_seen_home(h0: u64) -> u64 {
-    return (h0 >> 22) & XE_SMASK;
+    return (h0 >> 23) & XE_SMASK;
 }
 
 // seen[h] (the expiry exp[pos] its cell names; 0 when absent).
@@ -1043,7 +1043,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
             xe_seen_defer(m, dr, ptr, vb);
         } else if hc > XE_SCAP && xe_seen_near((hc - 1) & XE_SMASK, oldc) == 1 {
             // xe_seen_kput's insert, at the cell the lookup found empty
-            store64(m + XE_SEEN + 8 * ((hc - 1) & XE_SMASK), (load64(h) & 18446744073705357312) | (ptr + 1));
+            store64(m + XE_SEEN + 8 * ((hc - 1) & XE_SMASK), (load64(h) & 18446744073701163008) | (ptr + 1));
             store64(m + XE_EXP + 8 * ptr, vb);
         } else if xe_seen_kput(m, h, ptr, vb) != 0 {
             xe_seen_defer(m, 0, ptr, vb);
@@ -1197,7 +1197,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
     prefetch(m + XE_FLG + t);
     prefetch(m + XE_FLG + s);
     // the probe may run into the next line (a home in a line's last cells)
-    let c = m + XE_SEEN + 8 * ((load64(r + XR_REPLAY) >> 22) & XE_SMASK);
+    let c = m + XE_SEEN + 8 * ((load64(r + XR_REPLAY) >> 23) & XE_SMASK);
     prefetch(c);
     prefetch(c + 24);
     return 0;
@@ -1210,7 +1210,7 @@ const XE_PFR_K = 1;
 // the pointer reaches it).
 @insns(55) @total @span(m, XE_BYTES) @pre(p < XE_RN) fn xe_pf_ring(m: u64, p: u64) -> u64 {
     let h0 = load64(m + XE_RING + 32 * p);
-    let c = m + XE_SEEN + 8 * ((h0 >> 22) & XE_SMASK);
+    let c = m + XE_SEEN + 8 * ((h0 >> 23) & XE_SMASK);
     prefetch(c);
     prefetch(c + 24);
     // the ring slot read here XE_PF_RING transactions from now (a demand

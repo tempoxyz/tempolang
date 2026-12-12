@@ -738,9 +738,9 @@ var hd_ringk: [u8; 32];
     hd_ftn_set(er, w);
     w_set64(w, vb);
     hd_ftn_set(es, w);
-    // the ring holds 3,000,000 from T11 (an FtTx is T12+)
+    // the ring holds 6,000,000 from T11 (an FtTx is T12+)
     let np = ptr + 1;
-    if np >= 3000000 {
+    if np >= 6000000 {
         np = 0;
     }
     w_set64(w, np);

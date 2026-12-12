@@ -141,11 +141,11 @@ const X3_SKP = 288;                // the ring pointer's key
 const X3_SCH = 320;                // the rest unused
 const X3_U32 = 4294967295;
 const X3_RCH = 4096;               // ring slots a step of x3_ring_sync (their keys hashed XE_KB at a time, then queued and read together)
-const X3_RCHS = 733;               // its steps for a whole ring: XE_RN / X3_RCH rounded up
-const X3_RSB = 24000000;           // XE_RN * 8: each ring slot's fill epoch (x3_rsl)
-const X3_HLB = 12000000;           // XE_RN * 4: the slots held this epoch, in the order they were (u32: x3_hold)
+const X3_RCHS = 1465;              // its steps for a whole ring: XE_RN / X3_RCH rounded up
+const X3_RSB = 48000000;           // XE_RN * 8: each ring slot's fill epoch (x3_rsl)
+const X3_HLB = 24000000;           // XE_RN * 4: the slots held this epoch, in the order they were (u32: x3_hold)
 const X3_HLD = 750000;             // a drop deletes the cells of at most this many held slots' hashes, else empties the table
-const X3_HDB = 48000000;           // XE_RN * 16: per ring slot, its record in the node state and the seen record of the hash it holds (x3_hdl)
+const X3_HDB = 96000000;           // XE_RN * 16: per ring slot, its record in the node state and the seen record of the hash it holds (x3_hdl)
 const X3_R3E_N = 4096;             // the segment's writes between its streams to r3 (x3_r3_tick)
 const X3_FILL_SS = 200;            // us a candidate: cold fills up to this are a block's own work, past it a cache filled from nothing (x3_once_us)
 // xe's verify (src-tl/xe/xe_x3v.tl): a peer's block's leading hot run on
@@ -745,7 +745,7 @@ const X3_MKN = 131072;             // xe_src.tl's XSV_N
 const X3_MKT = 163840;             // X3_MKN, then PR_MAXTX cells for the verify records (x3_vrecm)
 const X3_MKC = 24;                 // XR_POS, XR_HASH's first word, the mark
 const X3_MKB = 3932160;            // X3_MKT * X3_MKC
-const X3_MKA = 417292288;          // X3_MKB + X3_SRB + X3_KSB: the marks, x3_srm's tables, then x3_ksm's cells, one mapping
+const X3_MKA = 801292288;          // X3_MKB + X3_SRB + X3_KSB: the marks, x3_srm's tables, then x3_ksm's cells, one mapping
 var x3_mkm_p: u64;
 
 @span(return, X3_MKA) fn x3_mka() -> u64 {
@@ -808,7 +808,7 @@ var x3_n_rkt: u64;                 // ring slot keys x3_keys_at took from the ce
 // hash's seen key while the cell's hash is X3_TOLD, the slot key while the
 // cell names p, and hashes them itself otherwise.
 const X3_KSC = 128;
-const X3_KSB = 384000000;          // XE_RN * X3_KSC (in x3_mka's mapping after x3_srm's tables)
+const X3_KSB = 768000000;          // XE_RN * X3_KSC (in x3_mka's mapping after x3_srm's tables)
 @span(return, X3_KSB) fn x3_ksm() -> u64 {
     return mem_sl(x3_mka(), X3_MKA, X3_MKB + X3_SRB, X3_KSB);
 }
