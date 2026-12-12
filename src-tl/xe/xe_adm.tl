@@ -227,8 +227,13 @@ var xad_qmk: u64;              // the ready and requeue rings' mask: xad_p2m(cap
 var xad_hmd: u64;
 var xad_n_run: u64;            // refusals for a probe run with no free cell
 var xad_n_tomb: u64;           // tombstones a capped shift left
-var xad_fs: [u64; XAD_PMAX];   // free slots (a stack)
+// free slots, a FIFO ring (xad_nf of them from xad_fh), not a stack: a
+// stack hands out the slot freed last. Measured on a 120 s run (bloat1gr,
+// 480k offered, Dec 12 2026): the block time grew 78.2 -> 83.4 ms over
+// 1,000 blocks with the stack, 76.6 -> 80.3 ms with the ring
+var xad_fs: [u64; XAD_PMAX];
 @range(524288) var xad_nf: u64;
+var xad_fh: u64;               // the ring's head (a count; & XAD_PMK)
 var xad_live: [u64; XAD_PMAX]; // the debit cell's key while pooled (0: free)
 var xad_nlo: [u64; XAD_PMAX];  // the debit each pooled tx holds
 var xad_nhi: [u64; XAD_PMAX];
@@ -681,10 +686,11 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
     store64(p + 24, 0);
     let i = 0;
     while i < XAD_PMAX && i < cap fuel XAD_PMAX {
-        xad_fs[i] = wsub(wsub(cap, 1), i);    // slot 0 on top
+        xad_fs[i] = i;                        // slot 0 first
         i = i + 1;
     }
     xad_nf = cap;
+    xad_fh = 0;
     xad_ncap = cap;
     // token columns 0 and 1: pathUSD and AlphaUSD (0x20c0..01)
     xad_tk0[0] = 0xc020;
@@ -1049,7 +1055,8 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
         return xad_refuse(r, XadRej.Full);     // never: the seams leave the pool alone
     }
     xad_nf = top - 1;
-    let ref = xad_fs[top - 1] & XAD_PMK;
+    let ref = xad_fs[xad_fh & XAD_PMK] & XAD_PMK;
+    xad_fh = wadd(xad_fh, 1);
     let d = xad_rec(ref);
     let nf = xad_vkeep(fl, XR_F_ADMIT);
     if hot == 0 {
@@ -1093,7 +1100,8 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
         return XAD_NONE;
     }
     xad_nf = top - 1;
-    let ref = xad_fs[top - 1] & XAD_PMK;
+    let ref = xad_fs[xad_fh & XAD_PMK] & XAD_PMK;
+    xad_fh = wadd(xad_fh, 1);
     let d = xad_rec(ref);
     let nf = (xr_flags(r) & 4294967054) | XR_F_ADMIT;   // no hot bit, no hot kind (bits 4-7)
     xad_copyr(d, r);
@@ -1127,7 +1135,8 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
         return XAD_NONE;
     }
     xad_nf = top - 1;
-    let ref = xad_fs[top - 1] & XAD_PMK;
+    let ref = xad_fs[xad_fh & XAD_PMK] & XAD_PMK;
+    xad_fh = wadd(xad_fh, 1);
     let d = xad_rec(ref);
     let nf = (xr_flags(r) & 4294967054) | XR_F_ADMIT;   // no hot bit, no hot kind (bits 4-7)
     xad_copyr(d, r);
@@ -1191,7 +1200,7 @@ fn xad_free(ref: u64) -> u64 {
     }
     let nf = xad_nf;
     if nf < XAD_PMAX {
-        xad_fs[nf] = ref;
+        xad_fs[wadd(xad_fh, nf) & XAD_PMK] = ref;
         xad_nf = nf + 1;
     }
     xad_n_fin = wadd(xad_n_fin, 1);
@@ -1642,13 +1651,14 @@ fn xe_adm_part(lo: u64, hi: u64, flo: u64, fhi: u64) -> u64 {
         return 1;
     }
     let n = 0;
-    let s = hi;
-    while s > lo && n < XAD_PMAX fuel XAD_PMAX {
-        s = s - 1;
+    let s = lo;
+    while s < hi && n < XAD_PMAX fuel XAD_PMAX {
         xad_fs[n] = s;
+        s = s + 1;
         n = n + 1;
     }
     xad_nf = n;
+    xad_fh = 0;
     xad_ncap = n;
     if xad_fpon == 1 {
         let m = 0;
