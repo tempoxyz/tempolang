@@ -323,6 +323,23 @@ x4_dies2 x4 1 3 2 1 3 2 0 1 2
 !race x4_done_early x4_m_early 1 2 2 1 3 1
 !assert x4_req_first x4_m_reqfirst 1 2 2 1 3 2
 !race x4_hot_nowait x4_m_nohotwait 1 3 2 1 3 1 0 0 0 0 1
+# TL_XE4_Z2's second sealer Z2 and the sealer Z (src-tl/xe/xe_x4.tl x4_zroot,
+# x4_z2main, src-tl/tests/mc_x4z2.tl): B N PB RUNS TOUT DIE REFUSE
+x4z2_pb2 x4z2 2 3 4 2
+x4z2_pb3 x4z2 2 2 3 3
+# Z2 dies before its first (second) answer: Z's bounded wait runs out (TOUT
+# 1: a wait times out only when nothing else can move) and it roots the
+# upper half itself
+x4z2_dies1 x4z2 1 1 4 2 0 1 1
+x4z2_dies2 x4z2 1 2 4 2 0 1 2
+# Z2 refuses every post: Z roots the upper half itself
+x4z2_refused x4z2 1 2 4 2 0 0 0 1
+# planted: Z2's DONE before its answer, Z2's answer without its wake, Z's
+# post without its wake, Z reading the answer before DONE names its post
+!race x4z2_done_early x4z2_m_early 1 2 4 2
+!deadlock x4z2_nowake x4z2_m_nowake 1 1 4 2
+!deadlock x4z2_reqwake x4z2_m_reqwake 1 1 4 2
+!assert x4z2_noseq x4z2_m_noseq 1 1 4 2
 # disk3's stager and r3's restart under it (src-tl/tests/mc_d3x.tl over the
 # real functions of node/state_disk3_stx.tl and store/v2_merge.tl):
 # NE RQ DR K CF PB RUNS TOUT ST FAIL HOW. With TOUT 1 a wait may time out when nothing

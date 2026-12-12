@@ -1,0 +1,16 @@
+# a planted bug in TL_XE4_Z2 for tests/conc/cases (src-tl/tests/mc_x4z2.tl):
+# Z reads Z2's answer without checking its sequence number
+rt.tl
+lib/os.tl
+store/lines.tl
+lib/mem.tl
+xe/xe_sys.tl
+!xe/xe_x4.tl
+edit xe/xe_x4.tl my %k=map{$_,1}qw(x4_vtm x4_vbm x4_z2m x4_z2rd x4_z2wr x4_z2half x4_z2main x4_zroot); my($in,$o)=(0,""); for(split /^/m){ if(!$in && /^machine \w+ \{/){ $in=1 } elsif(!$in && /^(?:\@\S.*?\s)?fn (\w+)\(/){ $in=$k{$1}?1:2 } $o .= ($in==1 || (!$in && /^(?:const|var|field|unit) /)) ? $_ : "\n"; $in=0 if $in && (/^\}/ || (/\bfn \w+\(.*\{.*\}\s*$/)); } $_=$o;
+edit xe/xe_x4.tl s/const X4_Z2MIN = 1024;/const X4_Z2MIN = 2;   /
+edit xe/xe_x4.tl s/\bmem_copy\(/mx_cpy(/g
+edit xe/xe_x4.tl s/let e = x4_z2half\(x4_z2rd\(X4_Z2_N\)\);/let e = mch_z2err(x4_z2half(x4_z2rd(X4_Z2_N)));/
+edit xe/xe_x4.tl s/(\n            )(x4_z2wr\(X4_Z2_DONE, r\);)/$1mch_z2die(); $2/
+edit xe/xe_x4.tl s/if d == q \{/if d == q || it == 0 {/
+tests/mc.tl
+tests/mc_x4z2.tl
