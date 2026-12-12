@@ -17,7 +17,7 @@
 #                                   finds the wrong root
 #   bs_tool.py sizes STORE          "height block-bytes" per record
 # Record (little-endian): 0 u32 magic "TLBS", 4 u32 certlen, 8 u32
-# blocklen, 16 u64 height, 24 digest[32], 56 u64 FNV-1a 64 of header[0..56)
+# blocklen, 16 u64 height, 24 digest[32], 56 u64 checksum (word 12: 0 FNV-1a 64, 1 its 8-lane form, sum2) of header[0..56)
 # and the body; body = cert || block. The block holds the header's RLP
 # list (parent hash, ommers hash, beneficiary, state root, ...) whose
 # keccak256 is the digest.
@@ -75,6 +75,36 @@ def fnv(b):
     for x in b:
         h = ((h ^ x) * 1099511628211) & M
     return h
+
+
+def sum2(hdr, body):
+    # header word 12 = 1 (net/bstore.tl BS_SUM2): FNV-1a of the header's 56
+    # bytes, then the body as 8 lanes of u64 words a 64-byte step, the tail
+    # into lane 0 a byte at a time, the lanes FNV-1a'd in order (bs_lanes)
+    P, M64 = 1099511628211, (1 << 64) - 1
+    h = 14695981039346656037
+    for c in hdr:
+        h = ((h ^ c) * P) & M64
+    ln = [h ^ (i + 1) for i in range(8)]
+    k, n = 0, len(body)
+    while n - k >= 64:
+        ws = struct.unpack_from('<8Q', body, k)
+        for i in range(8):
+            ln[i] = ((ln[i] ^ ws[i]) * P) & M64
+        k += 64
+    for c in body[k:]:
+        ln[0] = ((ln[0] ^ c) * P) & M64
+    x = 14695981039346656037
+    for v in ln:
+        x = ((x ^ v) * P) & M64
+    return x
+
+
+def rsum(d, off, end):
+    # a record's checksum by its sum kind (header word 12)
+    if struct.unpack_from('<I', d, off + 12)[0] == 1:
+        return sum2(bytes(d[off:off + 56]), bytes(d[off + 64:end]))
+    return fnv(bytes(d[off:off + 56]) + bytes(d[off + 64:end]))
 
 
 def records(d):
@@ -168,7 +198,7 @@ def main():
             if rehash:
                 d[off + 24:off + 56] = keccak256(bytes(d[s:e]))
             end = off + 64 + cl + bl
-            struct.pack_into('<Q', d, off + 56, fnv(bytes(d[off:off + 56]) + bytes(d[off + 64:end])))
+            struct.pack_into('<Q', d, off + 56, rsum(d, off, end))
             open(sys.argv[3], 'wb').write(d)
             print('bs_tool: block %d: state root %s -> %s%s' % (h, old.hex(), bytes(d[r:r + 32]).hex(),
                                                               ', digest redone' if rehash else ''))

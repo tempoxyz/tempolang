@@ -147,6 +147,30 @@ class _Blk:
         return self.m[self.a:self.b]
 
 
+
+def sum2(hdr, body):
+    # header word 12 = 1 (net/bstore.tl BS_SUM2): FNV-1a of the header's 56
+    # bytes, then the body as 8 lanes of u64 words a 64-byte step, the tail
+    # into lane 0 a byte at a time, the lanes FNV-1a'd in order (bs_lanes)
+    P, M64 = 1099511628211, (1 << 64) - 1
+    h = 14695981039346656037
+    for c in hdr:
+        h = ((h ^ c) * P) & M64
+    ln = [h ^ (i + 1) for i in range(8)]
+    k, n = 0, len(body)
+    while n - k >= 64:
+        ws = struct.unpack_from('<8Q', body, k)
+        for i in range(8):
+            ln[i] = ((ln[i] ^ ws[i]) * P) & M64
+        k += 64
+    for c in body[k:]:
+        ln[0] = ((ln[0] ^ c) * P) & M64
+    x = 14695981039346656037
+    for v in ln:
+        x = ((x ^ v) * P) & M64
+    return x
+
+
 def read_store(path, checksum):
     """{height: (digest hex, raw block)} of a TLBS block store (net/bstore.tl); later records supersede."""
     by_h = {}
@@ -167,11 +191,14 @@ def read_store(path, checksum):
             print('rr_blocks: store: torn tail of %d bytes ignored' % (len(data) - off), file=sys.stderr)
             break
         if checksum:
-            fnv = 14695981039346656037
-            for c in data[off:off + 56]:
-                fnv = ((fnv ^ c) * 1099511628211) & _M
-            for c in data[off + BS_HDR:end]:
-                fnv = ((fnv ^ c) * 1099511628211) & _M
+            if _z == 1:
+                fnv = sum2(data[off:off + 56], data[off + BS_HDR:end])
+            else:
+                fnv = 14695981039346656037
+                for c in data[off:off + 56]:
+                    fnv = ((fnv ^ c) * 1099511628211) & _M
+                for c in data[off + BS_HDR:end]:
+                    fnv = ((fnv ^ c) * 1099511628211) & _M
             if fnv != struct.unpack_from('<Q', data, off + 56)[0]:
                 raise ValueError('store: bad checksum at offset %d (height %d)' % (off, h))
         by_h[h] = (data[off + 24:off + 56].hex(), _Blk(data, off + BS_HDR + cl, end))

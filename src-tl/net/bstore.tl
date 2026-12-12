@@ -6,8 +6,10 @@
 //
 // Record (little-endian), BS_HDR bytes of header then the body:
 //   0  u32 magic "TLBS"      4  u32 certlen      8  u32 blocklen
-//   12 u32 0                 16 u64 height       24 digest[32]
-//   56 u64 FNV-1a 64 of header[0..56) and the body
+//   12 u32 sum kind          16 u64 height       24 digest[32]
+//   56 u64 checksum of header[0..56) and the body: sum kind 0 FNV-1a 64
+//      over both, a byte at a time; BS_SUM2 (what bs_put writes) that
+//      FNV-1a of the header, then the body in 8 lanes (bs_lanes)
 //   body = cert (certlen bytes) || block (blocklen bytes)
 // A later record for a height or a digest supersedes an earlier one (a block
 // stored first without its certificate, then with it).
@@ -265,9 +267,60 @@ fn bs_tab(k: u64, i: u64) -> u64 {
     return x;
 }
 
-// Checksum of a record at r (header, then body bytes of body).
+// Sum kind BS_SUM2's body: 8 lanes, each an FNV-1a 64 over every eighth
+// u64 word (little-endian) of the body's 64-byte steps, seeded with the
+// header's FNV h (lane l with h ^ (l + 1)); the tail of fewer than 64
+// bytes FNV-1a'd a byte at a time into lane 0; the lanes FNV-1a'd in
+// order. The byte-at-a-time FNV is one multiply chain, ~4 cycles a byte:
+// an 8 MiB block's sum took ~10 ms of the writer that bs_durable waits on
+// at every finalization (fin_us's bs_us); 8 chains of words take ~0.5 ms.
+const BS_SUM2 = 1;
+const BS_LSTEPS = 131089;          // BS_BODYMAX / 64 + 1
+@span(a, n) @pre(n <= 8389632) fn bs_lanes(h: u64, a: u64, n: u64) -> u64 {
+    let a0 = h ^ 1;
+    let a1 = h ^ 2;
+    let a2 = h ^ 3;
+    let a3 = h ^ 4;
+    let a4 = h ^ 5;
+    let a5 = h ^ 6;
+    let a6 = h ^ 7;
+    let a7 = h ^ 8;
+    let k = 0;
+    while k <= n && n - k >= 64 fuel BS_LSTEPS {
+        let p = mem_sl(a, n, k, 64);
+        a0 = wmul(a0 ^ load64(p), BS_FNVP);
+        a1 = wmul(a1 ^ load64(p + 8), BS_FNVP);
+        a2 = wmul(a2 ^ load64(p + 16), BS_FNVP);
+        a3 = wmul(a3 ^ load64(p + 24), BS_FNVP);
+        a4 = wmul(a4 ^ load64(p + 32), BS_FNVP);
+        a5 = wmul(a5 ^ load64(p + 40), BS_FNVP);
+        a6 = wmul(a6 ^ load64(p + 48), BS_FNVP);
+        a7 = wmul(a7 ^ load64(p + 56), BS_FNVP);
+        k = k + 64;
+    }
+    let t = n % 64;
+    if t > 0 && t <= n {
+        a0 = bs_fnv(a0, mem_sl(a, n, n - t, t), t);
+    }
+    let x = wmul(BS_FNV0 ^ a0, BS_FNVP);
+    x = wmul(x ^ a1, BS_FNVP);
+    x = wmul(x ^ a2, BS_FNVP);
+    x = wmul(x ^ a3, BS_FNVP);
+    x = wmul(x ^ a4, BS_FNVP);
+    x = wmul(x ^ a5, BS_FNVP);
+    x = wmul(x ^ a6, BS_FNVP);
+    x = wmul(x ^ a7, BS_FNVP);
+    return x;
+}
+
+// Checksum of a record at r (header, then body bytes of body), by the
+// header's sum kind (word 12).
 @span(r, BS_RMAX) @pre(body <= 8389632) fn bs_sum(r: u64, body: u64) -> u64 {
-    return bs_fnv(bs_fnv(BS_FNV0, r, 56), r + BS_HDR, body);
+    let h = bs_fnv(BS_FNV0, r, 56);
+    if bs_get32(r + 12) == BS_SUM2 {
+        return bs_lanes(h, r + BS_HDR, body);
+    }
+    return bs_fnv(h, r + BS_HDR, body);
 }
 
 // --- index -----------------------------------------------------------------------
@@ -526,7 +579,7 @@ world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_s
 // A plausible header at hdr for a record at off in a file of size bytes:
 // the record's total length, else 0.
 @span(hdr, BS_HDR) fn bs_hdr_ok(hdr: u64, off: Off, size: u64) -> u64 {
-    if bs_get32(hdr) != BS_MAGIC || bs_get32(hdr + 12) != 0 {
+    if bs_get32(hdr) != BS_MAGIC || (bs_get32(hdr + 12) != 0 && bs_get32(hdr + 12) != BS_SUM2) {
         return 0;
     }
     let cl = bs_get32(hdr + 4);
@@ -726,7 +779,7 @@ world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_s
     bs_put32(r, BS_MAGIC);
     bs_put32(r + 4, cl);
     bs_put32(r + 8, bl);
-    bs_put32(r + 12, 0);
+    bs_put32(r + 12, BS_SUM2);
     bs_put64(r + 16, h);
     bs_cpy(r + 24, d, 32);
     bs_cpy(r + BS_HDR, c, cl);
@@ -785,7 +838,14 @@ world bstore { disk: bs_pread, bs_pwrite, bs_sync, bs_sys_end, bs_sys_open, bs_s
     if bs_get32(dst) != BS_MAGIC || bs_cl != cl || bs_bl != bl {
         return 0;
     }
-    if bs_fnv(bs_fnv(BS_FNV0, dst, 56), mem_sl(dst, dn, BS_HDR, body), body) != bs_get64(dst + 56) {
+    let hs = bs_fnv(BS_FNV0, dst, 56);
+    let sum = 0;
+    if bs_get32(dst + 12) == BS_SUM2 {
+        sum = bs_lanes(hs, mem_sl(dst, dn, BS_HDR, body), body);
+    } else {
+        sum = bs_fnv(hs, mem_sl(dst, dn, BS_HDR, body), body);
+    }
+    if sum != bs_get64(dst + 56) {
         return 0;
     }
     return 1;
@@ -1037,7 +1097,7 @@ fn bs_wroom(hd: u64, n: u64) -> u64 {
     bs_put32(r, BS_MAGIC);
     bs_put32(r + 4, cl);
     bs_put32(r + 8, bl);
-    bs_put32(r + 12, 0);
+    bs_put32(r + 12, BS_SUM2);
     bs_put64(r + 16, h);
     bs_cpy(r + 24, d, 32);
     bs_put64(r + 56, 0);
