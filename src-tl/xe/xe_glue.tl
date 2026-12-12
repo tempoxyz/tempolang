@@ -99,6 +99,13 @@ var xgg_k42: [u8; 16] = "sv_send_us";
 
 // The speculative child off for good (vg_spec is sticky): only a lone
 // validator's xe path turns it off (node/pipe_glue.tl ppg_nospec).
+// node/val_glue.tl vg_pace_net: refs in the pipeline's ready queue (with
+// xe's intake, admission's: the mempool stays empty when the front workers
+// take the mempool file, xe_in.tl xin_mf_take).
+@total fn xe_pace_pool() -> u64 {
+    return xe_src_ready();
+}
+
 @pre(n <= 1) fn xgg_nospec(n: u64) -> u64 {
     vg_spec = 0;
     return 0;
@@ -205,6 +212,11 @@ fn xgg_full_after(ok: u64) -> u64 {
 var xgg_k19: [u8; 8] = "stale";
 var xgg_k20: [u8; 8] = "held";
 var xgg_k21: [u8; 8] = "fnote";
+var xgg_kxsw: [u8; 8] = "xsweep";
+var xgg_kxmk: [u8; 8] = "xmark";
+var xgg_kxov: [u8; 8] = "xover";
+var xgg_kxfn: [u8; 8] = "xfinal";
+var xgg_kxsx: [u8; 8] = "xswexp";
 var xgg_k22: [u8; 8] = "fhx";
 var xgg_khx: [u8; 8] = "hxhit";
 @pre(n > 1) fn xgg_nospec_multi(n: u64) -> u64 {
@@ -646,6 +658,15 @@ fn xpv_init() -> u64 {
         vg_kv(bufaddr(xgg_k19), 8, xpp_l_gone);
         vg_kv(bufaddr(xgg_k20), 8, xpp_l_held);
         vg_kv(bufaddr(xgg_k21), 8, xpp_n_fnote);
+    }
+    if mh_xon == MhX.On {
+        // with xe_in.tl xin_mf_take: refs the sweeps freed (xe_src.tl
+        // xe_src_sweep), hashes marked and marks overwritten (pr_held.tl)
+        vg_kv(bufaddr(xgg_kxsw), 8, xsv_n_sweep);
+        vg_kv(bufaddr(xgg_kxmk), 8, vt_n_mhx_mark);
+        vg_kv(bufaddr(xgg_kxov), 8, vt_n_mhx_over);
+        vg_kv(bufaddr(xgg_kxfn), 8, vt_n_mhx_fin);
+        vg_kv(bufaddr(xgg_kxsx), 8, xsv_n_swx);
     }
     vg_kv(bufaddr(xgg_k22), 8, xpp_n_fhx);
     if pb_sver != 0 {

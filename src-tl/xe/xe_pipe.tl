@@ -311,7 +311,8 @@ var xpp_n_fhx: u64;                  // finalizations whose hashes xe_fin_hx too
 var xpp_multi_x: u64;                // 1: TL_XE_MULTI=1 set (on whatever the validator count)
 var xpp_nv: u64;                     // the validator count at the glue's last proposal (vd_n)
 var xfn_fz: [u64; XFN_N];            // 1: finalized (xe_fin_note), freed at the next xe_fin_poll
-var xpp_held: [u8; XPP_REFB];        // the selection's held refs (u32), back to the head after it
+const XPP_HELDB = 524288;            // XSV_N * 4: held refs a selection (two blocks' and more)
+var xpp_held: [u8; XPP_HELDB];       // the selection's held refs (u32), back to the head after it
 var xpp_one: [u8; 8];                // one ref (u32) for xe_src_fin
 var xpp_l_gone: u64;                 // the last selection's stale and held refs
 var xpp_l_held: u64;
@@ -804,6 +805,7 @@ fn xpp_multi_on() -> u64 {
         xfn_fz[i] = 1;
         xpp_n_fnote = wadd(xpp_n_fnote, 1);
     }
+    xe_src_sweep();                  // the queue's head a finalized block included (xe_src.tl)
     return 0;
 }
 
@@ -916,8 +918,8 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
                 xpp_l_gone = wadd(xpp_l_gone, 1);
                 continue;
             }
-            if g == 2 && nh < PR_MAXTX {
-                xe_st32(mem_sl(bufaddr(xpp_held), XPP_REFB, wmul(nh, 4), 4), r);
+            if g == 2 && nh < XSV_N {
+                xe_st32(mem_sl(bufaddr(xpp_held), XPP_HELDB, wmul(nh, 4), 4), r);
                 nh = nh + 1;
                 continue;
             }
@@ -946,9 +948,9 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
     }
     // the held ones back to the queue's head, in their order
     let k = nh;
-    while k > 0 fuel PR_MAXTX {
+    while k > 0 fuel XSV_N {
         k = k - 1;
-        xe_src_requeue(xe_ld32(mem_sl(bufaddr(xpp_held), XPP_REFB, wmul(k, 4), 4)));
+        xe_src_requeue(xe_ld32(mem_sl(bufaddr(xpp_held), XPP_HELDB, wmul(k, 4), 4)));
     }
     xpp_l_held = nh;
     xpp_l_sn = n;

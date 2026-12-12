@@ -261,6 +261,22 @@ fn xsa_pump() -> u64 {
     return t;
 }
 
+// With xe's intake on the mempool file (node/pr_held.tl mh_xon: every
+// validator pools every line) admitted ref r's sender, which its front
+// worker recovered, into the sender cache (node/mempool.tl sc_put) by its
+// hash: a peer's block holding it takes it as a hint (node/val_glue.tl
+// vg_sv_pool) instead of the sender workers recovering it again. A hot
+// record's only (a primitive signature: no keychain fields).
+fn xsa_sc(r: u64) -> u64 {
+    let x = xe_src_rec(r);
+    let f = xr_flags(x);
+    if (f & XR_F_HOT) == 0 || (f & XR_F_SENDER) == 0 {
+        return 0;
+    }
+    sc_put(x + XR_HASH, x + XR_SENDER, 0, 0, 0);
+    return 1;
+}
+
 // Shard sh's ready ring's refs onto the queue.
 fn xsa_pump1(sh: u64) -> u64 {
     let c = xq_cons(xin_rqid(sh), 8);
@@ -277,6 +293,9 @@ fn xsa_pump1(sh: u64) -> u64 {
             xsa_push(r);
             if g == 1 {
                 xsa_gossip(r);
+            }
+            if mh_xon == MhX.On {
+                xsa_sc(r);
             }
         }
         i = i + 1;

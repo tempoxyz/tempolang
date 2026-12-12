@@ -1778,6 +1778,9 @@ var fw_xq_t0: u64;           // when the oldest record now staged was staged (us
         if xin_fyb() == 1 && tmo > 2 {          // TL_XE_FYIELD's sleep first (xin_fyb)
             tmo = 2;
         }
+        if xin_mf_on() == 1 && tmo > 1 {        // the mempool file's lines (xin_mf_step)
+            tmo = 1;
+        }
     }
     if fw_go == FwGo.Ready {
         tmo = 0;
@@ -1871,6 +1874,7 @@ var fw_xq_t0: u64;           // when the oldest record now staged was staged (us
     // the staged entries' senders recovered in one batch, then posted
     fw_flush_due();
     if FW_XE == 1 {
+        xin_mf_step();
         if fw_xflush_due() == 1 && xin_fw_flush() > 0 {
             fw_xq_t0 = 0;
             if np_xfd != 0 {

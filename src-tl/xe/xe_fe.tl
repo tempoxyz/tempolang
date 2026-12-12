@@ -1477,6 +1477,55 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
     return XfeStat.Ok;
 }
 
+// One hex-encoded raw transaction at hx[0..n) (its digits only: no "0x",
+// no line end), staged as xe_fe_stage stages a request's: hex-decoded into
+// raw[0..rcap), its record decoded, no id (xe_fe_idn 0). A front worker's
+// node-input mempool file (src-tl/xe/xe_in.tl xin_mf_step) stages its
+// lines here. Statuses as xe_fe_stage's (no More: the line is whole).
+@must @span(hx, n, raw, rcap) @pre(n <= 16777216 && rcap <= 16777216) fn xe_fe_stage_hex(hx: u64, n: u64, raw: u64, rcap: u64) -> XfeStat {
+    if xfe_xr == 0 {
+        return XfeStat.NotMine;
+    }
+    if xfe_n == XFE_B {
+        return XfeStat.Full;
+    }
+    if n > 2 * XFE_MAXRAW || rcap < XFE_MAXRAW {
+        return XfeStat.NotMine;
+    }
+    let s = xfe_n;
+    let rs = mem_sl(raw, rcap, 0, XFE_MAXRAW);
+    let m = xfe_hex(hx, n, 0, rs, XFE_MAXRAW);
+    if m == XFE_BAD || m == 0 || m > XFE_MAXRAW || xfe_he != n {
+        return XfeStat.NotMine;
+    }
+    let x = xe_fe_rec(s);
+    let pb = xfe_pbp(s);
+    let sl = xfe_slp(s);
+    let r = mem_sl(raw, rcap, 0, m);
+    let ty = load8(r);
+    let w = 1;
+    if ty == 0x76 {
+        w = xfe_t76(r, m, x, pb, sl);
+    } else if ty == 1 || ty == 2 || ty == 4 {
+        w = xfe_typed(r, m, ty, x, pb, sl);
+    } else if ty >= 0xc0 {
+        w = xfe_legacy(r, m, x, pb, sl);
+    }
+    if w != 0 {
+        return XfeStat.NotMine;
+    }
+    xfe_zero(mem_sl(sl, XFE_SLS, XFS_SEEN + 32, 32), 32);
+    store8(sl + XFS_SEEN + 63, 1);
+    xfe_raw[s] = r;
+    xfe_rn[s] = m;
+    xfe_pn[s] = xfe_pn_set;
+    xfe_par[s] = xfe_par_set;
+    xfe_idn[s] = 0;
+    xfe_used = n;
+    xfe_n = s + 1;
+    return XfeStat.Ok;
+}
+
 // The request at req[0..n) read as xe_fe_stage reads it (HTTP head, the
 // JSON-RPC body, the params' hex checked) but nothing decoded, hashed or
 // staged: XfeStat.Ok when it is complete and of that shape with a raw

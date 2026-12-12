@@ -192,3 +192,216 @@ fn mh_held(s: u64) -> u64 {
     vt_n_mh_skip = wadd(vt_n_mh_skip, 1);
     return 1;
 }
+
+// ---- admission's records by hash (prefix mh_x) ----
+// With xe's intake taking the node input's mempool file (xe_in.tl
+// xin_mf_take: every line to every validator), a transaction a peer's block
+// holds is also in each other validator's admission pool, as a record with
+// no mempool slot, so neither the marks above nor the mempool's included
+// set see it in time: a leader whose parent was that unfinalized block
+// selected it again (the kernel refused it, the block came out empty: 205
+// of 385 in the n4 run of Dec 11 2026), and a validator that leads one
+// height in four kept the others' transactions until they expired. Here
+// each verified block's transaction hashes (voter.tl vt_sv_held and
+// vt_vs_hints, as they are kept for its finalization) are marked by hash,
+// and marked final again when the block is finalized (mh_xfinal, before
+// xe_fin_note), in a table of MH_XN cells probed MH_XP from the hash's
+// first 8 bytes (wrapping). xe's selection asks (xe_src.tl xe_src_gone) for an
+// admission record: final (mh_xgone): freed; else an unfinalized ancestor
+// of the parent's (mh_xheld, as mh_held for a pool slot): held, back to
+// the queue's head after the selection (proposed again if that block is
+// nullified). A final mark is kept MH_XKEEP blocks past its finalization
+// (the queue's sweep after each finalization frees what it covers,
+// xe_src.tl xe_src_sweep); an unfinalized one until its height is
+// finalized. A probe with no reusable cell overwrites its home (counted:
+// that transaction is selected as before, and the kernel refuses it).
+const MH_XN = 2097152;             // cells (a power of two)
+const MH_XP = 16;                  // a probe's cells
+const MH_XKEEP = 8;                // blocks a final mark outlives its finalization
+// On once xe_in.tl xin_mf_take took the mempool file (for the life of the
+// process).
+machine MhX {
+    Off, On;
+    Off -> On;
+    On -> On;
+}
+var mh_xon: MhX;
+var mh_xk: [u64; 2097152];         // the hash's first 8 bytes (0 free)
+var mh_xnum: [u64; 2097152];       // the block marked with
+var mh_xdk: [u64; 2097152];        // its digest key
+// Final: the cell's block is finalized.
+enum MhXf {
+    Open,
+    Final,
+}
+var mh_xfz: [MhXf; 2097152];
+var vt_n_mhx_mark: u64;            // hashes marked (verified blocks)
+var vt_n_mhx_fin: u64;             // and marked final
+var vt_n_mhx_over: u64;            // marks that overwrote a live cell
+var vt_n_mhx_skip: u64;            // selection: admission records held
+
+@total @span(h32, 32) fn mh_xkey(h32: u64) -> u64 {
+    let k = load64(h32);
+    if k == 0 {
+        k = 1;
+    }
+    return k;
+}
+
+// The cell holding hash key k, else MH_XN.
+fn mh_xfind(k: u64) -> u64 {
+    let i = k & (MH_XN - 1);
+    let j = 0;
+    while j < MH_XP fuel MH_XP {
+        let c = (i + j) & (MH_XN - 1);
+        if mh_xk[c] == k {
+            return c;
+        }
+        j = j + 1;
+    }
+    return MH_XN;
+}
+
+// Hash h32 is a transaction of block num (digest key dk), finalized when
+// fz is 1.
+@span(h32, 32) fn mh_xput(h32: u64, num: u64, dk: u64, fz: u64) -> u64 {
+    let k = mh_xkey(h32);
+    let i = k & (MH_XN - 1);
+    let fin = vt_tip_num;
+    let at = MH_XN;
+    let j = 0;
+    while j < MH_XP fuel MH_XP {
+        let c = (i + j) & (MH_XN - 1);
+        if mh_xk[c] == k {
+            at = c;
+            break;
+        }
+        if at >= MH_XN {
+            if mh_xk[c] == 0 {
+                at = c;
+            } else if mh_xfz[c] == MhXf.Final && wadd(mh_xnum[c], MH_XKEEP) < fin {
+                at = c;
+            } else if mh_xfz[c] == MhXf.Open && mh_xnum[c] <= fin {
+                at = c;
+            }
+        }
+        j = j + 1;
+    }
+    if at >= MH_XN {
+        // none reusable: the oldest final mark of the probe, else its
+        // oldest mark
+        at = i;
+        let atf = MH_XN;
+        let bf = 18446744073709551615;
+        let ba = 18446744073709551615;
+        let q = 0;
+        while q < MH_XP fuel MH_XP {
+            let c = (i + q) & (MH_XN - 1);
+            if mh_xfz[c] == MhXf.Final {
+                if mh_xnum[c] < bf {
+                    bf = mh_xnum[c];
+                    atf = c;
+                }
+            } else if mh_xnum[c] < ba {
+                ba = mh_xnum[c];
+                at = c;
+            }
+            q = q + 1;
+        }
+        if atf < MH_XN {
+            at = atf;
+        }
+        vt_n_mhx_over = wadd(vt_n_mhx_over, 1);
+    }
+    if mh_xk[at] == k && mh_xfz[at] == MhXf.Final && fz == 0 {
+        return 0;                    // finalized already: a later block holding it is refused
+    }
+    mh_xk[at] = k;
+    mh_xnum[at] = num;
+    mh_xdk[at] = dk;
+    mh_xfz[at] = MhXf.Open;
+    if fz == 1 {
+        mh_xfz[at] = MhXf.Final;
+    }
+    return 0;
+}
+
+// The first n hashes of mempool.tl's current kept slot (mp_hxp) are block
+// num's, of digest d32: marked (a no-op unless mh_xon).
+@span(d32, 32) fn mh_xblock(d32: u64, num: u64, n: u64) -> u64 {
+    if mh_xon != MhX.On || mh_enabled() == 0 || num == 0 {
+        return 0;
+    }
+    let dk = mp_key(d32);
+    let k = 0;
+    while k < n && k < MP_HXN fuel MP_HXN {
+        mh_xput(mp_hxp(k), num, dk, 0);
+        k = k + 1;
+    }
+    vt_n_mhx_mark = wadd(vt_n_mhx_mark, k);
+    return 0;
+}
+
+// node/voter.tl: block num of digest d32 finalized, its hashes still kept
+// (mempool.tl mp_hx, its finalization's): each marked final.
+@span(d32, 32) fn mh_xfinal(d32: u64, num: u64) -> u64 {
+    if mh_xon != MhX.On || num == 0 {
+        return 0;
+    }
+    let s = mp_hx_find(d32);
+    if s >= MP_HXR {
+        return 0;
+    }
+    mp_hx_c = s;
+    let n = mp_hx_n[s & 7];
+    let dk = mp_key(d32);
+    let k = 0;
+    while k < n && k < MP_HXN fuel MP_HXN {
+        mh_xput(mp_hxp(k), num, dk, 1);
+        k = k + 1;
+    }
+    vt_n_mhx_fin = wadd(vt_n_mhx_fin, k);
+    return 0;
+}
+
+// xe_src.tl: 1 when a finalized block holds the transaction of hash h32.
+@span(h32, 32) fn mh_xgone(h32: u64) -> u64 {
+    if mh_xon != MhX.On {
+        return 0;
+    }
+    let at = mh_xfind(mh_xkey(h32));
+    if at < MH_XN && mh_xfz[at] == MhXf.Final {
+        return 1;
+    }
+    return 0;
+}
+
+// xe_src.tl xe_src_gone: 1 when the transaction of hash h32 (an admission
+// record's) is one of an unfinalized ancestor of this selection's parent,
+// as mh_held answers for a pool slot.
+@span(h32, 32) fn mh_xheld(h32: u64) -> u64 {
+    if mh_xon != MhX.On || mh_on != MhOn.On {
+        return 0;
+    }
+    let at = mh_xfind(mh_xkey(h32));
+    if at >= MH_XN || mh_xfz[at] == MhXf.Final {
+        return 0;
+    }
+    if mh_bid != wadd(pr_bid, 1) {
+        mh_anc();
+    }
+    let n = mh_xnum[at];
+    let base = mh_base;
+    if n <= base {
+        return 0;
+    }
+    let d = n - base;
+    if d == 0 || d > mh_n || d > MH_D {
+        return 0;
+    }
+    if mh_adk[d - 1] != mh_xdk[at] {
+        return 0;
+    }
+    vt_n_mhx_skip = wadd(vt_n_mhx_skip, 1);
+    return 1;
+}

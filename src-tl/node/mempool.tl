@@ -1773,7 +1773,7 @@ fn mp_reject(s: u64) -> u64 {
 // bytes: hash (32), sender (20) at 32, keychain user flag at 52, inner
 // signature type at 53, access key id (20) at 56. Only recovered senders
 // are kept; a newer hash replaces an older one in its entry.
-const SC_N = 131072;              // a power of two
+const SC_N = 1048576;             // a power of two (xe's intake puts every admitted hot record: xe_src_adm.tl xsa_sc)
 const SC_SZ = 104;
 var sc_k: [u8; 16] = "TL_SIGCACHE=";
 // The switch, read once on first use: Unread, then Off, or On when sc_env says so.

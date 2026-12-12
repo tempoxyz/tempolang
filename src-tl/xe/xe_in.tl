@@ -97,6 +97,8 @@ const XIN_RA = 2;              // the consensus process's role (admission, the l
 const XIN_RF = 16;             // front worker s's role: XIN_RF + s
 const XIN_RAWS = 2048;         // a staged raw transaction's room (XFE_MAXRAW)
 const XIN_RAWB = 524288;       // XFE_B * XIN_RAWS
+const XIN_MFB = 4194304;       // a worker's mempool-file read buffer (xin_mf_step)
+const XIN_MFL = 8192;          // a mempool-file line's most bytes (longer ones dropped)
 const XIN_IDB = 262144;        // XIN_N * XFE_IDMAX
 const XIN_ANS = 4096;          // an answer's room
 const XIN_QN = XAD_PMAX;       // the ready and fin rings' u32 refs at most (xin_qn: the pool's slots, a power of two)
@@ -282,7 +284,7 @@ fn xin_pop_tables() -> u64 {
     // the last (xe_adm.tl xad_hm: the pool's size picks them)
     let e = 2 * ((xad_hmp & XAD_PTM) + 1 + XAD_PCAP);
     let i = 0;
-    while i < e && i < XAD_PTW fuel 8192 {
+    while i < e && i < XAD_PTW fuel XIN_MFL {
         xad_pt[i] = xad_pt[i] ^ xin_z;
         i = i + 512;
     }
@@ -686,6 +688,8 @@ fn xin_listen() -> u64 {
 // and the leader, xin_role_a). 0: no mempool process runs.
 fn xin_start() -> u64 {
     xin_init(vr_fr_k);
+    // the node input's mempool file the workers' (xin_mf_take), before they fork
+    xin_mf_take();
     flush();
     na_eflush();
     if vr_fr_n == 0 {
@@ -1682,6 +1686,280 @@ fn xin_fw_due() -> u64 {
     return 0;
 }
 
+// ---- the node input's mempool file, through the front workers ----------------
+
+// With xe's intake and the node input's "M <path>" (node/val_glue.tl
+// vg_mempool_open: scripts/netbench/n4.sh feeds every validator that way),
+// the file's transactions take the front workers' path, not the consensus
+// process's mempool when TL_XE_MF=1 (off by default, the old way: mp_poll reads it on the
+// consensus thread, xin_mfeed pools each line as a general record, 255 a
+// pass, and its recovery, preclassification and mirror stay on that
+// thread). xin_start hands the file to the workers before they fork
+// (xin_mf_take: the consensus process stops reading it); each worker reads
+// the whole file with pread at its own offset and stages its share of the
+// lines (line i is worker i mod xin_k's) through xe_fe_stage_hex, as a
+// hot request's record: recovered in xin_fw_flush's batch, published on
+// its ring, admitted by admission. A line's position is answered at once
+// (nobody waits for its answer): it is freed once admission decided it,
+// whatever the verdict. A line that is not one transaction of the hot shape
+// is dropped and counted (the stats line's mf <staged>/<dropped>): the
+// feed is a bench's, of hot transfers. A full ring or a nearly full pool
+// leaves the line for a later loop. Every validator takes every line, as
+// with transactions gossiped to all: a transaction a peer's block holds is
+// held back from this node's selections while that block is unfinalized
+// and freed once it is final (node/pr_held.tl mh_x*: without that the
+// leaders proposed what their parents held, 205 of 385 blocks empty on n4,
+// Dec 11 2026), and its sender goes to the sender cache so a peer's block
+// is not recovered again (xe_src_adm.tl xsa_sc). Off by default: the lone
+// pipe devnet's validator (tests/node/pipe_devnet, xe_rpc) includes none of
+// its file's transfers with it on.
+var xin_k_mf: [u8; 16] = "TL_XE_MF=";
+var xin_mf_fd: u64;            // the file (0: off), inherited by the workers
+var xin_mf_off: Off;           // its file offset read up to
+var xin_mf_ll: u64;            // its buffer's bytes
+// Skip: the line being read is over XIN_MFL bytes (dropped up to its end).
+enum XinMfSk {
+    Line,
+    Skip,
+}
+var xin_mf_sk: XinMfSk;
+var xin_mf_st: u64;            // the first of them not taken
+var xin_mf_ln: u64;            // the file's lines taken (every worker's)
+var xin_n_mf: u64;             // its lines staged
+var xin_n_mfx: u64;            // and dropped
+
+// xin_start, before the workers fork: the mempool file theirs (1), or 0.
+fn xin_mf_take() -> u64 {
+    if xin_on != 1 || mp_fd == 0 || imp_env(bufaddr(xin_k_mf), 9, 0) == 0 {
+        return 0;
+    }
+    xin_mf_fd = mp_fd;
+    mp_rd_off = MpRd.Off;
+    mh_xon = MhX.On;                 // peers' unfinalized blocks' transactions held (node/pr_held.tl)
+    return 1;
+}
+
+// 1 while this worker reads the mempool file (node/rpc_fw.tl fw_loop then
+// waits at most 1 ms).
+@total fn xin_mf_on() -> u64 {
+    if xin_mf_fd != 0 && xin_role == XinRole.Worker {
+        return 1;
+    }
+    return 0;
+}
+
+// A worker's mempool-file buffer (zero pages until a worker reads the file:
+// only the front workers touch it, each its own copy after the fork).
+var xin_mf_buf: [u8; XIN_MFB];
+@span(return, XIN_MFB) fn xin_mfbp() -> u64 {
+    return bufaddr(xin_mf_buf);
+}
+
+// The mempool file's world seam (tl0c/det.tl): pread(2) at this worker's
+// offset into the n bytes at p, the node input's transactions (as the RPC
+// sockets' bytes), outside block execution.
+world xin_mf_os { disk: xin_mf_pread; }
+@total @span(p, n) fn xin_mf_pread(p: u64, n: u64) -> u64 {
+    return syscall6(17, xin_mf_fd, p, n, xin_mf_off, 0, 0);
+}
+
+// Byte i of a worker's buffer (10, a line end, past it).
+fn xin_mfc(i: u64) -> u64 {
+    if i >= XIN_MFB {
+        return 10;
+    }
+    return mem_ld8(xin_mfbp(), XIN_MFB, i);
+}
+
+// Byte i of a worker's buffer set to v (nothing past it).
+fn xin_mfs(i: u64, v: u64) -> u64 {
+    if i >= XIN_MFB {
+        return 0;
+    }
+    mem_st8(xin_mfbp(), XIN_MFB, i, v & 255);
+    return 0;
+}
+
+// The first line end (a 10 byte) of a worker's buffer from st, before lim:
+// its offset, or lim.
+fn xin_mf_eol(st: u64, lim: u64) -> u64 {
+    let i = st;
+    let c = 0;
+    while i < lim && c < XIN_MFL fuel XIN_MFL {
+        if xin_mfc(i) == 10 {
+            return i;
+        }
+        i = wadd(i, 1);
+        c = c + 1;
+    }
+    return lim;
+}
+
+// A worker's buffer: its rest bytes from st moved to its front, then the
+// file read after them; the bytes it holds then (rest when nothing new).
+fn xin_mf_refill(st: u64, rest: u64) -> u64 {
+    if rest > XIN_MFL || st > XIN_MFB {
+        return 0;
+    }
+    if st > 0 {
+        let j = 0;
+        while j < rest && j < XIN_MFL fuel XIN_MFL {
+            xin_mfs(j, xin_mfc(wadd(st, j)));
+            j = j + 1;
+        }
+    }
+    let room = XIN_MFB - rest;
+    let r = xin_mf_pread(mem_sl(xin_mfbp(), XIN_MFB, rest, room), room);
+    if r == 0 || r > room {
+        return rest;
+    }
+    xin_mf_off = wadd(xin_mf_off, r);
+    return rest + r;
+}
+
+// This worker's line from st to its end i (its hex: past "T", spaces and
+// "0x", up to spaces and CR at its end) staged: 1 staged, 0 dropped
+// (counted), 2 not now (the ring, the pool or the staging full).
+fn xin_mf_line(st: u64, i: u64) -> u64 {
+    if wsub(xin_next, xin_free) >= XIN_N || xin_wpooled() >= xin_full_at() {
+        return 2;
+    }
+    if xe_fe_count() >= XFE_B {
+        xin_fw_flush();
+        if xe_fe_count() >= XFE_B {
+            return 2;
+        }
+    }
+    if i > XIN_MFB || st > i || wsub(i, st) > XIN_MFL {
+        xin_n_mfx = wadd(xin_n_mfx, 1);
+        return 0;
+    }
+    let a = st;
+    if a < i && xin_mfc(a) == 'T' {
+        a = wadd(a, 1);
+    }
+    let c = 0;
+    while a < i && c < XIN_MFL fuel XIN_MFL {
+        if xin_mfc(a) != ' ' {
+            break;
+        }
+        a = wadd(a, 1);
+        c = c + 1;
+    }
+    if wsub(i, a) >= 2 && xin_mfc(a) == '0' && (xin_mfc(wadd(a, 1)) == 'x' || xin_mfc(wadd(a, 1)) == 'X') {
+        a = wadd(a, 2);
+    }
+    let e = i;
+    c = 0;
+    while e > a && c < XIN_MFL fuel XIN_MFL {
+        let z = xin_mfc(wsub(e, 1));
+        if z != ' ' && z != 13 {
+            break;
+        }
+        e = wsub(e, 1);
+        c = c + 1;
+    }
+    let n = wsub(e, a);
+    let ok = 0;
+    let ix = xe_fe_count();
+    if n > 0 && n <= 2 * XIN_RAWS && ix < XFE_B {
+        let sx = xe_fe_stage_hex(mem_sl(xin_mfbp(), XIN_MFB, a, n), n, mem_sl(xin_rawm(), XIN_RAWB, ix * XIN_RAWS, XIN_RAWS), XIN_RAWS);
+        if sx == XfeStat.Ok {
+            if (xr_flags(xe_fe_rec(ix)) & XR_F_HOT) == 0 {
+                xe_fe_drop_last();
+            } else {
+                ok = 1;
+            }
+        }
+    }
+    if ok == 0 {
+        xin_n_mfx = wadd(xin_n_mfx, 1);
+        return 0;
+    }
+    let p = xin_next;
+    xin_idn[p & XIN_NM] = 0;
+    xin_ab[p & XIN_NM] = 1;          // nobody waits for its answer
+    xin_tj[p & XIN_NM] = 0;
+    xin_next = wadd(p, 1);
+    xin_n_st = wadd(xin_n_st, 1);
+    xin_n_mf = wadd(xin_n_mf, 1);
+    return 1;
+}
+
+// A worker's loop (node/rpc_fw.tl fw_loop): its new lines of the mempool
+// file staged, until the ring or the staging is full, the pool nearly full,
+// or the file read to its end. The lines staged.
+fn xin_mf_step() -> u64 {
+    if xin_mf_on() == 0 || xin_s >= 16 || xin_k == 0 {
+        return 0;
+    }
+    xin_take_facts();
+    if xin_cv == 0 {
+        return 0;                    // no head facts yet: no line would stage hot
+    }
+    let kk = xin_k;
+    let k = 0;
+    let x0 = xin_n_mfx;
+    let it = 0;
+    while it < 16384 fuel 16384 {
+        it = it + 1;
+        let st = xin_mf_st;
+        let ll = xin_mf_ll;
+        if ll > XIN_MFB || st > ll {
+            xin_mf_st = 0;           // (never) the buffer dropped
+            xin_mf_ll = 0;
+            break;
+        }
+        // its line end, within XIN_MFL bytes
+        let lim = wadd(st, XIN_MFL);
+        if lim > ll {
+            lim = ll;
+        }
+        let i = xin_mf_eol(st, lim);
+        if i >= lim && lim < ll {
+            // overlong (never, for a transaction): dropped up to its end
+            if xin_mf_sk == XinMfSk.Line {
+                xin_n_mfx = wadd(xin_n_mfx, 1);
+            }
+            xin_mf_sk = XinMfSk.Skip;
+            xin_mf_st = lim;
+            continue;
+        }
+        if i >= ll {
+            // no whole line: the partial one (under XIN_MFL bytes) to the
+            // front, then read
+            let rest = wsub(ll, st);
+            if xin_mf_sk == XinMfSk.Skip {
+                rest = 0;
+            }
+            xin_mf_st = 0;
+            let got = xin_mf_refill(st, rest);
+            xin_mf_ll = got;
+            if got <= rest {
+                break;               // nothing new yet
+            }
+            continue;
+        }
+        if xin_mf_sk == XinMfSk.Skip {
+            // an overlong line's end: counted once, dropped above
+            xin_mf_sk = XinMfSk.Line;
+        } else if xin_mf_ln % kk == xin_s {
+            let w = xin_mf_line(st, i);
+            if w == 2 {
+                break;               // from this line next loop
+            }
+            k = wadd(k, w);
+        }
+        xin_mf_ln = wadd(xin_mf_ln, 1);
+        xin_mf_st = wadd(i, 1);
+    }
+    if k > 0 || xin_n_mfx != x0 {
+        store64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * (xin_s & 15) + 24, 8), xin_n_mf);
+        store64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * (xin_s & 15) + 32, 8), xin_n_mfx);
+    }
+    return k;
+}
+
 // ---- admission (the consensus process) ---------------------------------------
 
 // node/val_glue.tl node_intake's hook: the leader's freed refs back in the
@@ -2347,8 +2625,24 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
     na_enum(xin_n_big);
     na_eput(47);
     na_enum(xin_n_fp);
+    if xin_mf_fd != 0 {
+        // the mempool file's lines the workers staged / dropped (xin_mf_step)
+        let ms = 0;
+        let mx = 0;
+        let w2 = 0;
+        while w2 < xin_k && w2 < 16 fuel 16 {
+            ms = wadd(ms, load64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * w2 + 24, 8)));
+            mx = wadd(mx, load64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * w2 + 32, 8)));
+            w2 = w2 + 1;
+        }
+        na_eputs(bufaddr(xin_m_mf), 4);
+        na_enum(ms);
+        na_eput(47);
+        na_enum(mx);
+    }
     return 0;
 }
+var xin_m_mf: [u8; 8] = " mf ";
 
 // The consensus process's line ends: the big store's fields, then pool slots
 // given back twice (xe_adm_dgive: 0 unless a ref is freed twice), last so the

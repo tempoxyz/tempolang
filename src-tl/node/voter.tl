@@ -1590,6 +1590,11 @@ var vt_vtr_own: [u8; 32];
             return 0;
         }
     }
+    // its hashes marked for xe's selection (node/pr_held.tl mh_xblock)
+    let vn = vt_find(bufaddr(imp_hash));
+    if vn < VT_N {
+        mh_xblock(bufaddr(imp_hash), vt_num[vn], n);
+    }
     let t0 = vtx_pv(txs);
     let k = 0;
     while k < n fuel IMP_MAX_TX {
@@ -2149,6 +2154,7 @@ fn vt_mp_hints(hdr: u64) -> u64 {
             return 0;
         }
     }
+    mh_xblock(bufaddr(imp_hash), imp_u(hdr, I_NUMBER), n);
     let got = 0;
     let m = 0;                // the unhinted, listed in vt_rw_u
     // the senders vt_vs_block's workers recovered, waited for until vsu
@@ -2938,14 +2944,17 @@ var vt_n_svh: u64;                 // streamed blocks whose entries were marked
     if vt_svh_on == 0 {
         vt_svh_on = mp_env_flag_d(bufaddr(vt_svh_k), 11, 1) + 1;
     }
-    if vt_svh_on == 1 || mh_enabled() == 0 || mp_on == MpWatch.Off || mp_live == 0 {
+    // (with xe's intake on the mempool file, pr_held.tl mh_xon, the pool
+    // is empty and the marks are by hash: mh_xblock)
+    if vt_svh_on == 1 || mh_enabled() == 0 || mp_on == MpWatch.Off || (mp_live == 0 && mh_xon != MhX.On) {
         return 0;
     }
     let n = vtx_pl(fld(0, B_TXS));
     if n == 0 || n > MP_HXN {
         return 0;
     }
-    mh_begin(dg, imp_u(fld(0, 0), I_NUMBER));
+    let num = imp_u(fld(0, 0), I_NUMBER);
+    mh_begin(dg, num);
     if vtr_hx_use(dg, n) == 0 && vt_vs_hx_use(dg, n) == 0 {
         mp_hx_for(dg);
         if mp_txh(0) != n {
@@ -2953,10 +2962,11 @@ var vt_n_svh: u64;                 // streamed blocks whose entries were marked
         }
     }
     let k = 0;
-    while k < n && k < MP_HXN fuel IMP_MAX_TX {
+    while k < n && k < MP_HXN && mp_live > 0 fuel IMP_MAX_TX {
         mh_mark(mp_find(mp_hxp(k)));
         k = k + 1;
     }
+    mh_xblock(dg, num, n);
     vt_n_svh = wadd(vt_n_svh, 1);
     return 0;
 }
@@ -3861,6 +3871,9 @@ var vt_n_fkeep: u64;
                 }
             }
         }
+        if mp_on == MpWatch.On {
+            mh_xfinal(d, vt_num[c]);     // its hashes final for xe's selection (node/pr_held.tl)
+        }
         xe_fin_note(d);              // xe's sealed blocks (src-tl/xe/xe_pipe.tl; a no-op without xe)
         vt_set_tip(c);
         vt_mark_ok(c);
@@ -3936,6 +3949,7 @@ var vt_n_fkeep: u64;
         mp_hx_for(bufaddr(vt_dig) + c * 32);
         mp_seen(0);
         state_commit();
+        mh_xfinal(bufaddr(vt_dig) + c * 32, vt_num[c]);     // node/pr_held.tl
         xe_fin_note(bufaddr(vt_dig) + c * 32);
         vt_set_tip(c);
         vt_mark_ok(c);

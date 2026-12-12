@@ -8,6 +8,11 @@
 # usage: REF=<STATE_FILES=full validator ELF> bash scripts/netbench/n4_replay.sh <W>
 set -uo pipefail
 D=${1:?}; REF=${REF:?}; V=$D/vs; P=${PORT:-19490}
+# a REF left from an earlier replay (an interrupted one) still answering on
+# the port would answer for this one: refuse to start over it
+if curl -sf -m 2 -X POST -H "content-type: application/json" --data '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' "http://127.0.0.1:$P" > /dev/null 2>&1; then
+  echo "REPLAY ERROR: port $P already answers (a REF left running?)"; exit 1
+fi
 rm -rf "$V"; mkdir -p "$V"
 cp "$D/keep.blocks" "$V/journal.blocks"
 { echo "H $P"; cat "$D/g.lines"; } > "$V/vin"
@@ -15,6 +20,9 @@ cp "$D/keep.blocks" "$V/journal.blocks"
 end=$(( $(date +%s) + 1800 ))
 while ! grep -q "^node: caught up to " "$V/out" && kill -0 $p 2> /dev/null && [ "$(date +%s)" -lt $end ]; do sleep 0.5; done
 grep -aE "^node: (from the block store|caught up|block store replay stopped)" "$V/out" | head -5
+if ! grep -q "^node: caught up to " "$V/out" || ! kill -0 $p 2> /dev/null; then
+  kill -9 $p 2> /dev/null; echo "REPLAY ERROR: REF did not catch up (see $V/err)"; exit 1
+fi
 grep -aE "^F [0-9]+ [0-9a-f]{64} " "$D/validator-0/tempo-node.log" | sed -nE "s/^F [0-9]+ ([0-9a-f]{64}) (.* )?n=([0-9]+)( .*)?$/\3 \1/p" | sort -n -u > "$V/fin"
 ok=0; bad=0; first=""; last=""
 while read -r n d; do

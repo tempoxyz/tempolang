@@ -947,8 +947,17 @@ fn xe_src_gone(r: u64) -> u64 {
                 // admission's own record: with TL_XE_GOSSIP=1 a peer's
                 // finalized block may hold its transaction (xe_src_adm.tl
                 // xsa_gossip)
-                if xsa_gos == XsaGos.On && mp_was_included(x + XR_HASH) == 1 {
+                if (xsa_gos == XsaGos.On || mh_xon == MhX.On) && mp_was_included(x + XR_HASH) == 1 {
                     return 1;
+                }
+                if mh_xgone(x + XR_HASH) == 1 {
+                    return 1;
+                }
+                // with every mempool-file line at every validator (xe_in.tl
+                // xin_mf_take) a peer's unfinalized block under the parent
+                // may hold it (node/pr_held.tl mh_xheld)
+                if mh_xheld(x + XR_HASH) == 1 {
+                    return 2;
                 }
                 return 0;
             }
@@ -964,6 +973,83 @@ fn xe_src_gone(r: u64) -> u64 {
         return 2;
     }
     return 0;
+}
+
+// The sweep's test (xe_src_sweep) for popped ref r: 1 when it is an
+// admission record a finalized block included (with xe_in.tl xin_mf_take
+// every validator pools every line, so most of a pool's records go in the
+// others' blocks), 2 when its valid_before is past (before now_s: no block
+// can include it), else 0.
+fn xe_src_fgone(r: u64, now_s: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 && mh_xon == MhX.On && xsa_mpos(r) == 0 {
+            let x = xe_src_rec(r);
+            if mp_was_included(x + XR_HASH) == 1 || mh_xgone(x + XR_HASH) == 1 {
+                return 1;
+            }
+            let vb = load64(x + XR_VB);
+            if vb != 0 && vb < now_s {
+                return 2;
+            }
+        }
+    }
+    return 0;
+}
+
+// After each finalization (xe_pipe.tl xe_fin_note) with xe_in.tl
+// xin_mf_take: the ready queue walked from its head, its refs a finalized
+// block included freed and the expired ones dropped, the others back at
+// the head in their order, until XSV_SWK refs in a row stayed (the
+// included ones are the oldest: a block takes its leader's oldest) or
+// XSV_SWN were walked. So a validator that leads one height in four does
+// not carry the others' three blocks of transactions to its next
+// selection (whose walk is XSV_N refs at most) or let them expire there.
+// The refs freed or dropped.
+const XSV_SWN = 131072;              // refs a sweep walks at most (XSV_N)
+const XSV_SWK = 4096;                // refs in a row kept that end it
+const XSV_SWB = 524288;              // XSV_SWN * 4
+var xsv_one: [u8; 8];
+var xsv_sw: [u8; XSV_SWB];           // the kept refs (u32), back to the head
+var xsv_n_sweep: u64;                // refs the sweeps freed
+var xsv_n_swx: u64;                  // and dropped as expired
+fn xe_src_sweep() -> u64 {
+    if XSV_ADM == 0 || mh_xon != MhX.On {
+        return 0;
+    }
+    let now_s = imp_now_ms() / 1000;
+    let n = 0;
+    let kept = 0;
+    let run = 0;
+    let c = 0;
+    while c < XSV_SWN && run < XSV_SWK fuel XSV_SWN {
+        c = c + 1;
+        if xe_src_pop(1, bufaddr(xsv_one)) == 0 {
+            break;
+        }
+        let r = xe_ld32(bufaddr(xsv_one));
+        let g = xe_src_fgone(r, now_s);
+        if g == 1 {
+            xe_src_fin(bufaddr(xsv_one), 1);
+            n = n + 1;
+            run = 0;
+        } else if g == 2 {
+            xe_src_drop(r);
+            xsv_n_swx = wadd(xsv_n_swx, 1);
+            n = n + 1;
+            run = 0;
+        } else {
+            xe_st32(mem_sl(bufaddr(xsv_sw), XSV_SWB, wmul(kept, 4), 4), r);
+            kept = kept + 1;
+            run = run + 1;
+        }
+    }
+    let k = kept;
+    while k > 0 fuel XSV_SWN {
+        k = k - 1;
+        xe_src_requeue(xe_ld32(mem_sl(bufaddr(xsv_sw), XSV_SWB, wmul(k, 4), 4)));
+    }
+    xsv_n_sweep = wadd(xsv_n_sweep, n);
+    return n;
 }
 
 // A dropped ref's mempool entry, when its slot still holds it, dropped

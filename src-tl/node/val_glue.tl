@@ -5461,14 +5461,20 @@ var vg_n_svp_took: u64;            // jobs' senders taken at the chunks
 
 // The pool's sender of the transaction with hash h under fork hf1 - 1 into
 // out (20 bytes): 1, else 0.
+// With xe's intake on the mempool file (node/pr_held.tl mh_xon) the
+// mempool is empty and the sender cache holds what the front workers
+// recovered (xe/xe_src_adm.tl xsa_sc), so a peer's block is not recovered
+// again.
 @span(h, 32, out, 20) fn vg_sv_pool(h: u64, hf1: u64, out: u64) -> u64 {
-    if mp_on == MpWatch.Off || mp_live == 0 {
+    if mp_on == MpWatch.Off || (mp_live == 0 && mh_xon != MhX.On) {
         return 0;
     }
-    let s = mp_find(h);
-    if s < MP_N && mp_st[s] == MpState.Ok && pr_hf[s] == hf1 && pr_hs[s] == 1 {
-        mem_copy(out, pr_from_at(s), 20);
-        return 1;
+    if mp_live > 0 {
+        let s = mp_find(h);
+        if s < MP_N && mp_st[s] == MpState.Ok && pr_hf[s] == hf1 && pr_hs[s] == 1 {
+            mem_copy(out, pr_from_at(s), 20);
+            return 1;
+        }
     }
     let e = sc_get(h);
     if e != 0 {
@@ -7301,8 +7307,12 @@ var vg_cpar: [u8; 32];
 // by blocks not yet finalized: what a load keeps above zero.
 var vg_pace_k: [u8; 16] = "TL_PACE_NET=";
 var vg_pace_on: u64;               // TL_PACE_NET, read at the start (vg_tr_init)
+// With xe's intake the pool is admission's (the consensus process's
+// mempool stays empty when the front workers take the mempool file, xe_in.tl
+// xin_mf_take): its ready refs count too (xe_pace_pool, 0 without xe), or
+// every height waited for the cadence (+30 ms a height on n4, Dec 11 2026).
 fn vg_pace_net(n: u64) -> u64 {
-    if vg_pace_on == 0 || n <= 1 || mp_live == 0 {
+    if vg_pace_on == 0 || n <= 1 || (mp_live == 0 && xe_pace_pool() == 0) {
         return 0;
     }
     return 1;
