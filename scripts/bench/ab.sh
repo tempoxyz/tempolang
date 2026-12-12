@@ -44,9 +44,16 @@ N=${N:-6}; REST=${REST:-15}
 # blocks), not the node; 4 s lifts the cap to 750k. TL_XE=4 (Dec 11 2026):
 # the leader orders and the sealer Z builds the receipts and their root
 # (docs/engine/xe_shard_exec.md section 6), +7.9% over TL_XE=3 at N=6; an
-# arm's own TL_XE=3 runs the old mode (docs/BENCH.md)
+# arm's own TL_XE=3 runs the old mode (docs/BENCH.md). BENCH_RPC_BATCH=16
+# (Dec 12 2026): bench send packs 16 calls a lane into one JSON-RPC batch
+# request (txgen's BENCH_RPC_BATCH, TXGEN_REF in scripts/storage/stage100.sh),
+# which a front worker stages call by call through xe (src-tl/xe/xe_in.tl
+# xin_fw_tryb): the front's core time per transaction 24.0 -> 12.9 us and
+# +2.6% tps at N=6 (then at the offered 420k); an arm's own BENCH_RPC_BATCH=1
+# sends one call a request as before. An older bench ignores both variables.
 STD=(DS=bloat1gf TPS=420000 DURATION=34 PHASES=cold COLD=1 CPUS=0-23 MEM_CAP=64G
   TXGEN_CPUS=48-95,144-191 TXGEN_PIPES=12 LOAD_ACCOUNTS=400 TXGEN_VALID_SECS=4
+  BENCH_RPC_BATCH=16 BENCH_MAX_CONCURRENT=400
   TL_XE=4 TL_XE_SRC=1 TL_FULL_R3=1 GATE_MIN=${GATE_MIN:-3700} VERIFY=0)
 NODE_CPUS=0-23
 die() { echo "ab.sh: $*" >&2; exit 1; }
