@@ -53,7 +53,8 @@ tps, eq_block_ms, p50, p90, gate MHz, valid, run MHz), `sum.txt`, `host.txt`
 
 `DS=bloat1gf TPS=520000 DURATION=27 CPUS=0-23 TXGEN_CPUS=48-95,144-191
 TXGEN_PIPES=12 LOAD_ACCOUNTS=400 TXGEN_VALID_SECS=4 TL_XE=4 TL_XE_SRC=1
-TL_FULL_R3=1 MEM_CAP=64G GATE_MIN=3700 VERIFY=0`, on a tmpfs `$SD`.
+TL_FULL_R3=1 MEM_CAP=64G GATE_MIN=3200 VERIFY=0`, on a tmpfs `$SD`, every
+CPU's clock capped at 3.3 GHz by `host`.
 
 Each choice comes from a measurement on three boxes running the same
 bundle (main 86da0b1, Dec 10 2026); Dec 12 2026 the offered rate went to
@@ -67,14 +68,31 @@ whose run_mhz is over 3% under the median (`MHZ_DROP`: a 3207 MHz run at
 | Offered rate | At TPS=300000 the steady tps was txgen's own rate: 300.6k, 300.6k and 289.8k on the three boxes (offered 298.8k vs 288.6k). About 20% of blocks then took 200-270 ms, each starting with less than one block of transfers in the pool, so the block mean measured the generator. At 360k and 420k offered all three boxes gave 303-312k. | Offer 420k, above node capacity. |
 | txgen placement | txgen on CPUs 24-95,120-191 shares socket 0 with the node and drops the node's busy clock from ~3560 to ~2890 MHz (the 8-core gate still reads 3797). | txgen on socket 1 only. |
 | C6 | With C6 off, the idle cores sit in C1E and use up the turbo budget: the 8-core gate drops from 3797 to 3200 MHz. | Every idle state on. |
-| Clock gate | The 8488C's max is 3800 MHz, so the old 3900 gate never passes. | GATE_MIN=3700, plus run_mhz recorded. |
+| Clock gate | The 8488C's max is 3800 MHz, so the old 3900 gate never passes. | GATE_MIN 100 MHz under the cap (3200), plus run_mhz recorded. |
+| Clock cap | At turbo the node's busy clock follows its own load: 3394-3443 MHz over 10 runs, lower in the busier runs (tps vs run_mhz correlation -0.4 to -0.7), and the tps CV was 0.32-0.34% (N=10, main 164f959, Dec 12 2026). Capped at 3.3 GHz every run sat at 3203-3211 MHz and the CV was 0.155% (N=10, 406.9k, sd 0.6k). | `host` caps scaling_max_freq at 3300000 (`BENCH_MAX_KHZ=0` lifts it). Absolute tps is ~4% under turbo's; compare arms, not boxes. |
+| Offered rate (Dec 12 2026) | main 164f959 builds a full block in ~75 ms (~430k). At 420k offered the pool's ready queue drained to under one block every ~4 s and the proposer waited 140-270 ms for transactions (the P line's pace_ms): 1-3 stalls in every window, so txgen set part of the number (N=10: 421.8k, CV 0.17%, steady because txgen's rate is). At 480k the ready queue held ~90-110k all run and the stalls went away (one at most, in 3 of 10 runs). | Raised to 480k here, then to TPS=520000, DURATION=27 (440e753). steady.py counts stalls= and sum prints FEED-BOUND when an arm has any: then raise TPS. |
 | Storage | An EBS-backed datadir ran slower than tmpfs (Dec 10 2026, main 8c2aee7); the boxes have no local NVMe. | `host` and `ab` refuse a non-tmpfs $SD. |
 | Window | load_sum's whole-run tps includes ramp, drain and startup empty blocks; one figure reported as 121 ms was a p50 of such a window, against ~110.7 ms steady. | Time window, tps primary. |
 | Expiring window | tip20's preset signs with `valid_for_secs: 10`, and the expiring-nonce ring (3,000,000 hashes) then admits at most 300k tx/s (docs/ENGINE.md section 10): at 10 s about one block a second came back empty with ~32k ring refusals (invalid 17) while 157-189k transfers sat ready in the pool. N=3 A/B on one box, main 30dca0727 (Dec 10 2026): 10 s gave 304.7k tps (105.9 ms/block, 7-10 empty blocks a window), 4 s gave 344.4k (93.7 ms, every block full), +13.0%, 95% [+12.3%, +13.8%]. | TXGEN_VALID_SECS=4: a 750k cap. |
 | Mode | TL_XE=4 (the leader orders; its sealer Z builds the receipts and their root, the filer files the RPC store, the state and receipts roots are taken at the seal): ab.sh N=6 on one box, main e8bfb41 (Dec 11 2026): 375.1k with TL_XE=4 (sd 0.7k), 347.7k with TL_XE=3 (sd 1.2k); TL_XE=3 is -7.3%, 95% [-7.6%, -7.0%], every pair. | TL_XE=4 (the harness's default for an in-memory xe bundle too). |
-| Senders | 2 x pipes x accounts may not exceed the dump's 10,000 funded senders, and their funds last ~15.4M transfers. | 12 x 400 = 9,600 senders; 34 s at 420k. |
+| Senders | 2 x pipes x accounts may not exceed the dump's 10,000 funded senders, and their funds last ~15.4M transfers. | 12 x 400 = 9,600 senders; 27 s at 520k. |
 
-The noise figures below were measured at the 10 s window, so their
+Noise at this recipe (main 164f959, one box, Dec 12 2026): an N=8 A/A gave
+408.2k and 408.7k (CV 0.17% and 0.30%; 16 runs pooled, sd 1.0k, CV 0.24%),
+B - A +0.12%, 95% [-0.08%, +0.33%]: noise, every run stalls=0. The 420k
+turbo recipe it replaces gave a ±0.58% interval on its N=6 A/A (and 1-3
+feed stalls a run). So an N=8 pair resolves about 0.3%; quote a smaller
+win only with more rounds. Not yet solved: with BENCH_RPC_BATCH=16 (main
+8a12b478c, same box, same cap) N=10 gave 423.5k at CV 0.51% (run_mhz
+3233-3240, stalls=0 in every run), so the batched sender adds noise the
+clock cap does not remove; until that is found, run N>=10 for a 0.3% call. Sources checked and ruled out on that box:
+NUMA (the node's memory 99.97% on node 0), device interrupts (none on
+CPUs 0-23 past the timer), THP (madvise), the page cache (drop_caches and
+tmpfs before every run), txgen's own rate (393-415k offered over the run,
+no correlation with tps once the pool stays full) and the window's
+placement (WARM_S/DRAIN_S of 8-16/3-8 s gave no lower CV than 10/5).
+
+The older noise figures below were measured at the 10 s window, so their
 306.1k mean is the ring's cap, not the node's capacity; the node bundle at
 main 30dca0727 does ~344k at 4 s (N=3 sd 1.2k, CV 0.34%).
 
@@ -100,7 +118,13 @@ siblings 96-119 (irqbalance stopped). The node is pinned with taskset only
   while shedding load. At 4 s the window has no empty blocks; empty blocks
   in a window again mean a cap outside the node (the ring past 750k).
 - bloat1gf's funds cap DURATION at 34 s at 420k, 27 s at 520k: a ~12 s
-  window, ~155 blocks. A richer dataset (`BLOAT_BALANCE`) would allow longer runs.
+  window, ~155 blocks. A richer dataset (`BLOAT_BALANCE`) does not buy a longer one: with
+  `BLOAT_BALANCE=1099511627775` (`stage100.sh data`, 7 s) a 36 s run gave
+  the same CV (0.32% at turbo, 21 s window), and a 60 s run halted the
+  in-memory node at ~18.9M transfers (fatal 99 in x3_put_nonce_at: the
+  nonce store records ran out), so keep a run under ~18M transfers.
+- Each run leaves a ~3.5 GB store in `$SD/results`; `ab` deletes it after
+  the round (`KEEP_STORE=1` keeps it), since ~50 runs filled the 200G tmpfs.
 - Compare arms only within one run of `ab` on one box. Numbers from
   different boxes or days differ by up to ~1%.
 

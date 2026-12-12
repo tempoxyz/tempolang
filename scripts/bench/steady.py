@@ -18,10 +18,12 @@
 # restated, not hit by how many empty or partial blocks the window holds),
 # block_mean_ms (span / intervals, empty blocks
 # included), block_p50_ms, block_p90_ms, block_p99_ms, fill (mean
-# transactions of a non-empty block), empty (blocks with none in the window).
+# transactions of a non-empty block), empty (blocks with none in the window),
+# stalls (intervals over twice the median: proposals that waited for
+# transactions; sum flags an arm with any as FEED-BOUND).
 #
 # sum: RUNS.tsv lines "round arm tag tps eq_block_ms p50 p90 gate_mhz valid
-# [run_mhz]" (ab.sh writes them; eq_block_ms is recomputed from tps). For each arm: n, mean, sd, CV and the 95% interval of
+# [run_mhz [stalls]]" (ab.sh writes them; eq_block_ms is recomputed from tps). For each arm: n, mean, sd, CV and the 95% interval of
 # the mean (Student t) of tps and block_mean_ms, the median p50/p90, the
 # lowest gate; then, when there are two arms, B - A paired by round (mean,
 # 95% interval, % of A) and a verdict: win/loss only when the interval
@@ -60,9 +62,14 @@ def run(path, warm, drain):
     q = lambda p: iv[min(len(iv) - 1, int(len(iv) * p))]
     full = [b["txs"] for b in k if b["txs"] > 0]; fill = sum(full) / len(full)
     tps = n / span
-    print("blocks=%d span_s=%.2f tps=%.1f eq_block_ms=%.2f block_mean_ms=%.2f block_p50_ms=%d block_p90_ms=%d block_p99_ms=%d fill=%.0f empty=%d"
+    # stalls: intervals over twice the median. With a full pool none come
+    # (Dec 12 2026: 0 in 10 runs at TPS=480000); each one is a proposal that
+    # waited ~140-200 ms for transactions (the P line's pace_ms), so the
+    # generator, not the node, set part of the window
+    st = sum(1 for x in iv if x > 2 * q(.5))
+    print("blocks=%d span_s=%.2f tps=%.1f eq_block_ms=%.2f block_mean_ms=%.2f block_p50_ms=%d block_p90_ms=%d block_p99_ms=%d fill=%.0f empty=%d stalls=%d"
           % (len(k), span, tps, FULL * 1000 / tps, span * 1000 / len(iv), q(.5), q(.9), q(.99),
-             fill, sum(1 for b in k if b["txs"] == 0)))
+             fill, sum(1 for b in k if b["txs"] == 0), st))
     return 0
 
 def stats(v):
@@ -83,7 +90,8 @@ def summ(path):
         tps = float(f[3])
         r = dict(round=int(f[0]), arm=f[1], tag=f[2], tps=tps, ms=FULL * 1000 / tps if tps > 0 else float("nan"),
                  p50=float(f[5]), p90=float(f[6]), gate=f[7], valid=f[8],
-                 mhz=float(f[9]) if len(f) > 9 and f[9] not in ("", "-") else 0.0)
+                 mhz=float(f[9]) if len(f) > 9 and f[9] not in ("", "-") else 0.0,
+                 stalls=int(f[10]) if len(f) > 10 and f[10].isdigit() else 0)
         (rows if r["valid"] == "1" else bad).append(r)
     mz = [r["mhz"] for r in rows if r["mhz"] > 0]; slow = []
     if len(mz) >= 3:
@@ -104,6 +112,10 @@ def summ(path):
         print("%-10s     tps runs: %s  spread %.2f%%  run_mhz %s" % ("", " ".join("%.1fk" % (r["tps"] / 1000) for r in rs),
               100 * (max(r["tps"] for r in rs) - min(r["tps"] for r in rs)) / m if m else 0,
               "%.0f-%.0f" % (min(mz), max(mz)) if mz else "-"))
+        ns = [r["stalls"] for r in rs if r["stalls"] > 0]
+        if ns:
+            print("%-10s     FEED-BOUND: %d of %d runs had stalled blocks in the window (%d in all): the pool ran short of a"
+                  " block, so txgen set part of the tps; raise TPS (docs/BENCH.md)" % ("", len(ns), n, sum(ns)))
     if len(arms) >= 2:
         a, b = arms[0], arms[1]
         A = {r["round"]: r for r in rows if r["arm"] == a}; B = {r["round"]: r for r in rows if r["arm"] == b}

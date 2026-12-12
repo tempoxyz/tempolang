@@ -42,6 +42,8 @@ N=${N:-6}; REST=${REST:-15}
 # funds last 34 s at 420k, so 27 s at 520k (DURATION=27: a 12 s window
 # after steady.py's 10 s warm-up and 5 s drain). steady.py sum drops
 # slow-clock runs (run_mhz 3% under the median, MHZ_DROP).
+# steady.py counts stalls= (proposals that waited for transactions: 1-3
+# a window at 420k) and sum prints FEED-BOUND for an arm with any.
 # TXGEN_VALID_SECS=4: tip20's own 10 s expiring-nonce window caps expiring
 # traffic at the ring's 3,000,000 / 10 s = 300k tx/s (docs/ENGINE.md
 # section 10), so at 10 s the window measured the ring (304-307k, ~8 empty
@@ -55,10 +57,14 @@ N=${N:-6}; REST=${REST:-15}
 # xin_fw_tryb): the front's core time per transaction 24.0 -> 12.9 us and
 # +2.6% tps at N=6 (then at the offered 420k); an arm's own BENCH_RPC_BATCH=1
 # sends one call a request as before. An older bench ignores both variables.
+# GATE_MIN: 100 MHz under the clock's cap (3200 under host's 3.3 GHz, 3700
+# with BENCH_MAX_KHZ=0 on the 8488C's 3.8)
+_cap=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 2> /dev/null || echo 3800000)
+GATE_MIN=${GATE_MIN:-$((_cap / 1000 - 100))}
 STD=(DS=bloat1gf TPS=520000 DURATION=27 PHASES=cold COLD=1 CPUS=0-23 MEM_CAP=64G
   TXGEN_CPUS=48-95,144-191 TXGEN_PIPES=12 LOAD_ACCOUNTS=400 TXGEN_VALID_SECS=4
   BENCH_RPC_BATCH=16 BENCH_MAX_CONCURRENT=400
-  TL_XE=4 TL_XE_SRC=1 TL_FULL_R3=1 GATE_MIN=${GATE_MIN:-3700} VERIFY=0)
+  TL_XE=4 TL_XE_SRC=1 TL_FULL_R3=1 GATE_MIN=$GATE_MIN VERIFY=0)
 NODE_CPUS=0-23
 die() { echo "ab.sh: $*" >&2; exit 1; }
 
@@ -70,7 +76,7 @@ host_line() {
   nb=$(cat /proc/sys/kernel/numa_balancing 2> /dev/null)
   irqb=$(systemctl is-active irqbalance 2> /dev/null)
   fs=$(stat -f -c %T "$SD" 2> /dev/null)
-  mhz=$(cat /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq 2> /dev/null)
+  mhz=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 2> /dev/null)
   echo "host=$(hostname) cpu=\"$(lscpu | sed -n 's/^Model name: *//p' | head -1)\" kernel=$(uname -r) max_khz=$mhz governor=$gov cstates=\"$cs\" thp=$thp numa_balancing=$nb irqbalance=$irqb sd_fs=$fs no_turbo=$(cat /sys/devices/system/cpu/intel_pstate/no_turbo 2> /dev/null)"
 }
 
@@ -78,6 +84,14 @@ host_setup() {
   [ "$(id -u)" = 0 ] || die "host: run as root"
   [ "$(stat -f -c %T "$SD" 2> /dev/null)" = tmpfs ] || die "host: $SD is not tmpfs (an EBS-backed datadir is slower: docs/BENCH.md)"
   for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo performance > "$g"; done
+  # the clock pinned below turbo (BENCH_MAX_KHZ, 3300000; 0 lifts it): at
+  # turbo the node's clock is an effect of its load (3394-3443 MHz across
+  # runs, lower the busier the run) and the tps CV was 0.32-0.34%; capped at
+  # 3.3 GHz every run sat at 3204-3211 MHz (docs/BENCH.md)
+  local cap=${BENCH_MAX_KHZ:-3300000}
+  for f in /sys/devices/system/cpu/cpu*/cpufreq/scaling_max_freq; do
+    if [ "$cap" = 0 ]; then cat "${f%/*}/cpuinfo_max_freq" > "$f"; else echo "$cap" > "$f"; fi
+  done
   [ ! -w /sys/devices/system/cpu/intel_pstate/no_turbo ] || echo 0 > /sys/devices/system/cpu/intel_pstate/no_turbo
   # every idle state on, C6 included: with C6 off the idle cores sit in C1E
   # and eat the package's turbo budget (the 8-core gate on an 8488C drops
@@ -137,8 +151,11 @@ ab)
       st=$(python3 scripts/bench/steady.py run "$bl" 2> /dev/null)
       g() { echo "$st" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
       [ -n "$st" ] || valid=0
-      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$r" "$arm" "$tag" "$(g tps)" "$(g eq_block_ms)" "$(g block_p50_ms)" "$(g block_p90_ms)" "${gate:-0}" "${valid:-0}" "$mhz" >> "$O/runs.tsv"
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$r" "$arm" "$tag" "$(g tps)" "$(g eq_block_ms)" "$(g block_p50_ms)" "$(g block_p90_ms)" "${gate:-0}" "${valid:-0}" "$mhz" "$(g stalls)" >> "$O/runs.tsv"
       echo "ab.sh: round $r $arm: $st gate=${gate:-?} run_mhz=$mhz valid=${valid:-0}"
+      # the run's store (~3.5 GB on the tmpfs a run): 50-odd runs filled the
+      # 200G $SD on Dec 12 2026 and the rest of that ab came back empty
+      [ "${KEEP_STORE:-0}" = 1 ] || rm -f "$SD/results/$tag.store"
     done
   done
   if [ "${VERIFY_LAST:-0}" = 1 ]; then
@@ -146,7 +163,7 @@ ab)
     tag=ab-$RUNID-$arm-verify
     # shellcheck disable=SC2086
     env FORCE=1 "${STD[@]}" ${BENCH_ENV:-} "${w[@]:1}" VERIFY=1 bash scripts/engine/xe_box.sh run "$tag" "$bundle" > "$O/$arm-verify.log" 2>&1
-    GATE_MIN=${GATE_MIN:-3700} bash scripts/engine/xe_box.sh show "$tag" | tee "$O/verify.txt"
+    GATE_MIN=$GATE_MIN bash scripts/engine/xe_box.sh show "$tag" | tee "$O/verify.txt"
     # show's tps is load's whole-run number (first to last block with a
     # transaction: the ramp and the drain in it, ~330k beside a ~346k window
     # at 4 s); the verified headline is the rounds' own steady window over
