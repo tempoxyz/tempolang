@@ -726,9 +726,11 @@ fn d3e_dl_note(i: u64) -> u64 {
 // entries it took.
 // The per-entry cost of d3_r3_range, xc_block and xc_undo (each n times
 // this, plus its own loop: unbounded until linear budgets; xc_undo's rebuilds
-// of destroyed accounts read the store). Budget: today's static bound;
+// of destroyed accounts read the store). Budget: today's static bound
+// (r3_slot_at's publish of a pending SLOT batch, store/r3.tl r3_slot_wq,
+// counted on each of r3_delacct's records though no batch is open here);
 // target ~150 a slot entry (est.: two key-table loads and one r3 record).
-@insns(3854)
+@insns(6854)
 fn d3e_r3_one(p: R3Prod, i: u64, end: u64, old: u64) -> u64 {
     let kid = xw_kid(i);
     let k = xw_kind(i);
