@@ -2609,6 +2609,8 @@ fn ovl_home_lazy() -> u64 { return ovl_home(); }
 // node/state_full.tl's walk ahead of the seal: none here (ovl_seal walks).
 @total fn ovl_seal_pre() -> u64 { return 0; }
 @total fn ovl_seal_drop() -> u64 { return 0; }
+@total @span(old32, 32, new32, 32) fn ovl_rekey(old32: u64, new32: u64) -> u64 { return 0; }
+@total @span(d32, 32, old32, 32, new32, 32) fn ovl_fixval(d32: u64, old32: u64, new32: u64) -> u64 { return 0; }
 // 1 when its commit does not keep the tables' position (node/voter.tl vt_fin_kept).
 @total fn ovl_keeps() -> u64 { return 0; }
 @total fn ovl_max() -> u64 { return D3_OV; }

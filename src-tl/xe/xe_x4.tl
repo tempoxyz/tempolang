@@ -690,7 +690,7 @@ fn x4k_keys(h: u64) -> u64 {
 // history), the RPC's state reads are L's.
 const X4S_C = 3072;                // S's control words in x4k_m: 0 L's posts (sequence), 64 S's done, 128 S's pid word
 const X4S_Q = 3328;                // post q's slot at X4S_Q + 64 (q % 4): 0 kind (1 hot, 2 close), 8 block number, 16 h0, 24 h, 32 cells, 40 ring pointer, 48 fee flags (bit t: x3_fu[t])
-const X4S_RT = 3712;               // the last close's root (32 bytes)
+const X4S_RT = 3712;               // close q's root (32 bytes) at X4S_RT + 32 (q % 8): a close's root outlives the next close's (TL_XE_SP)
 const X4S_REFS = 1048576;          // the hot post's refs (u32), by position
 const X4S_DL = 1179648;            // its dirty cells (u64), X3_DLN at most
 var x4s_k: [u8; 16] = "TL_XE_S=";
@@ -712,6 +712,13 @@ var x4s_s_post: u64;               // S: us in root posts
 var x4s_s_take: u64;               // S: us waiting for r3's roots
 var x4s_s_nc: u64;                 // S: closes
 var x4s_why: u64;                  // bits: 1 the balances, 2 the account index mapped shared by x4k_pre; 4 S forked
+machine X4sSp {
+    Off, On = 1;
+    * -> On;
+}
+var x4s_sp: X4sSp;                 // L: On under TL_XE_SP (xe_pipe.tl xsp_*): L posts the next block while S works on the last
+var x4s_lhot: u64;                 // L: the last hot post
+var x4s_n_sync: u64;               // L: us waited in x4s_hot_sync
 
 // 1 when TL_XE_S=1 under TL_XE=4 (read at each call: the mappings it
 // shares are made before S's fork).
@@ -835,6 +842,9 @@ fn x4s_hot(h0: u64, h: u64) -> u64 {
     }
     let q = wadd(x4s_seq, 1);
     x4s_free(q);
+    if x4s_sp == X4sSp.On && x4s_lhot != 0 {
+        x4s_wait(x4s_lhot);          // TL_XE_SP: S done with the last hot post's refs and cells (one copy, below)
+    }
     let sh = x4k_m();
     let i = h0;
     while i < h fuel PR_MAXTX {
@@ -864,7 +874,21 @@ fn x4s_hot(h0: u64, h: u64) -> u64 {
     store64(x4s_slot(s, 40), x3_ptr1);
     store64(x4s_slot(s, 48), fu);
     x4s_seq = q;
+    x4s_lhot = q;
     x4s_pub(q);
+    return 0;
+}
+
+// L (TL_XE_SP): S done with the last hot post, before the next block's
+// execution writes what S reads for it (xe's arenas, the per-position
+// scratch).
+fn x4s_hot_sync() -> u64 {
+    if x4s_lhot == 0 {
+        return 0;
+    }
+    let t0 = imp_now_us();
+    x4s_wait(x4s_lhot);
+    x4s_n_sync = wadd(x4s_n_sync, wsub(imp_now_us(), t0));
     return 0;
 }
 
@@ -884,7 +908,7 @@ fn x4s_post() -> u64 {
 @span(out, 32) fn x4s_take(t: u64, out: u64) -> u64 {
     let t0 = imp_now_us();
     x4s_wait(t);
-    mem_copy(out, mem_sl(x4k_m(), X4K_SHB, X4S_RT, 32), 32);
+    mem_copy(out, mem_sl(x4k_m(), X4K_SHB, X4S_RT + 32 * (t & 7), 32), 32);
     x4s_n_wus = wadd(x4s_n_wus, wsub(imp_now_us(), t0));
     return 0;
 }
@@ -954,7 +978,7 @@ fn x4s_post() -> u64 {
                 let tp = imp_now_us();
                 let tk = state_root_post();
                 let tt = imp_now_us();
-                state_root_take(tk, mem_sl(sh, X4K_SHB, X4S_RT, 32));
+                state_root_take(tk, mem_sl(sh, X4K_SHB, X4S_RT + 32 * (p & 7), 32));
                 let tc = imp_now_us();
                 st_commit_one();
                 x4s_s_cmt = wadd(x4s_s_cmt, wsub(imp_now_us(), tc));
