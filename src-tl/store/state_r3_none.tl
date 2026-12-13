@@ -139,3 +139,11 @@ fn sr3_fy_wait(max_ns: u64) -> u64 {
 @total fn sr3_start_idle() -> u64 {
     return 0;
 }
+
+// No engine: nothing to detach or repin (xe/xe_x4.tl x4s_*).
+@total fn sr3_detach() -> u64 {
+    return 0;
+}
+@total fn sr3_repin() -> u64 {
+    return 0;
+}

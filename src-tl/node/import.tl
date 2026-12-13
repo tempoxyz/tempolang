@@ -7867,7 +7867,9 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         // hash it while this thread posts the receipts and the seal writes
         // the block; the seal takes it (imp_b_rtk)
         imp_b_rtk = 0;
-        if imp_b_rdefer == ImpRoot.Deferred {
+        if x4s_on() == 1 {
+            imp_b_rtk = x4s_post();     // TL_XE_S: the state process roots the block (xe/xe_x4.tl)
+        } else if imp_b_rdefer == ImpRoot.Deferred {
             imp_b_rtk = state_root_post();
         }
         // the receipts root: xe's ordered trie over the open trie's entries

@@ -258,7 +258,7 @@ var st_fixp: u64;
 // argument and result handling only: anonymous and memfd mappings shared
 // with forked rebuild workers, munmap, prctl(PR_SET_PDEATHSIG) and wait4
 // (retried on EINTR).
-world state_os { spawn: st_mapat, st_shm_over, st_shm_back, st_shmap, st_unmap, st_pdeath, st_wait, st_getpid, st_fork; }
+world state_os { spawn: st_mapat, st_shm_over, st_shm_back, st_shm_copy, st_shmap, st_unmap, st_pdeath, st_wait, st_getpid, st_fork; }
 
 // n zeroed bytes (MAP_NORESERVE) at address a, else anywhere.
 @trusted("mmap(2) of n read-write private anonymous MAP_NORESERVE bytes at a with MAP_FIXED_NOREPLACE (never over an existing mapping; one the kernel placed elsewhere is unmapped), else the mmap builtin, which halts when the mapping fails: maps at least n bytes") @span(return, n) fn st_mapat(a: u64, n: u64) -> u64 {
@@ -3294,10 +3294,27 @@ fn st_pa_share() -> u64 {
     return 0;
 }
 
+// xe's state process (xe/xe_x4.tl x4s_start, TL_XE_S with TL_PW): L,
+// once the child that owns the tables is forked, takes its own tables back:
+// the slab copy on write over the memfd (st_shm_back), a fresh journal and
+// dirty list (empty: startup, between blocks), and no shared state left.
+var st_pa_det: u64;             // 1: L detached (st_pa_shared 0)
+fn st_pa_detach() -> u64 {
+    if st_pa != StPa.On || st_pa_det == 1 || st_jn != 0 || st_dsn != 0 {
+        return 0;
+    }
+    let ls = wmul(wadd(st_sbytes, 4095) / 4096, 4096);
+    st_shm_back(st_sslab, ls, st_pa_fd);
+    st_j = mpt_block(ST_J_B, 1);
+    st_ds = mpt_block(ST_D_B, 1);
+    st_pa_det = 1;
+    return 1;
+}
+
 // 1 while the slab or the journal is shared (a fork that writes the state
 // must not run: node/propose.tl pr_fork).
 @total fn st_pa_shared() -> u64 {
-    if st_pa == StPa.Off {
+    if st_pa == StPa.Off || st_pa_det == 1 {
         return 0;
     }
     return 1;
@@ -3439,6 +3456,47 @@ fn st_pa_close(jn: u64, dsn: u64) -> u64 {
 }
 @total fn st_pa_sn() -> u64 {
     return st_sn;
+}
+
+// A memfd name for xe's state process (xe/xe_x4.tl x4s_start: st_shm_copy).
+var st_scp_nm: [u8; 16];
+@total fn st_scp_name() -> u64 {
+    store64(bufaddr(st_scp_nm), 0x735f6578);
+    return bufaddr(st_scp_nm);
+}
+
+// xe's state process (xe/xe_x4.tl x4s_start, TL_XE_S): a private mapping
+// [at, at + len) made shared in place, its bytes kept.
+@trusted("memfd_create(2) named by the 16 bytes at name, ftruncate(2) to len, mmap(2) MAP_SHARED of it at an address the kernel picks, the first used bytes of [at, at + len) copied there and munmap(2) of that copy, then mmap(2) MAP_SHARED | MAP_FIXED of the memfd over [at, at + len), a range the caller mapped read-write and len bytes long, close(2) and madvise(2) MADV_HUGEPAGE (a hint): the range stays mapped with the same first used bytes, 1; or, when a step before the last mmap fails, unchanged, 0") @span(name, 16) fn st_shm_copy(at: u64, len: Len, used: Len, name: u64) -> u64 {
+    if used > len {
+        return 0;
+    }
+    let fd = syscall6(319, name, 0, 0, 0, 0, 0);
+    if slt(fd, 1) == 1 {
+        return 0;
+    }
+    if syscall6(77, fd, len, 0, 0, 0, 0) != 0 {
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    let p = syscall6(9, 0, len, 3, 1, fd, 0);
+    if p > 18446744073709547520 {
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    let i = 0;
+    while i + 8 <= used fuel 17592186044416 {
+        store64(p + i, load64(at + i));
+        i = i + 8;
+    }
+    syscall6(11, p, len, 0, 0, 0, 0);
+    let q = syscall6(9, at, len, 3, 0x11, fd, 0);
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    if q != at {
+        return 0;
+    }
+    syscall6(28, at, len, 14, 0, 0, 0);
+    return 1;
 }
 
 // keccak(slot) into the slot records lo..hi of the slab.

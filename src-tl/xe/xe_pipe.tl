@@ -1827,6 +1827,15 @@ fn xpp_keep_cp(len: Len) -> u64 {
     return 1;
 }
 
+// The build's deferred state root into xpp_sr: the state process's under
+// TL_XE_S (xe_x4.tl x4s_take), else the state's.
+fn xpp_root_take(tk: u64) -> u64 {
+    if x4s_on() == 1 {
+        return x4s_take(tk, bufaddr(xpp_sr));
+    }
+    return state_root_take(tk, bufaddr(xpp_sr));
+}
+
 @budget(stage=xe_seal, us_tx=1.5, ratchet=20, field=P.seal_us, per=P.t)
 @run @after(pr_fee_own) @grant(decode) @span(parent, 32, out, 32) fn xe_seal_block(b: XeExecuted, parent: u64, ts_ms: Millis, view: View, out: u64) -> XeSealed {
     let t0 = imp_now_us();
@@ -1855,7 +1864,7 @@ fn xpp_keep_cp(len: Len) -> u64 {
     xpp_l_srw = 0;
     if tk != 0 && zs == 1 {
         let ts0 = imp_now_us();
-        state_root_take(tk, bufaddr(xpp_sr));
+        xpp_root_take(tk);
         xpp_l_srw = wsub(imp_now_us(), ts0);
         tk = 0;
     }
@@ -1902,7 +1911,7 @@ fn xpp_keep_cp(len: Len) -> u64 {
         }
         if tk != 0 {
             let ts1 = imp_now_us();
-            state_root_take(tk, bufaddr(xpp_sr));
+            xpp_root_take(tk);
             xpp_l_srw = wsub(imp_now_us(), ts1);
             tk = 0;
         }
@@ -1964,7 +1973,7 @@ fn xpp_keep_cp(len: Len) -> u64 {
         if tk != 0 {
             mem_copy(bufaddr(xpp_sr_ph), bufaddr(xpp_sr), 32);
             let ts0 = imp_now_us();
-            state_root_take(tk, bufaddr(xpp_sr));
+            xpp_root_take(tk);
             xpp_l_srw = wsub(imp_now_us(), ts0);
             if xpp_sr_put() != 0 {
                 vt_rewind();
