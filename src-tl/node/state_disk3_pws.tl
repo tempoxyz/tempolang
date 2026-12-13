@@ -145,7 +145,7 @@ machine D3qSel {
 var d3q_sel: D3qSel;                     // L: 1 when the live job's block is W's selection
 var d3q_why: u64;                     // L: the last failed selecting job's D3Q_WWHY (11: it read the parent's hash)
 var d3q_xb: [u8; 16384];              // W: the job's extra data
-var d3q_ls: [u64; 32768];             // L (shadow): its own selection at the post
+var d3q_ls: [u64; 65536];             // L (shadow): its own selection at the post
 var d3q_ln: u64;
 fn d3q_enabled() -> u64 {
     if d3q_on == D3qKnob.Unread {

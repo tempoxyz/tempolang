@@ -151,6 +151,11 @@ var xsn_miss: u64;
     return xsn_bal_read_k(a, 0, out);
 }
 
+// The slot record the next xsn_bal_read_k may take for balances[a] (a
+// handle the state's writes returned, xe_idx.tl XA_HB; the store checks it),
+// 0 none; each read takes it and clears it.
+var xsn_bal_h: u64;
+
 // xsn_bal_read with balances[a]'s slot at bk (32 bytes, xe_idx.tl's
 // XA_BKEY for a), or hashed here when bk is 0.
 @span(a, 20, out, 16) fn xsn_bal_read_k(a: u64, bk: u64, out: u64) -> u64 {
@@ -191,9 +196,17 @@ var xsn_miss: u64;
     // left applied, node/state_full.tl ovl_home_lazy) from the applied
     // overlay that wrote the slot, which a finalized sender's usually
     // did, rather than putting the whole head back (bk_state_home_s)
+    // (with the slot's record offered, xsn_bal_h: xe_in.tl xin_lread's
+    // handle, the store's walk of the overlays taken once)
     let hv = 0;
+    let h = xsn_bal_h;
+    xsn_bal_h = 0;
     if bk_home_due != 0 {
-        hv = bk_state_head_sload(bufaddr(xsn_path), sl, v);
+        if h != 0 {
+            hv = bk_state_head_sload_h(bufaddr(xsn_path), sl, h, v);
+        } else {
+            hv = bk_state_head_sload(bufaddr(xsn_path), sl, v);
+        }
     }
     if hv == 0 {
         if tp_if_sload(bufaddr(xsn_path), sl, v) != IfRes.Ok {

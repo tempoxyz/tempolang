@@ -1871,6 +1871,57 @@ fn st_sfree_one(e: u64, jep: u64) -> u64 {
 // Between blocks: the queued ranges of blocks up to lim freed (a range
 // the ring wrote over since is lost); how many records.
 const ST_FC_PF = 16;       // candidates ahead whose records are prefetched
+// ... and ST_FC_PF2 ahead (the record there by now): its home cell in the
+// slot table and its account's record (the free list's head), then
+// ST_FC_PF3 ahead (that cell's line there by now): the records of the run's
+// next cells, which st_sdel's shift rehashes. Each delete otherwise waits on
+// those misses one after another (sfr= ~32k a block at 450k tx/s: ~3.4 ms of
+// the leader's thread in st_sdel, between the build and the proposal).
+const ST_FC_PF2 = 8;
+const ST_FC_PF3 = 4;
+var st_fc_hv: [u64; 16];       // candidate k's home cell (hv & mask, + 1; 0 none) at k & 15
+fn st_fc_pf2(cs: u64, k: u64) -> u64 {
+    let e = load64(st_fc_at(wadd(cs, k)));
+    st_fc_hv[k & 15] = 0;
+    if e == 0 {
+        return 0;
+    }
+    let s = st_sr(e);
+    let a = load64(s + ST_S_ACCT);
+    if a == 0 || st_stab == 0 || st_scap == 0 {
+        return 0;
+    }
+    let h = st_shv(a, s + ST_S_RAW) & wsub(st_scap, 1);
+    st_fc_hv[k & 15] = wadd(h, 1);
+    prefetch(wadd(st_stab, wmul(8, h)));
+    prefetch(st_ar(a) + ST_A_FREE);
+    return 0;
+}
+fn st_fc_pf3(k: u64) -> u64 {
+    let h1 = st_fc_hv[k & 15];
+    if h1 == 0 || st_stab == 0 || st_scap == 0 {
+        return 0;
+    }
+    return st_fc_pf3t(st_stab, st_scap, wsub(h1, 1));
+}
+@span(tab, cap * 8) fn st_fc_pf3t(tab: u64, cap: u64, h: u64) -> u64 {
+    let m = wsub(cap, 1);
+    let i = h & m;
+    let j = 0;
+    while j < 4 fuel 4 {
+        if i >= cap {
+            return 0;
+        }
+        let c = load64(tab + 8 * i);
+        if c == 0 {
+            return 0;
+        }
+        prefetch(st_sr(c) + ST_S_ACCT);
+        i = wadd(i, 1) & m;
+        j = j + 1;
+    }
+    return 0;
+}
 fn st_fc_run(lim: u64) -> u64 {
     if st_in_block != StBlock.Between || st_trk == StTrack.On || st_fetch != 0 || st_nojr == 1 || st_fc == 0 || st_stab == 0 {
         return 0;
@@ -1895,6 +1946,12 @@ fn st_fc_run(lim: u64) -> u64 {
                     let pe = st_sr(load64(st_fc_at(wadd(cs, k + ST_FC_PF))));
                     prefetch(pe + ST_S_ACCT);
                     prefetch(pe + ST_S_DIRTY);
+                }
+                if k + ST_FC_PF2 < n {
+                    st_fc_pf2(cs, k + ST_FC_PF2);
+                }
+                if k + ST_FC_PF3 < n {
+                    st_fc_pf3(k + ST_FC_PF3);
                 }
                 let p = st_fc_at(wadd(cs, k));
                 freed = wadd(freed, st_sfree_one(load64(p), load64(p + 8)));

@@ -3559,6 +3559,7 @@ fn main() -> u64 {
     while now < end && turns < 4294967296 fuel 4294967296 {
         turns = turns + 1;
         let u0 = sk_now_us();
+        let pv0 = sx_proposed[0];
         let got = np_poll(wait);
         let u1 = sk_now_us();
         now = u1 / 1000;
@@ -3759,6 +3760,12 @@ fn main() -> u64 {
         }
         vd_lu_add(19, wsub(sk_now_us(), ur));
         vd_lu_add(20, wsub(sk_now_us(), u0));
+        // our proposal went out this turn: the next poll does not wait, so
+        // node_idle's build of the block due on it (node/val_glue.tl
+        // TL_SLEAD vg_sl_build) starts now, not up to 5 ms later
+        if sx_proposed[0] != pv0 {
+            wait = 0;
+        }
         let busy = wsub(sk_now_ms(), t_poll);
         if busy > vd_busy_max {
             vd_busy_max = busy;

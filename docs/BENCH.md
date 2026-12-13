@@ -52,7 +52,7 @@ tps, eq_block_ms, p50, p90, gate MHz, valid, run MHz), `sum.txt`, `host.txt`
 ## The recipe, and why
 
 `DS=bloat1gf TPS=520000 DURATION=27 CPUS=0-23 TXGEN_CPUS=48-95,144-191
-TXGEN_PIPES=12 LOAD_ACCOUNTS=400 TXGEN_VALID_SECS=4 TL_XE=4 TL_XE_SRC=1
+TXGEN_PIPES=16 LOAD_ACCOUNTS=300 TXGEN_VALID_SECS=4 TL_XE=4 TL_XE_SRC=1
 TL_FULL_R3=1 MEM_CAP=64G GATE_MIN=3200 VERIFY=0`, on a tmpfs `$SD`, every
 CPU's clock capped at 3.3 GHz by `host`.
 
@@ -71,6 +71,7 @@ whose run_mhz is over 3% under the median (`MHZ_DROP`: a 3207 MHz run at
 | Clock gate | The 8488C's max is 3800 MHz, so the old 3900 gate never passes. | GATE_MIN 100 MHz under the cap (3200), plus run_mhz recorded. |
 | Clock cap | At turbo the node's busy clock follows its own load: 3394-3443 MHz over 10 runs, lower in the busier runs (tps vs run_mhz correlation -0.4 to -0.7), and the tps CV was 0.32-0.34% (N=10, main 164f959, Dec 12 2026). Capped at 3.3 GHz every run sat at 3203-3211 MHz and the CV was 0.155% (N=10, 406.9k, sd 0.6k). | `host` caps scaling_max_freq at 3300000 (`BENCH_MAX_KHZ=0` lifts it). Absolute tps is ~4% under turbo's; compare arms, not boxes. |
 | Offered rate (Dec 12 2026) | main 164f959 builds a full block in ~75 ms (~430k). At 420k offered the pool's ready queue drained to under one block every ~4 s and the proposer waited 140-270 ms for transactions (the P line's pace_ms): 1-3 stalls in every window, so txgen set part of the number (N=10: 421.8k, CV 0.17%, steady because txgen's rate is). At 480k the ready queue held ~90-110k all run and the stalls went away (one at most, in 3 of 10 runs). | Raised to 480k here, then to TPS=520000, DURATION=27 (440e753). steady.py counts stalls= and sum prints FEED-BOUND when an arm has any: then raise TPS. |
+| txgen pipes (Dec 13 2026) | TPS=520000 with TXGEN_PIPES=12 LOAD_ACCOUNTS=400 offered only 418-446k (each pipe tops out near 34.5k/s, the run's jsonl offered_tps). Nodes at ~475k (main 79d6172) drained the backlog from warm-up and then ran dry: 1-3 stalls in every window, FEED-BOUND. Same box, one run each: 16 pipes x 300 accounts offered 516.8k with 0 stalls; 24 x 200 offered 486k. At 16 x 300, N=10 pairs (a4601a4 vs 79d6172) had 0 stalls in all 20 runs at 456-487k. | TXGEN_PIPES=16 LOAD_ACCOUNTS=300 (still 4,800 senders). Check offered_tps in the results jsonl when a node nears it. |
 | Storage | An EBS-backed datadir ran slower than tmpfs (Dec 10 2026, main 8c2aee7); the boxes have no local NVMe. | `host` and `ab` refuse a non-tmpfs $SD. |
 | Window | load_sum's whole-run tps includes ramp, drain and startup empty blocks; one figure reported as 121 ms was a p50 of such a window, against ~110.7 ms steady. | Time window, tps primary. |
 | Expiring window | tip20's preset signs with `valid_for_secs: 10`, and the expiring-nonce ring (3,000,000 hashes) then admits at most 300k tx/s (docs/ENGINE.md section 10): at 10 s about one block a second came back empty with ~32k ring refusals (invalid 17) while 157-189k transfers sat ready in the pool. N=3 A/B on one box, main 30dca0727 (Dec 10 2026): 10 s gave 304.7k tps (105.9 ms/block, 7-10 empty blocks a window), 4 s gave 344.4k (93.7 ms, every block full), +13.0%, 95% [+12.3%, +13.8%]. | TXGEN_VALID_SECS=4: a 750k cap. |

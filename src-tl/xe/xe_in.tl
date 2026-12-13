@@ -3915,8 +3915,48 @@ fn xin_lpick(r: u64) -> u64 {
 // balances key: xi's record of the account holds it (XA_BKEY) once the
 // kernel met it; else xsn_bal_fill hashes it.
 fn xin_lread(si: u64, r: u64) -> u64 {
-    xsn_bal_fill(si, xe_src_rec(r) + XR_SENDER, xin_lhd, 1, xi_bkey(si));
+    let bk = xi_bkey(si);
+    if bk != 0 {
+        xsn_bal_h = xin_lbh(si);
+    }
+    xsn_bal_fill(si, xe_src_rec(r) + XR_SENDER, xin_lhd, 1, bk);
+    xsn_bal_h = 0;
     return 0;
+}
+
+// pathUSD's token id in xi's records (xe_idx.tl xi_trec), found from the
+// table (read only: xi_tokid takes an id) once, or once a head while it
+// names none (xin_ptid XE_NTOK); 0 in xin_ptid_hd: not looked for yet.
+var xin_ptid: u64;
+var xin_ptid_hd: u64;
+fn xin_lptid() -> u64 {
+    if xin_ptid_hd != 0 && (xin_ptid < XE_NTOK || xin_ptid_hd == wadd(xin_lhd, 1)) {
+        return xin_ptid;
+    }
+    xin_ptid_hd = wadd(xin_lhd, 1);
+    let p = bufaddr(xsn_path);
+    let t = 0;
+    while t < XE_NTOK fuel XE_NTOK {
+        let r = xi_trec(t);
+        if load64(r + XT_USED) != 0 && load64(r + 12) == load64(p) && load64(r + 20) == load64(p + 8) && load32(r + 28) == load32(p + 16) {
+            xin_ptid = t;
+            return t;
+        }
+        t = t + 1;
+    }
+    xin_ptid = XE_NTOK;
+    return XE_NTOK;
+}
+
+// Sender si's pathUSD balances slot record as xe's kernel last wrote it
+// (xi's record XA_HB: a handle the store checks), 0 none. Only with xi_ax
+// (si is xi's index: xi_bkey(si) != 0).
+fn xin_lbh(si: u64) -> u64 {
+    let t = xin_lptid();
+    if t >= XE_NTOK || si >= XI_MAX {
+        return 0;
+    }
+    return load64(xi_rec(si) + XA_HB + 8 * t);
 }
 
 // Hints ahead of xin_lread(si, r), whose reads were DRAM misses: stage 0
@@ -3939,10 +3979,24 @@ fn xin_lpf(si: u64, r: u64, stage: u64) -> u64 {
         return bk_state_sprefetch(a, a, 2);
     }
     if stage == 1 {
+        if xi_bkey(si) != 0 && xin_ptid_hd != 0 && xin_ptid < XE_NTOK {
+            prefetch(xi_rec(si) + XA_HB + 8 * xin_ptid);
+        }
         return bk_state_sprefetch(a, a, 3);
     }
     if xi_bkey(si) == 0 {
         return 0;
+    }
+    // with the slot's record at hand (xin_lbh): the record, the capture
+    // set cells and the overlay record xin_lread's read takes
+    // (node/state_full.tl bk_state_head_spf), not the slot's lookup
+    let h = xin_lbh(si);
+    if h != 0 {
+        if stage == 2 {
+            bk_state_head_spf(h, 0);
+            return bk_state_head_spf(h, 1);
+        }
+        return bk_state_head_spf(h, 2);
     }
     // the slot is pathUSD's (xe_seam_node.tl xsn_bal_read_k reads
     // balances[a] of xsn_path), so its cell is found under pathUSD's

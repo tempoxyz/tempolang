@@ -62,7 +62,7 @@ use std::mem;
 @deterministic;
 
 const X4_HALT = 91;
-const X4_SHB = 524288;             // Z's control region: the control page, then the block's refs
+const X4_SHB = 1048576;             // Z's control region: the control page, then the block's refs
 const X4_C_REQ = 0;                // L: the request's sequence number (the futex word Z sleeps on)
 const X4_C_DONE = 64;              // Z: the last sequence number it answered (the futex word L sleeps on)
 const X4_C_OP = 128;               // L: X4_OP_* bits
@@ -110,7 +110,7 @@ const X4_LOGM = 507;               // transferWithMemo's: 0xf9 0x01 0xf8, 157 + 
 // ommers' and withdrawals' empty lists; L writes the block's list header,
 // the header and the list's header in front of them (x4_rs_block)
 const X4_BODY = 131072;            // where the items start: room for the block's header before them
-const X4_BB = 8519680;             // X4_BODY + XPP_CAP
+const X4_BB = 16908288;             // X4_BODY + XPP_CAP
 const X4_SHT = 11141120;           // the shared region: Z's control region (X4_SHB), the block buffer (X4_BB), then the key workers' region (X4K_SHB at X4_KOFF)
 const X4_KOFF = 9043968;           // the key workers' region in it (X4_SHB + X4_BB)
 
@@ -178,9 +178,9 @@ const X4_Z2_N = 128;               // Z: the values
 const X4_Z2_ERR = 136;             // Z2: 0, else it did nothing usable
 const X4_Z2_MID = 144;             // Z2: the first node it encoded
 const X4_Z2_TAB = 4096;            // Z: value k's offset in x4_vb at + 16 k, its length at + 16 k + 8 (PR_MAXTX)
-const X4_Z2_REF = 528384;          // Z2: the references, at xsl_ref's offsets (XSL_REB bytes)
-const X4_Z2B = 19402752;           // X4_Z2_REF + XSL_REB
-const X4_VBT = 120066048;          // X4_VB + X4_Z2B: x4_vb's mapping
+const X4_Z2_REF = 1052672;          // Z2: the references, at xsl_ref's offsets (XSL_REB bytes)
+const X4_Z2B = 19927040;           // X4_Z2_REF + XSL_REB
+const X4_VBT = 120590336;          // X4_VB + X4_Z2B: x4_vb's mapping
 const X4_Z2MIN = 1024;             // fewer receipts: Z roots them alone
 var x4_z2want: u64;                // 1: x4_zmain forks Z2 (read in x4_init, so Z inherits it)
 machine X4Z2 {
@@ -196,8 +196,8 @@ var x4_z2out: [u8; 32];            // Z2: xsl_hlev's root slot (never the root: 
 var x4_zblk: u64;                  // the block whose hot receipts it built
 var x4_zh: u64;
 var x4_zoff: u64;                  // the value bytes used
-var x4_zvo: [u64; 32768];          // hot receipt k's value: its offset in the buffer (PR_MAXTX)
-var x4_zvl: [u64; 32768];          // and length
+var x4_zvo: [u64; 65536];          // hot receipt k's value: its offset in the buffer (PR_MAXTX)
+var x4_zvl: [u64; 65536];          // and length
 var x4_zhbl: [u8; 256];            // the hot receipts' bloom
 var x4_tad: [u8; 128];             // the token columns' addresses its bits are for (32 a column)
 var x4_tbits: [u64; 4];            // token column c's bits as a log address
