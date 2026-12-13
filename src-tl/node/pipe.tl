@@ -156,7 +156,7 @@ var pp_pd: [u8; 64];               // parent digest (real)
 var pp_nm: [u64; 2];               // number
 var pp_tm: [u64; 2];               // header timestamp (ms)
 var pp_ns: [u64; 2];               // transactions
-var pp_sl: [u64; 65536];           // their mempool slots (PR_MAXTX each)
+var pp_sl: [u64; 131072];          // their mempool slots (PR_MAXTX each)
 var pp_tx: [u8; 64];               // transactions root
 var pp_rc: [u8; 64];               // receipts root
 var pp_bm: [u8; 512];              // logs bloom
@@ -221,7 +221,7 @@ var pp_c_dfr: u64;
 var pp_c_psl: u64;
 var pp_c_call: u64;
 var pp_n_hx: u64;                  // sealed blocks whose transaction hashes were kept for their finalization (pp_hx)
-var pp_hxh: [u8; 2097152];         // two sealed blocks' transaction hashes (PR_MAXTX each; pp_hx)
+var pp_hxh: [u8; 4194304];         // two sealed blocks' transaction hashes (PR_MAXTX each; pp_hx)
 var pp_hxd: [u8; 64];              // their digests
 var pp_hxnum: [u64; 2];            // their numbers
 var pp_hxn: [u64; 2];              // their transactions + 1 (0: none kept)

@@ -3123,9 +3123,9 @@ var vg_m_pool: [u8; 64] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/
 // another block count from then), the stream's transactions and parts (an
 // empty block's one part is its final part: p0_us ~ fin_us).
 const VG_BP_SCAP = 2097152;      // a part going out: a batch, one more large transaction, the env
-const VG_BP_RCAP = 9437184;      // the stream's transactions kept (TL_BP=1, 2): a block's 8 MiB and their lengths
+const VG_BP_RCAP = 18874368;     // the stream's transactions kept (TL_BP=1, 2): a block's 16 MiB and their lengths
 const VG_BP_ECAP = 65668;        // BP_ENV + BP_XMAX
-const VG_BP_RCAP2 = 18874368;    // VG_BP_RCAP per slot (BP_NS)
+const VG_BP_RCAP2 = 37748736;    // VG_BP_RCAP per slot (BP_NS)
 const VG_BP_ECAP2 = 131336;      // VG_BP_ECAP per slot (BP_NS)
 var vg_bp: u64;                  // the mode
 var vg_bp_pid: u64;              // the validator's process (parts leave only from it)
@@ -3899,7 +3899,7 @@ const VG_BP2_MAXTX = 65536;          // a block's transactions at most (node/imp
 const VG_BP2_HCAP = 2097152;         // VG_BP2_MAXTX hashes
 const VG_BP2_HCAP2 = 4194304;        // per slot (BP_NS)
 const VG_BP2_SCAP = 2621440;         // a part going out: BP2_FCAP of full entries, the ids, the block's bytes
-const VG_BP2_BCAP = 9568256;         // a rebuilt block: VG_BP_RCAP, BP_SKMAX and the list headers
+const VG_BP2_BCAP = 19005440;        // a rebuilt block: VG_BP_RCAP, BP_SKMAX and the list headers
 const VG_BP2_HELLO_MS = 1000;
 const VG_BP2_FRESH_MS = 3500;
 const VG_BP2_GRACE_MS = 10;          // a part's pending ids are looked up this long before they are fetched
