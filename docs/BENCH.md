@@ -136,6 +136,34 @@ balancing off, and moves device interrupts off CPUs 0-23 and their SMT
 siblings 96-119 (irqbalance stopped). The node is pinned with taskset only
 (no membind); its memory was all on node 0 in every run we checked.
 
+### Host drift
+
+`ab` checks the host before it starts and again before every run, and
+refuses to run (`host settings off`, `host settings drifted`) when
+anything `host` sets up is no longer so: shared memory's THP
+(`shmem_enabled` advise), THP madvise, NUMA balancing off, the performance
+governor, every CPU's `scaling_max_freq` at the cap, irqbalance stopped, and
+no process left from an earlier run. Run `host` again, then start a new
+`ab`: runs on either side of a drift do not compare.
+
+The leftover processes are what moved the numbers (Dec 13 2026, one box,
+lone runs of one bundle): killing `ab.sh` or `xe_box.sh` mid-run leaves the
+node (its ~74 processes, the leader busy at ~92% of a core on CPUs 0-23),
+its `bench send` and txgen processes and the run's samplers (psamp.py every
+10 ms, fwpd.py, turbostat) running. The next run's load then fails (its RPC
+port is taken, `something already answers on http://127.0.0.1:18545`) or
+shares the node's cores with them: 359-405k beside 452-462k on the same
+bundle and box earlier the same session. `host` kills them; `ab` refuses
+while any is there.
+
+`shmem_enabled` is not a source: the node's wrapper (`scripts/harness/tempo`,
+`TL_SHMEM_THP`, default advise) sets it to advise before every node starts,
+so every run's node has always had advise, which is why it reads advise
+after any run. Never measured the same: lone runs of main 79d6172
+alternated, never 461.5k, 458.9k, 458.1k and advise 461.8k, 460.1k, 461.4k.
+`host` sets advise too, so the checks before the first run see what the
+later ones do.
+
 ## Limits
 
 - Under overload the pool rejects the excess sends (~3.6M of 14M at 420k),

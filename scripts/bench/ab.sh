@@ -77,7 +77,42 @@ host_line() {
   irqb=$(systemctl is-active irqbalance 2> /dev/null)
   fs=$(stat -f -c %T "$SD" 2> /dev/null)
   mhz=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 2> /dev/null)
-  echo "host=$(hostname) cpu=\"$(lscpu | sed -n 's/^Model name: *//p' | head -1)\" kernel=$(uname -r) max_khz=$mhz governor=$gov cstates=\"$cs\" thp=$thp numa_balancing=$nb irqbalance=$irqb sd_fs=$fs no_turbo=$(cat /sys/devices/system/cpu/intel_pstate/no_turbo 2> /dev/null)"
+  echo "host=$(hostname) cpu=\"$(lscpu | sed -n 's/^Model name: *//p' | head -1)\" kernel=$(uname -r) max_khz=$mhz governor=$gov cstates=\"$cs\" thp=$thp shmem=$(sed 's/.*\[\(.*\)\].*/\1/' /sys/kernel/mm/transparent_hugepage/shmem_enabled 2> /dev/null) numa_balancing=$nb irqbalance=$irqb sd_fs=$fs no_turbo=$(cat /sys/devices/system/cpu/intel_pstate/no_turbo 2> /dev/null)"
+}
+
+# What every run needs of the host, each as found now: one line for each
+# thing that differs from what host sets up (empty when none). ab checks
+# before every run and refuses to run on any (docs/BENCH.md "Host drift").
+# First the processes an interrupted run leaves: killing ab.sh or xe_box.sh
+# mid-run leaves the node (its ~74 processes, the leader busy at ~92% of a
+# core on CPUs 0-23), its bench and txgen processes and the run's samplers
+# (psamp.py every 10 ms, fwpd.py, turbostat) running: the next run's load
+# then fails (its RPC port taken) or shares the node's cores with them
+# (lone runs at 359-405k beside 452-462k, Dec 13 2026). host kills them.
+host_stale() {
+  pgrep -f 'sx_validator|txgen-tempo|/bin/bench send|loadprof/psamp.py|loadprof/fwpd.py|turbostat --quiet' 2> /dev/null | grep -v "^$$$" | head -1
+}
+host_drift() {
+  local p; p=$(host_stale)
+  [ -z "$p" ] || echo "stale bench processes (pid $p: an interrupted run's node, bench or txgen)"
+  local cap=${BENCH_MAX_KHZ:-3300000} f v
+  v=$(sed 's/.*\[\(.*\)\].*/\1/' /sys/kernel/mm/transparent_hugepage/shmem_enabled 2> /dev/null)
+  [ "$v" = advise ] || echo "shmem_enabled=$v (want advise)"
+  v=$(sed 's/.*\[\(.*\)\].*/\1/' /sys/kernel/mm/transparent_hugepage/enabled 2> /dev/null)
+  [ "$v" = madvise ] || echo "thp=$v (want madvise)"
+  v=$(cat /proc/sys/kernel/numa_balancing 2> /dev/null)
+  [ "$v" = 0 ] || echo "numa_balancing=$v (want 0)"
+  v=$(sort -u /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor 2> /dev/null | tr '\n' ',')
+  [ "$v" = performance, ] || echo "governor=$v (want performance)"
+  for f in /sys/devices/system/cpu/cpu*/cpufreq/scaling_max_freq; do
+    if [ "$cap" = 0 ]; then
+      [ "$(cat "$f")" = "$(cat "${f%/*}/cpuinfo_max_freq")" ] || { echo "max_khz=$(cat "$f") on ${f%/cpufreq/*} (want cpuinfo_max_freq)"; break; }
+    else
+      [ "$(cat "$f")" = "$cap" ] || { echo "max_khz=$(cat "$f") on ${f%/cpufreq/*} (want $cap)"; break; }
+    fi
+  done
+  v=$(systemctl is-active irqbalance 2> /dev/null)
+  [ "$v" != active ] || echo "irqbalance=active (want stopped)"
 }
 
 host_setup() {
@@ -98,6 +133,15 @@ host_setup() {
   # from 3797 to 3200 MHz: docs/BENCH.md)
   for s in /sys/devices/system/cpu/cpu*/cpuidle/state*/disable; do echo 0 > "$s"; done
   echo madvise > /sys/kernel/mm/transparent_hugepage/enabled
+  # shared memory's THP at advise: the node's wrapper (scripts/harness/
+  # tempo, TL_SHMEM_THP) sets it before every node starts, so every run's
+  # node had it; set here too so the first run's checks see what the rest
+  # do (never measured the same: lone runs 458.1-461.5k never, 460.1-461.8k
+  # advise, N=3, Dec 13 2026)
+  echo advise > /sys/kernel/mm/transparent_hugepage/shmem_enabled
+  # an interrupted run's node, bench and txgen processes (host_stale)
+  pkill -f 'sx_validator|txgen-tempo|/bin/bench send|loadprof/psamp.py|loadprof/fwpd.py|turbostat --quiet' 2> /dev/null; sleep 2
+  pkill -9 -f 'sx_validator|txgen-tempo|/bin/bench send|loadprof/psamp.py|loadprof/fwpd.py|turbostat --quiet' 2> /dev/null; sleep 1
   echo 0 > /proc/sys/kernel/numa_balancing
   # device interrupts off the node's cores and their SMT siblings
   systemctl stop irqbalance 2> /dev/null || :
@@ -111,6 +155,7 @@ s = "%x" % m; s = s.zfill((len(s) + 7) // 8 * 8)
 print(",".join(s[i:i + 8] for i in range(0, len(s), 8)))')
   for f in /proc/irq/*/smp_affinity; do echo "$keep" > "$f" 2> /dev/null || :; done
   host_line
+  d=$(host_drift); [ -z "$d" ] || die "host: still off after setup: $(echo $d)"
 }
 
 case "${1:-}" in
@@ -125,6 +170,7 @@ ab)
   shift; [ $# -ge 1 ] || die "ab ARM=BUNDLE [VAR=v ...] ..."
   [ "$(id -u)" = 0 ] || die "ab: run as root (sudo -E): drop_caches, turbostat, xe_box run"
   [ "$(stat -f -c %T "$SD" 2> /dev/null)" = tmpfs ] || die "$SD is not tmpfs: run host first"
+  d=$(host_drift); [ -z "$d" ] || die "host settings off (run host again): $(echo $d)"
   RUNID=${RUNID:-$(date -u +%Y%m%d-%H%M%S)}; O=$SD/ab/$RUNID; mkdir -p "$O"
   { host_line; echo "N=$N REST=$REST STD=${STD[*]} BENCH_ENV=${BENCH_ENV:-} head=$(git rev-parse --short HEAD 2> /dev/null)"; } > "$O/host.txt"
   arms=("$@"); : > "$O/runs.tsv"
@@ -136,6 +182,9 @@ ab)
     for spec in "${ord[@]}"; do
       read -r -a w <<< "$spec"; arm=${w[0]%%=*}; bundle=${w[0]#*=}; extra=("${w[@]:1}")
       tag=ab-$RUNID-$arm-$r
+      # a setting that drifted mid-ab (another script, another lane's setup)
+      # stops the ab here: its later runs would not compare with the earlier
+      d=$(host_drift); [ -z "$d" ] || die "round $r $arm: host settings drifted (run host again, then a new ab): $(echo $d)"
       sync; echo 3 > /proc/sys/vm/drop_caches; sleep "$REST"
       tsf=$O/$arm-$r.turbostat
       turbostat --quiet --cpu "$NODE_CPUS" --show Busy%,Bzy_MHz --interval 2 > "$tsf" 2>&1 & tp=$!
