@@ -544,8 +544,8 @@ fn xk_coverage() -> u64 {
     }
     let y = 1;
     while y < 10 fuel 10 {
-        if xk_get(XK_N_WHY + y) == 0 {
-            return 10 + y;           // every reason for XeStat.Slow
+        if y != 2 && xk_get(XK_N_WHY + y) == 0 {
+            return 10 + y;           // every reason for XeStat.Slow (2, a self-transfer, the kernel runs)
         }
         y = y + 1;
     }

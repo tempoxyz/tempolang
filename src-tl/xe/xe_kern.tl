@@ -562,7 +562,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 //    1 an index or token column past the kernel's (XE_MAXA, XE_NTOK)
 //    2 the XR flags (not hot, sender recovered and admitted)
 //    3 the call's kind (not transfer or transferWithMemo)
-//    4 the sender is the recipient     5 a valid_after
+//    4 (unused: a self-transfer runs here)     5 a valid_after
 //    6 the fee spend: gas limit x max fee or x price past u64, or zero
 //    7 the fee token's config lacks XC_FEE (not USD, paused, bound in the
 //      registry, policy not 1, or not the coinbase's validator token)
@@ -651,9 +651,6 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
     }
     if kind != XR_K_TRANSFER && kind != XR_K_MEMO {
         return 3;
-    }
-    if s == t {
-        return 4;
     }
     return 5;
 }
@@ -770,7 +767,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
     let ftk = (a1 >> 16) & 65535;
     let xf = a1 >> 32;
     let kind = (xf >> XR_K_SHIFT) & 15;
-    if s >= XE_MAXA || t >= XE_MAXA || tok >= XE_NTOK || ftk >= XE_NTOK || (xf & XE_XF_MASK) != XE_XF_WANT || (kind != XR_K_TRANSFER && kind != XR_K_MEMO) || s == t || load64(r + XR_VA) != 0 {
+    if s >= XE_MAXA || t >= XE_MAXA || tok >= XE_NTOK || ftk >= XE_NTOK || (xf & XE_XF_MASK) != XE_XF_WANT || (kind != XR_K_TRANSFER && kind != XR_K_MEMO) || load64(r + XR_VA) != 0 {
         xe_slow(m, res, 1);         // xe_slow_rec says which
         return wo;
     }
@@ -906,6 +903,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
     let ntlo = 0;
     let nthi = 0;
     let callg = 0;
+    let rf = 0;                      // the call's refund (a self-transfer's restore)
     // the call's input gas and its success logs: transfer's, or
     // transferWithMemo's (XR_K_MEMO)
     let cin = 90;
@@ -940,6 +938,12 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
             }
             let tlo = load64(tb);
             let thi = load64(tb + 8);
+            if s == t {
+                // a self-transfer: balances[to] is balances[from], read
+                // after the call's debit of it
+                tlo = nflo;
+                thi = nfhi;
+            }
             ntlo = adc(tlo, amlo, 0);
             nthi = adc(thi, amhi, carry());
             let ovf = carry();
@@ -969,15 +973,31 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
             }
             // balances[from]: dirty when the fee debited it (orig != cur)
             let ocf = 1 - same;
-            callg = callg + xe_sst_gas(unch, ocf) + 2100 + xe_sst_gas(unch, 1) + clog;
+            if s == t {
+                // xe_ref.tl xr_call's self: balances[to] is the slot just
+                // written, warm (100) and dirty (its SSTORE 100); writing
+                // back the call's starting value restores the original when
+                // the fee did not debit the slot first: EIP-2200's 2,800
+                // refund (2,900 - 100)
+                callg = callg + xe_sst_gas(unch, ocf) + 200 + clog;
+                if unch == 0 && same == 0 {
+                    rf = 2800;
+                }
+            } else {
+                callg = callg + xe_sst_gas(unch, ocf) + 2100 + xe_sst_gas(unch, 1) + clog;
+            }
         }
     }
-    // gas: intrinsic + the call, no refund on these paths (no floor: above)
+    // gas: intrinsic + the call, less a self-transfer's refund (at most
+    // the call's gas, so no cap binds; no floor: above)
     if gl - intr < callg + XE_MARGIN {
         xe_slow(m, res, 19);               // could run out of gas: the generic path meters it
         return wo;
     }
     let used = intr + callg;
+    if rf < used {
+        used = used - rf;
+    }
     // ---- fee settlement (hd_ftf_pre then hd_ftf_post), net: the payer
     // pays actual = ceil(used * price / 1e12) <= coll; the fee manager's
     // balance and collected_fees[coinbase][fee token] gain it
@@ -1068,7 +1088,20 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
     if (parts & XP_FEE) != 0 {
         pw = 1;
     }
-    if st == XeStat.Ok && (parts & XP_XFER) != 0 {
+    if st == XeStat.Ok && (parts & XP_XFER) != 0 && s == t {
+        // a self-transfer moves nothing: its balance entries carry the
+        // final value (the fee's debit alone when the token is the fee token)
+        if same == 1 {
+            xe_ws_bal(w, wo, tok, t, plo, phi);
+            wo = wo + 32;
+            pw = 1;
+        } else {
+            xe_ws_bal(w, wo, tok, s, flo, fhi);
+            wo = wo + 32;
+            xe_ws_bal(w, wo, tok, t, flo, fhi);
+            wo = wo + 32;
+        }
+    } else if st == XeStat.Ok && (parts & XP_XFER) != 0 {
         if same == 1 {
             // the payer's final balance: less the fee and the amount
             plo = sbb(plo, amlo, 0);
