@@ -111,8 +111,8 @@ const X4_LOGM = 507;               // transferWithMemo's: 0xf9 0x01 0xf8, 157 + 
 // the header and the list's header in front of them (x4_rs_block)
 const X4_BODY = 131072;            // where the items start: room for the block's header before them
 const X4_BB = 16908288;             // X4_BODY + XPP_CAP
-const X4_SHT = 11141120;           // the shared region: Z's control region (X4_SHB), the block buffer (X4_BB), then the key workers' region (X4K_SHB at X4_KOFF)
-const X4_KOFF = 9043968;           // the key workers' region in it (X4_SHB + X4_BB)
+const X4_SHT = 20054016;           // the shared region: Z's control region (X4_SHB), the block buffer (X4_BB), then the key workers' region (X4K_SHB at X4_KOFF)
+const X4_KOFF = 17956864;          // the key workers' region in it (X4_SHB + X4_BB)
 
 var x4_sh: u64;                    // Z's control region (shared), mapped once before the fork
 var x4_vb: u64;                    // Z: its values (private)
