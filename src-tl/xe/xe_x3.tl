@@ -3596,6 +3596,13 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
         q = q + 1;
     }
     x3_keys(h);
+    // TL_XE_S: the hot segment to the state process now, its positions,
+    // keys and cells final (xe_x4.tl x4s_hot), not at the import's write
+    // (xe_hot_put): the child writes and streams to r3 while L finishes
+    if x4s_on() == 1 && x3_vm == 0 && x3s_on == X3sOn.Off && h > 0 {
+        x4s_hot(0, h);
+        x4s_early = 1;
+    }
     let t2 = imp_now_us();
     x3_l_t2 = t2;
     x3_l_hot = h;
@@ -4161,7 +4168,10 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
     let t0 = imp_now_us();
     x3_r3c = 0;
     if h > 0 && x4s_on() == 1 {
-        x4s_hot(0, h);                   // TL_XE_S: written by the state process (xe_x4.tl)
+        if x4s_early == 0 {
+            x4s_hot(0, h);               // TL_XE_S: written by the state process (xe_x4.tl)
+        }
+        x4s_early = 0;
         x3_dn = 0;
     } else if h > 0 {
         x3_put_bal();

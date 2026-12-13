@@ -409,9 +409,9 @@ fn x4_spawn(me: u64, w: u64) -> u64 {
 // then x3_prep's lanes (xe_rl.tl xrl_start, TL_XE=3 or 4), after Z's fork.
 @init fn x4_warm() -> u64 {
     x4_start();
+    x4s_start();
     x4k_start();
     xrl_start();
-    x4s_start();
     return 0;
 }
 
@@ -699,6 +699,7 @@ var x4s_pid: u64;
 var x4s_seq: u64;                  // L: the last post
 var x4s_n_wus: u64;                // L: us waited for S's roots
 var x4s_n_post: u64;
+var x4s_early: u64;                // L: 1 when x3_hot posted this block's hot segment already (xe_hot_put posts nothing)
 var x4s_s_app: u64;                // S: us applying hot segments
 var x4s_s_nh: u64;                 // S: positions applied
 var x4s_s_post: u64;               // S: us in root posts
@@ -747,11 +748,18 @@ fn x4s_start() -> u64 {
     store64(mem_sl(x4k_m(), X4K_SHB, X4S_C, 8), 0);
     store64(mem_sl(x4k_m(), X4K_SHB, X4S_C + 64, 8), 0);
     x4s_seq = 0;
+    // a core of its own (the fourth hot role: lib/layout.tl ly_hot), taken
+    // before the key workers and the lanes fork, so their pool leaves it
+    let cpu = ly_hot(3);
     let me = xo_getpid();
     flush();
     let pid = xo_fork();
     if pid == 0 {
-        ly_child();
+        if cpu < 1024 {
+            xo_pin(cpu);
+        } else {
+            ly_child();
+        }
         x4s_main(me);
         xo_exit(0);
         return 0;
