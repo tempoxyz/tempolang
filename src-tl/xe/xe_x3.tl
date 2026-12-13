@@ -154,8 +154,12 @@ const X3_FILL_SS = 200;            // us a candidate: cold fills up to this are 
 const X3_VRB = 8388608;            // PR_MAXTX * XR_SZ: the block's records
 const X3_VWB = 16777216;           // PR_MAXTX * XSV_RAWC: their raw bytes
 var x3_vm: u64;                    // 1: x3's records are a peer block's (xe_vfy_begin to xe_vfy_end)
-var x3_vrecs: [u8; X3_VRB];        // (static: no allocation on the block path; untouched pages cost nothing)
-var x3_vraws: [u8; X3_VWB];
+// A peer block's records and raw bytes: one MAP_SHARED mapping each, made
+// at startup (xe_x4.tl x4k_pre) so helpers forked later (xe_pw) read the
+// same bytes, else at their first use; no allocation on the block path,
+// untouched pages cost nothing.
+var x3_vrec_p: u64;
+var x3_vraw_p: u64;
 var x3_vskip: u64;                 // xe_hot_skip: the block's leading transactions xe_hot_put wrote (verifying)
 // TL_SVER's streamed verify (xe_x3v.tl xe_sv_*): a stream's chunks run
 // (On: xe_sv_begin to xe_sv_end or xe_sv_abort), and xe_hot_put then
@@ -656,12 +660,25 @@ fn x3_hk_r2_at(j0: u64, nc: u64) -> u64 {
     return mem_sl(x3_sbm(), X3_SB, o, 32);
 }
 
+// The two mappings, once (xe_glue.tl's startup mappings, before any fork).
+fn x3_vmap() -> u64 {
+    if x3_vrec_p == 0 {
+        x3_vrec_p = nd_mmap_shared(X3_VRB);
+    }
+    if x3_vraw_p == 0 {
+        x3_vraw_p = nd_mmap_shared(X3_VWB);
+    }
+    return 0;
+}
+
 @span(return, X3_VRB) fn x3_vrecm() -> u64 {
-    return bufaddr(x3_vrecs);
+    if x3_vrec_p == 0 { exit(99); }
+    return x3_vrec_p;
 }
 
 @span(return, X3_VWB) fn x3_vrawm() -> u64 {
-    return bufaddr(x3_vraws);
+    if x3_vraw_p == 0 { exit(99); }
+    return x3_vraw_p;
 }
 
 // Ref r's record: the pipeline's (xe_src.tl), or verifying a peer's block
@@ -879,7 +896,7 @@ fn x3_rk_next(n: u64) -> u64 {
 // a verify record (x3_vrecm), X3_MKT for a record outside both (it keeps
 // no mark).
 @span(x, XR_SZ) fn x3_mki(x: u64) -> u64 {
-    let vb = bufaddr(x3_vrecs);
+    let vb = x3_vrecm();
     if x >= vb {
         let ov = x - vb;
         let iv = ov / XR_SZ;

@@ -732,6 +732,7 @@ fn xpv_init() -> u64 {
     xi_okp(0);
     x3_accm();
     x4k_pre();                       // TL_X3_KW=1: x3_tsm's and x3_mka's mappings made shared first (xe_x4.tl)
+    x3_vmap();                       // a peer block's records and raw bytes, shared (xe_x3.tl)
     x3_tsm();
     x3_rmm();
     x3_rsm();
