@@ -91,7 +91,13 @@ fi
 # then the default on every validator (no TL_XE_MF): the lines that are not
 # of the hot shape go to the consensus thread's mempool through a pipe. 6
 # interleaved pairs against TL_XE_MF=1: 170.2k -> 170.8k (noise), lost 0.
-VAL_ENV=${VAL_ENV:-TL_XE=4 TL_XE_MULTI=1 TL_SVER=1 TL_RX3=1 TL_FULL_R3=1 TL_STAGES=1 TL_XE_SRC=1}
+# TL_X3_KW=2: the leader's hot-segment keys split with 2 key workers
+# (xe/xe_x4.tl x4k_*, docs/engine/xe_par_exec.md section 5). 6 interleaved
+# pairs on c7i.metal-48xl (Dec 13 2026, f126997c0, RATE 300000): 223.8k ->
+# 227.7k tx/s (+1.7%, kw2 ahead in all 6 pairs), lost 1.13M -> 0.94M of 9M,
+# block_mean 144.2 -> 141.2 ms, empty 0 -> 5 in one run; the TL_X3_KW=2
+# chain replayed OK.
+VAL_ENV=${VAL_ENV:-TL_XE=4 TL_XE_MULTI=1 TL_SVER=1 TL_RX3=1 TL_FULL_R3=1 TL_STAGES=1 TL_XE_SRC=1 TL_X3_KW=2}
 # r3 linked: store/state_r3.tl's knob names are in the ELF (state_r3_none.tl has none)
 case " $VAL_ENV " in *" TL_FULL_R3=1 "*)
   [ "${ROOT_INLINE:-0}" = 1 ] || grep -aq 'TL_FULL_R3_W=' "$VAL" || { echo "n4: refused: $VAL has no r3 (built without FULL_R3=1), so TL_FULL_R3=1 would root inline; rebuild with STATE_FILES=xe FULL_R3=1, or ROOT_INLINE=1 to measure inline roots on purpose" >&2; exit 2; } ;;
