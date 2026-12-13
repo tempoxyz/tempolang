@@ -8819,6 +8819,12 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
     if w >= R3_WMAX {
         return r3_halt(R3_HALT + 49);
     }
+    if r3_bpend[w] != 0 {
+        // the batched SLOT records ahead of it published first (r3_slot_wq)
+        let k = r3_bpend[w];
+        r3_bpend[w] = 0;
+        r3_publish(w, k);
+    }
     if wsub(r3_head[w], r3_ptail[w]) >= R3_RCAP - 2 {
         r3_slot_wait(w);
     }
@@ -8896,9 +8902,49 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
     return r3_slot_w(w, owner, slot, val);
 }
 
+// Batched publishes (store/state_r3.tl sr3_stream1, r3_batch_on to
+// r3_batch_off): each SLOT record is written past the published head and
+// worker w's head is stored (and its sleep flag read) once per R3_BQN
+// records, not once a record, so the producer stops trading the head's
+// line with the polling worker every record. Any other record into ring w
+// (r3_slot_at) publishes the batch ahead of it first, and r3_batch_off
+// publishes what is left, so every reader of r3_head after the batch sees
+// all of it and the rings' order is the writes' order.
+const R3_BQN = 32;
+var r3_bpend: [u64; 16];             // ring w's records written, not yet published
+enum R3Batch {
+    Off,
+    On,
+}
+var r3_bq: R3Batch;
+unitless r3_batch_on "returns 0: a mode switch";
+unitless r3_batch_off "returns 0: publishes the rings' pending records";
+fn r3_batch_on() -> u64 {
+    if r3_inline == 0 {
+        r3_bq = R3Batch.On;
+    }
+    return 0;
+}
+fn r3_batch_off() -> u64 {
+    r3_bq = R3Batch.Off;
+    let w = 0;
+    while w < R3_WMAX fuel 16 {
+        if r3_bpend[w] != 0 {
+            let k = r3_bpend[w];
+            r3_bpend[w] = 0;
+            r3_publish(w, k);
+        }
+        w = w + 1;
+    }
+    return 0;
+}
+
 // The SLOT record of a write into worker w's ring.
 @span(owner, 32, slot, 32, val, 32) fn r3_slot_w(w0: u64, owner: u64, slot: u64, val: u64) -> u64 {
     let w = w0 & 15;
+    if r3_bq == R3Batch.On {
+        return r3_slot_wq(w, owner, slot, val);
+    }
     let at = r3_slot_at(w);
     let sh = r3_sh();
     pf_w64(sh, R3_SHB, at, R3Rec.Slot);
@@ -8906,6 +8952,32 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
     std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 48, 32), slot);
     std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 80, 32), val);
     return r3_publish(w, 1);
+}
+
+// r3_slot_w under a batch: the record at the head plus the batch's
+// records, published with R3_BQN of them (or by r3_slot_at, r3_batch_off).
+@halts("unreviewed") @span(owner, 32, slot, 32, val, 32) fn r3_slot_wq(w0: u64, owner: u64, slot: u64, val: u64) -> u64 {
+    let w = w0 & 15;
+    let k = r3_bpend[w];
+    if wsub(wadd(r3_head[w], k), r3_ptail[w]) >= R3_RCAP - 2 {
+        r3_bpend[w] = 0;
+        r3_publish(w, k);
+        r3_slot_wait(w);
+        k = 0;
+    }
+    let at = R3_ROFF + R3_RB * w + ((wadd(r3_head[w], k) & (R3_RCAP - 1)) << 7);
+    let sh = r3_sh();
+    pf_w64(sh, R3_SHB, at, R3Rec.Slot);
+    std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 16, 32), owner);
+    std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 48, 32), slot);
+    std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 80, 32), val);
+    k = k + 1;
+    if k >= R3_BQN {
+        r3_bpend[w] = 0;
+        return r3_publish(w, k);
+    }
+    r3_bpend[w] = k;
+    return 0;
 }
 
 // The worker of a storage write under regions (w0 the fixed partition's),

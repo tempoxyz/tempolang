@@ -129,6 +129,12 @@ var sr3_k_st: [u8; 24] = "TL_FULL_R3_STATS=";
 var sr3_k_mx: [u8; 24] = "TL_FULL_R3_MAXMB=";
 var sr3_k_onl: [u8; 24] = "TL_FULL_R3_ONL=";
 var sr3_k_drop: [u8; 24] = "TL_FULL_R3_DROP=";
+var sr3_k_bq: [u8; 16] = "TL_R3_BATCH=";
+enum Sr3Bq {
+    Off,
+    On,
+}
+var sr3_bq: Sr3Bq;
 var sr3_k_fy: [u8; 16] = "TL_XE_FYIELD=";
 var sr3_m_drop: [u8; 40] = "state_full: r3 pool dropped KiB ";
 var sr3_m_cx: [u8; 16] = " copy KiB ";
@@ -333,6 +339,11 @@ var sr3_prepd: Sr3Prepd;
     // the provider's copy (xe/xe_r3p_mem.tl xpm_cx_build), so the pool is
     // freed while forked workers run: its region mapped once, here
     sr3_drop = sr3_getenv(bufaddr(sr3_k_drop), 16, 0) & 1;
+    // TL_R3_BATCH=1: sr3_stream1's SLOT records published in batches
+    // (store/r3.tl r3_batch_on)
+    if sr3_getenv(bufaddr(sr3_k_bq), 12, 0) == 1 {
+        sr3_bq = Sr3Bq.On;
+    }
     if sr3_nw == 0 {
         sr3_drop = 0;
     }
@@ -792,6 +803,9 @@ fn sr3_stream1(early: u64) -> u64 {
     if dn > 0 {
         let ds = st_ds_s();
         let q = r3_prod(Sr3Site.Slot);
+        if sr3_bq == Sr3Bq.On {
+            r3_batch_on();
+        }
         while i < dn fuel ST_D_CAP {
             let s = st_sr(load64(ds + 8 * i));
             let o = st_ar(load64(s + ST_S_ACCT));
@@ -809,6 +823,7 @@ fn sr3_stream1(early: u64) -> u64 {
             }
             i = i + 1;
         }
+        r3_batch_off();
     }
     if kept > ST_D_CAP {
         exit(83);
