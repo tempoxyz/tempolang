@@ -2124,6 +2124,7 @@ fn xin_mf_take() -> u64 {
     xin_mf_wfd = wfd + 1;
     mp_fd = rfd;
     mh_xon = MhX.On;                 // peers' unfinalized blocks' transactions held (node/pr_held.tl)
+    mp_xadm = MpXadm.On;             // finalized ones marked there, not in the mempool's included set
     return 1;
 }
 

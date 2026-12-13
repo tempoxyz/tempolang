@@ -1664,7 +1664,26 @@ fn mp_seen_list(n: u64) -> u64 {
     return m;
 }
 
+// On once xe's admission takes the node input's mempool file (xe_in.tl
+// xin_mf_take, with node/pr_held.tl's mh_xon): every finalized block's
+// transactions are marked by hash there (mh_xblock, mh_xfinal), which xe's
+// selection asks first, so with the pool empty a finalized block's hashes
+// skip the included set, as the seal already skips xe admission's own in
+// a leader's block (mp_seen_list): its siphash and probes were 3.4% of a
+// follower's consensus thread (perf n4 at 270k, Dec 13 2026).
+machine MpXadm {
+    Off, On;
+    Off -> On;
+    On -> On;
+}
+var mp_xadm: MpXadm;
+var mp_n_hxadm: u64;               // hashes that skipped the included set so
+
 @effect(final) fn mp_seen_n(n: u64) -> u64 {
+    if mp_xadm == MpXadm.On && mp_live == 0 && mp_tr == 0 {
+        mp_n_hxadm = wadd(mp_n_hxadm, n);
+        return 1;
+    }
     let m = mp_seen_list(n);
     if n > m {
         mp_n_hxskip = wadd(mp_n_hxskip, n - m);
@@ -1934,6 +1953,18 @@ fn sc_enabled() -> u64 {
 @span(h32, 8, return, SC_SZ) fn sc_slot(h32: u64) -> u64 {
     if sc_tab == 0 { rt_fatal(99); return 0; }
     return sc_tab + (mp_key(h32) & (SC_N - 1)) * SC_SZ;
+}
+
+// Hash h32's entry on its way (both its lines: SC_SZ straddles them), for a
+// caller that will sc_put or sc_get it soon; nothing with the cache off.
+@span(h32, 8) fn sc_pf(h32: u64) -> u64 {
+    if sc_on != ScOn.On || sc_tab == 0 {
+        return 0;
+    }
+    let e = sc_tab + (mp_key(h32) & (SC_N - 1)) * SC_SZ;
+    prefetch(e);
+    prefetch(e + SC_SZ - 1);
+    return 0;
 }
 
 // Keeps hash h32's sender (and, kc 1, its keychain access key id kid20 and

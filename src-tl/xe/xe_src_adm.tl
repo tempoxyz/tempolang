@@ -87,9 +87,10 @@ var xsa_vb: [u64; XSA_N];      // ref's valid_before (s), 0 none, or XSA_VDEAD
 var xsa_n_ixmiss: u64;         // refs queued with no free cell
 var xsa_n_dead: u64;           // refs marked dead
 
-// 1 when ref r is indexed (xe_src.tl xe_src_pf: its record not read).
+// 1 when ref r's sweep verdict is in the arrays: indexed, or marked dead
+// (xe_src.tl xe_src_pf: its record not read).
 @total fn xsa_ixed(r: u64) -> u64 {
-    if xsa_hk[r & XSA_NM] != 0 {
+    if xsa_hk[r & XSA_NM] != 0 || xsa_vb[r & XSA_NM] == XSA_VDEAD {
         return 1;
     }
     return 0;
@@ -158,6 +159,15 @@ fn xsa_ixdel(r: u64) -> u64 {
     if c >= XSA_IXN || xsa_ixr[c] != ri {
         return 0;
     }
+    return xsa_ixdrop(c);
+}
+
+// Cell c freed, the probe run after it shifted back so every key stays
+// within XSA_IXP of its home and no free cell splits a run.
+fn xsa_ixdrop(c: u64) -> u64 {
+    if c >= XSA_IXN {
+        return 0;
+    }
     // (a key XSA_IXP or more past the hole lies past its own home's
     // window start, the hole: none from there on moves; at most XSA_IXSH
     // cells looked at: past them a key may sit beyond a free cell, its
@@ -187,8 +197,11 @@ fn xsa_ixdel(r: u64) -> u64 {
 }
 
 // The finalized block of digest d32, its hashes still kept (mempool.tl
-// mp_hx): each one's queued ref marked dead (a no-op off mh_xon). The refs
-// marked.
+// mp_hx): each one's queued ref marked dead and taken out of the index
+// here, where its cell is in cache, not when it goes back (xsa_give's
+// xsa_ixdel, a miss each: 1.7% of the consensus thread, perf n4 at 270k,
+// Dec 13 2026); a no-op off mh_xon. Cells XSA_IXPF hashes ahead, then (half
+// as far) their refs' per-ref words, on their way. The refs marked.
 @span(d32, 32) fn xsa_fmark(d32: u64) -> u64 {
     if xin_src_on() == 0 || mh_xon != MhX.On {
         return 0;
@@ -206,6 +219,18 @@ fn xsa_ixdel(r: u64) -> u64 {
         if ka < n && ka < MP_HXN {
             let ha = mh_xkey(mp_hxp(ka)) & (XSA_IXN - 1);
             mh_pf(xsa_ixk, ha);        // node/pr_held.tl
+            mh_pf(xsa_ixr, ha);
+        }
+        let kb = wadd(k, XSA_IXPF / 2);
+        if kb < n && kb < MP_HXN {
+            let kk = mh_xkey(mp_hxp(kb));
+            let hb = kk & (XSA_IXN - 1);
+            if xsa_ixk[hb] == kk {
+                let rb = xsa_ixr[hb] & XSA_NM;
+                mh_pf(xsa_hk, rb);
+                mh_pf(xsa_vb, rb);
+                mh_pf(xsa_mp, rb);
+            }
         }
         let hk = mh_xkey(mp_hxp(k));
         let c = xsa_ixfind(hk);
@@ -213,6 +238,8 @@ fn xsa_ixdel(r: u64) -> u64 {
             let r = xsa_ixr[c] & XSA_NM;
             if xsa_hk[r] == hk && xsa_st[r] == XSA_READY && xsa_mp[r] == 0 && xsa_vb[r] != XSA_VDEAD {
                 xsa_vb[r] = XSA_VDEAD;
+                xsa_hk[r] = 0;
+                xsa_ixdrop(c);
                 m = m + 1;
             }
         }
@@ -390,7 +417,7 @@ fn xsa_back_all(sh: u64, k: u64, i0: u64) -> u64 {
 }
 
 // A popped ref back to admission: finalized (fin 1) or dropped (0).
-@insns(2205)
+@insns(2222)
 fn xsa_give(r: u64, fin: u64) -> u64 {
     if r >= XSA_N || xsa_st[r] != XSA_OUT {
         return 0;
@@ -468,20 +495,23 @@ fn xsa_pump1(sh: u64) -> u64 {
     let g = xsa_gos_on();
     let i = 0;
     while i < n && i < XSA_N fuel XSA_N {
-        // with the index on: records XSA_PPF refs ahead, then (half as
-        // far) their hashes' index homes on their way (xsa_ixput reads
-        // each: a miss apiece)
+        // with the index on: records XSA_PPF refs ahead (the lines of
+        // their valid_before, hash and sender), then (half as far) their
+        // hashes' index homes and sender-cache entries on their way
+        // (xsa_ixput and xsa_sc read each: a miss apiece)
         if mh_xon == MhX.On {
             let ia = wadd(i, XSA_PPF);
             if ia < n && ia < XSA_N {
                 let xa = xe_src_rec(xe_ld32(xq_at(c, f, ia, 4)) & XSA_NM);
                 prefetch(xa + XR_VB);
                 prefetch(xa + XR_HASH);
+                prefetch(xa + XR_SENDER);   // xsa_sc's copy (its line was the miss in sc_put)
             }
             let ib = wadd(i, XSA_PPF / 2);
             if ib < n && ib < XSA_N {
                 let xb = xe_src_rec(xe_ld32(xq_at(c, f, ib, 4)) & XSA_NM);
                 mh_pf(xsa_ixk, mh_xkey(xb + XR_HASH) & (XSA_IXN - 1));
+                sc_pf(xb + XR_HASH);    // xsa_sc's entry (a miss apiece, 2% of the thread)
             }
         }
         let r = xe_ld32(xq_at(c, f, i, 4)) & XSA_NM;
@@ -637,7 +667,7 @@ fn xsa_retry(r: u64) -> u64 {
     return xsa_push(r);
 }
 
-@insns(26 + 2266 * n)
+@insns(27 + 2400 * n)
 @span(refs, n * 4) fn xsa_fin(refs: u64, n: u64) -> u64 {
     let i = 0;
     let k = 0;

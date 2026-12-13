@@ -204,8 +204,8 @@ fn mh_held(s: u64) -> u64 {
 // height in four kept the others' transactions until they expired. Here
 // each verified block's transaction hashes (voter.tl vt_sv_held and
 // vt_vs_hints, as they are kept for its finalization) are marked by hash,
-// and marked final again when the block is finalized (mh_xfinal, before
-// xe_fin_note), in a table of MH_XN cells probed MH_XP from the hash's
+// and final once the block is finalized (mh_xfinal, before xe_fin_note:
+// by its height's entry, else each marked again), in a table of MH_XN cells probed MH_XP from the hash's
 // first 8 bytes (wrapping). xe's selection asks (xe_src.tl xe_src_gone) for an
 // admission record: final (mh_xgone): freed; else an unfinalized ancestor
 // of the parent's (mh_xheld, as mh_held for a pool slot): held, back to
@@ -228,16 +228,29 @@ machine MhX {
 }
 var mh_xon: MhX;
 var mh_xk: [u64; 2097152];         // the hash's first 8 bytes (0 free)
-var mh_xnum: [u64; 2097152];       // the block marked with
-var mh_xdk: [u64; 2097152];        // its digest key
-// Final: the cell's block is finalized.
-enum MhXf {
-    Open,
-    Final,
-}
-var mh_xfz: [MhXf; 2097152];
+// Each cell's mark as one 16-byte pair, one line (it was three tables, a
+// miss each): word 2c the block's number, | MH_XFZ when marked final one
+// by one (mh_xfinal's slow path), word 2c + 1 its digest key.
+const MH_XFZ = 9223372036854775808;   // 1 << 63
+const MH_XMM = 4194303;            // 2 * MH_XN - 1
+var mh_xm: [u64; 4194304];
+// Finalized blocks by height (mh_xfinal): a mark of block num, digest key
+// dk, is final when mh_fnum[num % MH_FR] == num and mh_fdk[..] == dk. A
+// block every hash of which mh_xblock marked (mh_bnum, mh_bdk, mh_bcnt by
+// height), none of those marks overwritten by another block's since
+// (mh_dirty[num % MH_FR] != num), finalizes by that one entry instead of
+// each of its ~32k hashes probed and marked again (1.7% of the consensus
+// thread, perf n4 at 270k, Dec 13 2026).
+const MH_FR = 256;                 // heights kept (a power of two)
+var mh_fnum: [u64; 256];
+var mh_fdk: [u64; 256];
+var mh_bnum: [u64; 256];
+var mh_bdk: [u64; 256];
+var mh_bcnt: [u64; 256];
+var mh_dirty: [u64; 256];
 var vt_n_mhx_mark: u64;            // hashes marked (verified blocks)
-var vt_n_mhx_fin: u64;             // and marked final
+var vt_n_mhx_fin: u64;             // and marked final one by one
+var vt_n_mhx_fast: u64;            // blocks finalized by their entry alone
 var vt_n_mhx_over: u64;            // marks that overwrote a live cell
 var vt_n_mhx_skip: u64;            // selection: admission records held
 
@@ -247,6 +260,30 @@ var vt_n_mhx_skip: u64;            // selection: admission records held
         k = 1;
     }
     return k;
+}
+
+// Cell c's block number and digest key.
+@total fn mh_xnum_at(c: u64) -> u64 {
+    return mh_xm[((c & (MH_XN - 1)) * 2) & MH_XMM] & (MH_XFZ - 1);
+}
+@total fn mh_xdk_at(c: u64) -> u64 {
+    return mh_xm[((c & (MH_XN - 1)) * 2 + 1) & MH_XMM];
+}
+
+// 1 when cell c's mark is of a finalized block.
+@total fn mh_xfin_at(c: u64) -> u64 {
+    let w = mh_xm[((c & (MH_XN - 1)) * 2) & MH_XMM];
+    if (w & MH_XFZ) != 0 {
+        return 1;
+    }
+    if w == 0 {
+        return 0;
+    }
+    let f = w & (MH_FR - 1);
+    if mh_fnum[f] == w && mh_fdk[f] == mh_xdk_at(c) {
+        return 1;
+    }
+    return 0;
 }
 
 // The cell holding hash key k, else MH_XN.
@@ -261,6 +298,22 @@ fn mh_xfind(k: u64) -> u64 {
         j = j + 1;
     }
     return MH_XN;
+}
+
+// Cell c (in use) free to take with the finalized tip at fin: a final mark
+// MH_XKEEP blocks old, or an unfinalized one at a height already finalized.
+fn mh_xreuse(c: u64, fin: u64) -> u64 {
+    let n = mh_xnum_at(c);
+    if mh_xfin_at(c) == 1 {
+        if wadd(n, MH_XKEEP) < fin {
+            return 1;
+        }
+        return 0;
+    }
+    if n <= fin {
+        return 1;
+    }
+    return 0;
 }
 
 // Hash h32 is a transaction of block num (digest key dk), finalized when
@@ -280,9 +333,7 @@ fn mh_xfind(k: u64) -> u64 {
         if at >= MH_XN {
             if mh_xk[c] == 0 {
                 at = c;
-            } else if mh_xfz[c] == MhXf.Final && wadd(mh_xnum[c], MH_XKEEP) < fin {
-                at = c;
-            } else if mh_xfz[c] == MhXf.Open && mh_xnum[c] <= fin {
+            } else if mh_xreuse(c, fin) == 1 {
                 at = c;
             }
         }
@@ -298,13 +349,14 @@ fn mh_xfind(k: u64) -> u64 {
         let q = 0;
         while q < MH_XP fuel MH_XP {
             let c = (i + q) & (MH_XN - 1);
-            if mh_xfz[c] == MhXf.Final {
-                if mh_xnum[c] < bf {
-                    bf = mh_xnum[c];
+            let cn = mh_xnum_at(c);
+            if mh_xfin_at(c) == 1 {
+                if cn < bf {
+                    bf = cn;
                     atf = c;
                 }
-            } else if mh_xnum[c] < ba {
-                ba = mh_xnum[c];
+            } else if cn < ba {
+                ba = cn;
                 at = c;
             }
             q = q + 1;
@@ -314,30 +366,36 @@ fn mh_xfind(k: u64) -> u64 {
         }
         vt_n_mhx_over = wadd(vt_n_mhx_over, 1);
     }
-    if mh_xk[at] == k && mh_xfz[at] == MhXf.Final && fz == 0 {
+    let af = mh_xfin_at(at);
+    if mh_xk[at] == k && af == 1 && fz == 0 {
         return 0;                    // finalized already: a later block holding it is refused
     }
-    mh_xk[at] = k;
-    mh_xnum[at] = num;
-    mh_xdk[at] = dk;
-    mh_xfz[at] = MhXf.Open;
-    if fz == 1 {
-        mh_xfz[at] = MhXf.Final;
+    // another block's live mark overwritten: that block, finalized,
+    // marks its hashes one by one (mh_xfinal)
+    let vn = mh_xnum_at(at);
+    if mh_xk[at] != 0 && af == 0 && vn > fin && (vn != num || mh_xdk_at(at) != dk) {
+        mh_dirty[vn & (MH_FR - 1)] = vn;
     }
+    let mi = ((at & (MH_XN - 1)) * 2) & MH_XMM;
+    mh_xk[at] = k;
+    if fz == 1 {
+        mh_xm[mi] = num | MH_XFZ;
+    } else {
+        mh_xm[mi] = num & (MH_XFZ - 1);
+    }
+    mh_xm[(mi + 1) & MH_XMM] = dk;
     return 0;
 }
 
 // Hash h32's probe cells on their way (a hint: nothing read or faulted):
 // mh_xput reads its key cells and the marks of those in use and writes
-// one cell of each table, each a miss in tables of 16 MiB, ~32k hashes a
-// block twice (its marks after the vote, then final).
+// one cell of each table, each a miss in tables of 16 and 32 MiB, ~32k
+// hashes a block (its marks after the vote).
 @span(h32, 32) fn mh_xpf(h32: u64) -> u64 {
     let i = mh_xkey(h32) & (MH_XN - 1);
     mh_pf(mh_xk, i);
     mh_pf(mh_xk, wadd(i, 8));
-    mh_pf(mh_xnum, i);
-    mh_pf(mh_xdk, i);
-    mh_pf(mh_xfz, i);
+    mh_pf(mh_xm, wmul(i, 2));
     return 0;
 }
 
@@ -348,12 +406,17 @@ fn mh_xfind(k: u64) -> u64 {
 }
 
 // The first n hashes of mempool.tl's current kept slot (mp_hxp) are block
-// num's, of digest d32: marked (a no-op unless mh_xon).
+// num's, of digest d32: marked (a no-op unless mh_xon), and the block
+// kept by height as marked whole (mh_xfinal's fast path).
 @span(d32, 32) fn mh_xblock(d32: u64, num: u64, n: u64) -> u64 {
     if mh_xon != MhX.On || mh_enabled() == 0 || num == 0 {
         return 0;
     }
     let dk = mp_key(d32);
+    let b = num & (MH_FR - 1);
+    if mh_bnum[b] == num && mh_bdk[b] != dk {
+        mh_dirty[b] = num;           // a sibling's marks over the other's
+    }
     let k = 0;
     while k < n && k < MP_HXN fuel MP_HXN {
         let ka = wadd(k, MH_XPFD);
@@ -363,23 +426,35 @@ fn mh_xfind(k: u64) -> u64 {
         mh_xput(mp_hxp(k), num, dk, 0);
         k = k + 1;
     }
+    mh_bnum[b] = num;
+    mh_bdk[b] = dk;
+    mh_bcnt[b] = k;
     vt_n_mhx_mark = wadd(vt_n_mhx_mark, k);
     return 0;
 }
 
 // node/voter.tl: block num of digest d32 finalized, its hashes still kept
-// (mempool.tl mp_hx, its finalization's): each marked final.
+// (mempool.tl mp_hx, its finalization's): kept by height as finalized,
+// and, unless mh_xblock marked them all and none was overwritten since,
+// each marked final.
 @span(d32, 32) fn mh_xfinal(d32: u64, num: u64) -> u64 {
     if mh_xon != MhX.On || num == 0 {
         return 0;
     }
+    let dk = mp_key(d32);
+    let b = num & (MH_FR - 1);
+    mh_fnum[b] = num;
+    mh_fdk[b] = dk;
     let s = mp_hx_find(d32);
     if s >= MP_HXR {
         return 0;
     }
     mp_hx_c = s;
     let n = mp_hx_n[s & 7];
-    let dk = mp_key(d32);
+    if mh_bnum[b] == num && mh_bdk[b] == dk && mh_bcnt[b] == n && mh_dirty[b] != num {
+        vt_n_mhx_fast = wadd(vt_n_mhx_fast, 1);
+        return 0;
+    }
     let k = 0;
     while k < n && k < MP_HXN fuel MP_HXN {
         let ka = wadd(k, MH_XPFD);
@@ -399,7 +474,7 @@ fn mh_xfind(k: u64) -> u64 {
         return 0;
     }
     let at = mh_xfind(mh_xkey(h32));
-    if at < MH_XN && mh_xfz[at] == MhXf.Final {
+    if at < MH_XN && mh_xfin_at(at) == 1 {
         return 1;
     }
     return 0;
@@ -413,13 +488,13 @@ fn mh_xfind(k: u64) -> u64 {
         return 0;
     }
     let at = mh_xfind(mh_xkey(h32));
-    if at >= MH_XN || mh_xfz[at] == MhXf.Final {
+    if at >= MH_XN || mh_xfin_at(at) == 1 {
         return 0;
     }
     if mh_bid != wadd(pr_bid, 1) {
         mh_anc();
     }
-    let n = mh_xnum[at];
+    let n = mh_xnum_at(at);
     let base = mh_base;
     if n <= base {
         return 0;
@@ -428,7 +503,7 @@ fn mh_xfind(k: u64) -> u64 {
     if d == 0 || d > mh_n || d > MH_D {
         return 0;
     }
-    if mh_adk[d - 1] != mh_xdk[at] {
+    if mh_adk[d - 1] != mh_xdk_at(at) {
         return 0;
     }
     vt_n_mhx_skip = wadd(vt_n_mhx_skip, 1);

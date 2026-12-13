@@ -216,6 +216,7 @@ var xgg_kxsw: [u8; 8] = "xsweep";
 var xgg_kxmk: [u8; 8] = "xmark";
 var xgg_kxov: [u8; 8] = "xover";
 var xgg_kxfn: [u8; 8] = "xfinal";
+var xgg_kxff: [u8; 8] = "xffast";
 var xgg_kxsx: [u8; 8] = "xswexp";
 var xgg_k22: [u8; 8] = "fhx";
 var xgg_khx: [u8; 8] = "hxhit";
@@ -666,6 +667,7 @@ fn xpv_init() -> u64 {
         vg_kv(bufaddr(xgg_kxmk), 8, vt_n_mhx_mark);
         vg_kv(bufaddr(xgg_kxov), 8, vt_n_mhx_over);
         vg_kv(bufaddr(xgg_kxfn), 8, vt_n_mhx_fin);
+        vg_kv(bufaddr(xgg_kxff), 8, vt_n_mhx_fast);
         vg_kv(bufaddr(xgg_kxsx), 8, xsv_n_swx);
     }
     vg_kv(bufaddr(xgg_k22), 8, xpp_n_fhx);

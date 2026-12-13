@@ -5503,6 +5503,7 @@ fn vg_sv_hf1(s: u64) -> u64 {
 // (a record past the part's bytes, or the slot full: the records before
 // it made).
 const VG_SVK = 256;
+const VG_SVPF = 8;                 // records ahead whose sender-cache entries vg_sv_prep prefetches
 const VG_SVKW = 2048;              // VG_SVK words
 const VG_SVB = 9;                  // batches a part (BP_TXS / VG_SVK + 1)
 var vg_svk_src: [u8; VG_SVKW];     // keccak256_many's arrays (u64 words)
@@ -5550,8 +5551,19 @@ var vg_svk_off: [u8; VG_SVKW];     // each record's bytes' offset in recs
         if c > 0 {
             keccak256_many(c, bufaddr(vg_svk_src), bufaddr(vg_svk_len), bufaddr(vg_svk_dst));
         }
+        // the sender cache's entries (vg_sv_pool's sc_get, a miss apiece)
+        // on their way, VG_SVPF records ahead
+        let jp = 0;
+        while jp < c && jp < VG_SVPF fuel VG_SVPF {
+            sc_pf(mem_sl(bufaddr(vga_svp_h), VG_SVPH, wmul(wadd(wmul(s, VG_SVP), wadd(p0, jp)), 32), 32));
+            jp = jp + 1;
+        }
         let j0 = 0;
         while j0 < c && j0 < VG_SVK fuel VG_SVK {
+            let ja = wadd(j0, VG_SVPF);
+            if ja < c {
+                sc_pf(mem_sl(bufaddr(vga_svp_h), VG_SVPH, wmul(wadd(wmul(s, VG_SVP), wadd(p0, ja)), 32), 32));
+            }
             let x = wadd(wmul(s, VG_SVP), wadd(p0, j0));
             let hp = mem_sl(bufaddr(vga_svp_h), VG_SVPH, wmul(x, 32), 32);
             let sp = mem_sl(bufaddr(vga_svp_s), VG_SVPS, wmul(x, 21), 21);
