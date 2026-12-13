@@ -67,7 +67,11 @@ before. With TL_SVER unset nothing is sent and no code path changes.
   block's bytes (decode, hash, imp_header_alone, imp_header_parent, imp_body's transactions
   root), the env the stream ran on equal to the header's (imp_block_env), the lanes, exec's
   block end, then gas used, receipts root, logs bloom and state root compared with the
-  header's (import.tl imp_sv_end), xe's cache following the block (xe_sv_close). Verified,
+  header's (import.tl imp_sv_end), xe's cache following the block (xe_sv_close). With
+  TL_SV_VTRE=1 (on in scripts/netbench/n4.sh) the transactions root's worker (TL_VTR) gets the
+  block at the stream's final part, once its block is in a slot (the parts' skeleton), not at
+  node_verify, and no hashes when the skeleton kept them: n4 at 300k, finish 11.6 -> 6.2 ms,
+  231.4k -> 238.1k tx/s (6 pairs). Verified,
   the slot is Valid and the block is left open for its seal after the vote, as vt_at leaves
   one; node_verify answers from it (vt_sv_verdict: the parent and the consensus context, as
   vt_node_verify's shortcut).
