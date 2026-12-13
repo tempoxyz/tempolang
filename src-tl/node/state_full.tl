@@ -1668,6 +1668,94 @@ fn sf_set_rk(q: u64) -> u64 {
     return 1;
 }
 
+// bk_state_head_sload with the slot's record when the caller holds one (h:
+// a handle a write returned, xe/xe_idx.tl XA_HB; checked with
+// st_hint_slot, and 0 or a stale one looked up as bk_state_head_sload
+// does), and the applied overlays' capture sets walked once: sf_lz_head_s
+// alone, whose 1 (no applied overlay changed the slot) is the table's
+// value, where bk_state_head_sload first walks them for sf_lz_clean and
+// leaves that case to state_sload. The same value; 1 when answered, 0 when
+// the caller reads it with state_sload. (xe/xe_in.tl xin_lread: the
+// leader's balance refresh at finalization, one call a sender.)
+@span(addr20, 20, slot32, 32, out32, 32) fn bk_state_head_sload_h(addr20: u64, slot32: u64, h: u64, out32: u64) -> u64 {
+    if sf_lazy == 0 || tsf_lazy() == 1 || st_fetch != 0 {
+        return 0;
+    }
+    if tsf_top() == 1 {
+        return bk_state_head_sload(addr20, slot32, out32);
+    }
+    let s = 0;
+    if h != 0 && st_hint_slot(h, addr20, slot32) == 1 {
+        s = h;
+    } else {
+        let a = st_aget(addr20);
+        if a == 0 {
+            return 0;
+        }
+        s = st_sget(st_ar(a), slot32);
+    }
+    if s == 0 {
+        return 0;
+    }
+    let v = sf_lz_head_s(s, out32);
+    if v == 0 {
+        return 0;
+    }
+    st_want = 0;
+    if v == 1 {
+        st_cp32(out32, st_sr(s) + ST_S_VAL);
+    }
+    sf_n_lzhead = wadd(sf_n_lzhead, 1);
+    return 1;
+}
+
+// Hints ahead of bk_state_head_sload_h(.., h, ..) on slot record h (0:
+// nothing): stage 0 the record (st_hint_slot's check and its value line),
+// 1 the capture set cell where sf_lz_head_s's probe of h starts in each
+// overlay on the path, 2 the overlay record that cell names when it names
+// h (read from the cell stage 1 fetched). Reads nothing it writes.
+fn bk_state_head_spf(h: u64, stage: u64) -> u64 {
+    if h == 0 || sf_lazy == 0 || st_sslab == 0 || h < st_sslab {
+        return 0;
+    }
+    if stage == 0 {
+        prefetch(h);
+        prefetch(wadd(h, ST_S_JEP));
+        return 0;
+    }
+    if sf_depth > SF_SETS || sf_set_key == 0 || sf_set_ep == 0 {
+        return 0;
+    }
+    let d = 0;
+    while d < sf_depth && d < SF_SETS fuel SF_SETS {
+        let o = sf_path[d];
+        let b = 0;
+        if sf_sb_ov[0] != o || sf_ov_ep[o] == 0 || sf_sb_ep[0] != sf_ov_ep[o] {
+            b = 1;
+            if sf_sb_ov[1] != o || sf_ov_ep[o] == 0 || sf_sb_ep[1] != sf_ov_ep[o] {
+                return 0;
+            }
+        }
+        let m = sf_sb_m[b] & (SF_SET - 1);
+        let c = SF_SET * b;
+        let hh = (wmul(h >> 3, 0x9E3779B97F4A7C15) >> 40) & m;
+        let q = 32 * ((c + hh) & (SF_SET2 - 1));
+        if stage == 1 {
+            prefetch(sf_set_ep + q);
+        } else if sf_set_ri != 0 && load64(sf_set_ep + q) == sf_sb_ep[b] && load64(sf_set_ep + q + 8) == h {
+            let k = load64(sf_set_ep + q + 16);
+            if k != 0 && k <= sf_ov_rn[o] {
+                let i = wadd(sf_ov_rs[o], k - 1);
+                if sf_pool != 0 && i < SF_POOL / SF_REC {
+                    prefetch(wadd(sf_pool, wadd(wmul(SF_REC, i), 32)));
+                }
+            }
+        }
+        d = d + 1;
+    }
+    return 0;
+}
+
 // ---- history ----
 
 const SFH_POOL = 1073741824;   // record ring bytes mapped (mmap, touched as used): the most TL_SFH_MB takes

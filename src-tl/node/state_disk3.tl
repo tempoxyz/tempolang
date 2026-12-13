@@ -2602,6 +2602,8 @@ fn ovl_home_lazy() -> u64 { return ovl_home(); }
 @total @span(addr20, 20) fn bk_state_home_a(addr20: u64, whole: u64) -> u64 { return 0; }
 @total @span(addr20, 20, slot32, 32) fn bk_state_home_s(addr20: u64, slot32: u64) -> u64 { return 0; }
 @total @span(addr20, 20, slot32, 32, out32, 32) fn bk_state_head_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { return 0; }
+@total @span(addr20, 20, slot32, 32, out32, 32) fn bk_state_head_sload_h(addr20: u64, slot32: u64, h: u64, out32: u64) -> u64 { return 0; }
+@total fn bk_state_head_spf(h: u64, stage: u64) -> u64 { return 0; }
 
 @total fn ovl_on() -> u64 { return 1; }
 // node/state_full.tl's walk ahead of the seal: none here (ovl_seal walks).

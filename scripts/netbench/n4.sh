@@ -97,7 +97,21 @@ fi
 # 227.7k tx/s (+1.7%, kw2 ahead in all 6 pairs), lost 1.13M -> 0.94M of 9M,
 # block_mean 144.2 -> 141.2 ms, empty 0 -> 5 in one run; the TL_X3_KW=2
 # chain replayed OK.
-VAL_ENV=${VAL_ENV:-TL_XE=4 TL_XE_MULTI=1 TL_SVER=1 TL_RX3=1 TL_FULL_R3=1 TL_STAGES=1 TL_XE_SRC=1 TL_X3_KW=2}
+# TL_VLEAD=1 TL_VLEAD_MIN=16000: the next leader builds and holds n + 1 at its
+# verdict on a peer's block n (node/val_glue.tl vg_vl, the TL_SLEAD machinery),
+# proposed only if v + 1 opens on that parent; a held build of fewer than
+# 16000 txs is dropped and the proposal builds as before. 6 interleaved pairs
+# on c7i.metal-48xl (Dec 13 2026, RATE 300000): a4601a46a 230.9k -> 233.0k
+# tx/s (+0.9%, 6/6), 97a01595e 228.2k -> 231.5k (+1.45%, 6/6); lost
+# 0.85M -> 0.68M of 9M, block_mean 140.2 -> 139.0 ms, empty 0; replay OK.
+# TL_VLEAD=1 alone (no MIN) built small blocks and lost (226.8k).
+# TL_SV_VTRE=1: a stream's transactions root goes to TL_VTR's worker at its
+# final part rather than at node_verify (node/val_glue.tl vg_sv_vtre), so
+# the worker's ~35 ms runs beside the stream's last chunks: the streamed
+# finish 11.6 -> 6.2 ms. 6 interleaved pairs on c7i.metal-48xl (Dec 13
+# 2026, cf69a2896, RATE 300000): 231.4k -> 238.1k tx/s (+2.9%, 6/6), lost
+# 0.75M -> 0.31M of 9M, block_mean 140.0 -> 136.0 ms, empty 0; replay OK.
+VAL_ENV=${VAL_ENV:-TL_XE=4 TL_XE_MULTI=1 TL_SVER=1 TL_RX3=1 TL_FULL_R3=1 TL_STAGES=1 TL_XE_SRC=1 TL_X3_KW=2 TL_VLEAD=1 TL_VLEAD_MIN=16000 TL_SV_VTRE=1}
 # r3 linked: store/state_r3.tl's knob names are in the ELF (state_r3_none.tl has none)
 case " $VAL_ENV " in *" TL_FULL_R3=1 "*)
   [ "${ROOT_INLINE:-0}" = 1 ] || grep -aq 'TL_FULL_R3_W=' "$VAL" || { echo "n4: refused: $VAL has no r3 (built without FULL_R3=1), so TL_FULL_R3=1 would root inline; rebuild with STATE_FILES=xe FULL_R3=1, or ROOT_INLINE=1 to measure inline roots on purpose" >&2; exit 2; } ;;

@@ -5151,6 +5151,45 @@ unitless vg_sl_view "a View kept plain: node_propose's view, as consensus passes
 unitless vg_sl_note.view "a View kept plain: node_propose's";
 unitless vg_sl_take.view "a View kept plain: node_propose's";
 
+// TL_VLEAD=1 (read once): the same held build after node_verify's 1 on a
+// peer's block of view v, when this validator leads v + 1 (vg_sl_build
+// waits for that leader to be known): the build starts at the verdict, not
+// at v's notarization, and is proposed only once v + 1 opens on that parent.
+var vg_vlk: [u8; 16] = "TL_VLEAD=";
+var vg_vl: VgSlOn;
+fn vg_vl_on() -> u64 {
+    if vg_vl == VgSlOn.Unread {
+        vg_vl = VgSlOn.Off;
+        if imp_env(bufaddr(vg_vlk), 9, 0) >= 1 {
+            vg_vl = VgSlOn.On;
+        }
+    }
+    if vg_vl == VgSlOn.On {
+        return 1;
+    }
+    return 0;
+}
+
+enum VgSlVl {
+    Proposal,
+    Verdict,
+}
+var vg_sl_vl: VgSlVl;              // Verdict: the pending block was noted at a verdict (TL_VLEAD)
+var vg_vlm_k: [u8; 16] = "TL_VLEAD_MIN=";
+var vg_vlm: u64;
+machine VgVlmR {
+    Unread, Read = 1;
+    Unread -> Read;
+}
+var vg_vlm_r: VgVlmR;              // TL_VLEAD_MIN read once
+fn vg_vl_min() -> u64 {
+    if vg_vlm_r == VgVlmR.Unread {
+        vg_vlm_r = VgVlmR.Read;
+        vg_vlm = imp_env(bufaddr(vg_vlm_k), 13, 0);
+    }
+    return vg_vlm;
+}
+
 fn vg_sl_on() -> u64 {
     if vg_sl == VgSlOn.Unread {
         vg_sl = VgSlOn.Off;
@@ -5183,6 +5222,7 @@ fn vg_sl_on() -> u64 {
     vg_sl_view = view + 1;
     vg_sl_ep = e;
     vg_sl_st = VgSlSt.Due;
+    vg_sl_vl = VgSlVl.Proposal;
     return 1;
 }
 
@@ -5248,6 +5288,12 @@ fn vg_sl_build() -> u64 {
     }
     vg_sl_st = VgSlSt.Held;
     vg_n_sl_built = wadd(vg_n_sl_built, 1);
+    if vg_sl_vl == VgSlVl.Verdict && pr_nsel < vg_vl_min() {
+        // TL_VLEAD: built at the verdict with too little ready (the parent's
+        // transactions still held): dropped, the proposal builds at its view
+        vg_sl_take(bufaddr(vga_sl_out), 0, vg_sl_ep, bufaddr(vga_sl_out));
+        return 0;
+    }
     return 1;
 }
 
@@ -5383,6 +5429,16 @@ var vg_sv_t0: u64;                 // its open (us)
 var vg_sv_p0: u64;                 // its part 0's arrival (us)
 var vg_sv_ck: u64;                 // its chunks
 var vg_sv_rus: u64;                // their us
+var vg_sv_tq: u64;                 // TL_SV_VTRE: its transactions root's request, posted early (0 none)
+var vg_sv_tqs: u64;                // the slot posted
+var vg_n_sv_vtre: u64;             // streams whose node_verify took the early request
+var vg_svv_k: [u8; 16] = "TL_SV_VTRE=";
+enum VgSvv {
+    Unread,
+    On,
+    Off,
+}
+var vg_svv: VgSvv;                 // TL_SV_VTRE, read once
 var vg_sv_hg: u64;                 // its senders the hints gave (vg_sv_hints)
 var vg_sv_tv: [u64; 2];            // per slot (BP_NS): the view last tried + 1
 var vga_sv_h: [u8; 32];            // a transaction's hash
@@ -5733,6 +5789,7 @@ fn vg_sv_open(s: u64) -> u64 {
     vg_sv_ab = VgSvAb.No;
     vg_sv_ck = 0;
     vg_sv_rus = 0;
+    vg_sv_tq = 0;
     vg_sv_hg = 0;
     vg_sv_t0 = sk_now_us();
     vg_sv_p0 = vg_bp_t0[s];
@@ -5857,6 +5914,40 @@ fn vg_sv_pump(lim: u64) -> u64 {
     return 1;
 }
 
+// TL_SV_VTRE=1: the stream's transactions root posted to TL_VTR's worker as
+// soon as its final part came and its block is in a slot (the parts'
+// skeleton or channel 3), not at node_verify: the worker's ~35 ms for a
+// full block then runs beside the stream's last chunks instead of after
+// the tail, and without the transactions' hashes when the skeleton kept
+// them (vt_sv_held takes those). node_verify takes the request when it is
+// still the worker's last one for that slot, else posts as before.
+fn vg_sv_vtre() -> u64 {
+    if vg_svv == VgSvv.Unread {
+        vg_svv = VgSvv.Off;
+        if imp_env(bufaddr(vg_svv_k), 11, 0) == 1 {
+            vg_svv = VgSvv.On;
+        }
+    }
+    if vg_svv != VgSvv.On || vg_sv_tq != 0 || vg_sv_fin != VgSvFin.Fin || vg_sv_s >= BP_NS {
+        return 0;
+    }
+    let s0 = vt_find(bufaddr(vga_sv_d));
+    if s0 >= VT_N {
+        return 0;
+    }
+    let hx = 1;
+    if mp_hx_find(bufaddr(vga_sv_d)) < MP_HXR {
+        hx = 0;
+    }
+    let q = vtr_post_at(s0, vg_sv_tot, hx);
+    if q == 0 {
+        return 0;
+    }
+    vg_sv_tq = q;
+    vg_sv_tqs = s0;
+    return 1;
+}
+
 // node_idle's pass: a finalization that waited committed once no stream is
 // open, a stream opened when none runs, then its next transactions. 2
 // while it has some left to run now (the loop polls without waiting).
@@ -5874,6 +5965,7 @@ fn vg_sv_idle() -> u64 {
     if vg_sv_st != VgSvSt.Run {
         return 0;
     }
+    vg_sv_vtre();
     // the driver handled a message this turn (np_hot): the next one first,
     // so the leader's parts are read as they come rather than one a pass
     // (a pass of TL_SVER_K transactions is ~1.6 ms; the parts and the
@@ -5908,11 +6000,16 @@ fn vg_sv_idle() -> u64 {
     let t0 = sk_now_us();
     let k0 = vg_sv_k;
     // TL_VTR: the slot's transactions root on its worker while the tail runs
+    // (posted at its final part already when its block was in: vg_sv_vtre)
     let tq = 0;
     let s0 = vt_find(digest);
-    if s0 < VT_N && vg_sv_s < BP_NS {
+    if s0 < VT_N && vg_sv_tq != 0 && vg_sv_tqs == s0 && vtr_q == vg_sv_tq {
+        tq = vg_sv_tq;
+        vg_n_sv_vtre = wadd(vg_n_sv_vtre, 1);
+    } else if s0 < VT_N && vg_sv_s < BP_NS {
         tq = vtr_post_at(s0, vg_bp_rxk[vg_sv_s], 1);
     }
+    vg_sv_tq = 0;
     let r = 0;
     while vg_sv_st == VgSvSt.Run && r < 64 fuel 64 {
         if vg_sv_pump(VG_SV_KT) == 0 {
@@ -7254,7 +7351,11 @@ fn vg_wait_noted() -> u64 {
     if r == 1 {
         vg_ver_ok = wadd(vg_ver_ok, 1);
         vd_ver_ok = wadd(vd_ver_ok, 1);
-        vg_spec_want(digest, sx_hook_view);
+        if vg_spec_want(digest, sx_hook_view) == 0 && vg_vl_on() == 1 {
+            if vg_sl_note(digest, sx_hook_view, sx_hook_epoch) == 1 {   // TL_VLEAD: built at once if we lead the next view
+                vg_sl_vl = VgSlVl.Verdict;
+            }
+        }
         vg_nv(5, q);
     } else if r == 0 {
         vg_ver_bad = wadd(vg_ver_bad, 1);
