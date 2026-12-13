@@ -1370,9 +1370,13 @@ var pq_tail: u64;
 // TL_TRACE (the node sets vd_tr; 0: off): "TB <event> <view> <unix us> <a>"
 // lines, the per-view stage times scripts/mixnet/trace.sh reads. Here the
 // votes we send: n (notarize, after our verify), u (nullify), k (finalize,
-// once we hold the view's notarization); val_glue adds the rest.
+// once we hold the view's notarization), e (the view entered, logged by the
+// loop once a turn: after the turn's message and node_idle); val_glue adds
+// the rest (h a held build's start, o node_propose at its view's open;
+// scripts/netbench/gap2.py splits a height by them).
 var vd_tr: u64;
 var vd_trts: [u8; 16];
+var vd_tr_lv: u64;                 // the view the last e line named
 // The driver's world seam (tl0c/det.tl): its clock read.
 world sx_validator_os { clock: vd_clock; }
 @total @span(ts, 16) fn vd_clock(ts: u64) -> u64 {
@@ -3688,6 +3692,10 @@ fn main() -> u64 {
             vq_check();
         }
         let ur = sk_now_us();
+        if vd_tr != 0 && sx_view[0] != vd_tr_lv {
+            vd_tr_lv = sx_view[0];
+            vd_tr_ev('e', vd_tr_lv, 0);  // the view entered, as the loop saw it (after the turn's message and node_idle)
+        }
         if cct_drain(now) > 0 {
             vd_flush();
         }

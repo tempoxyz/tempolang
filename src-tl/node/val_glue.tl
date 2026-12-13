@@ -5271,6 +5271,9 @@ fn vg_sl_build() -> u64 {
     pb_now = PbNow.Now;
     pr_fx_dd = PrFxDd.On;
     let si0 = vg_n_bp_sent;
+    if vd_tr != 0 {
+        vd_tr_ev('h', vg_sl_view, 0);    // a held build starts (TL_SLEAD / TL_VLEAD)
+    }
     let r = vgl_vt_node_propose(bufaddr(vga_sl_par), vg_sl_view, sx_now[0], bufaddr(vga_sl_out));
     pr_fx_dd = PrFxDd.Off;
     pb_end();
@@ -7695,6 +7698,9 @@ var vg_m_gdx: [u8; 16] = " xin_us=";
         }
     }
     let r = 0;
+    if vd_tr != 0 {
+        vd_tr_ev('o', view, 0);      // the view's proposal due (node_propose at its open)
+    }
     if vg_sl_take(parent, view, sx_hook_epoch, out) == 1 {
         r = 1;                       // TL_SLEAD: the block built on our own parent at its seal
     } else {
