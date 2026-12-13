@@ -2093,7 +2093,10 @@ fn vd_dv_tick(max: u64) -> u64 {
         return 0;
     }
     rv_have(sb_digs(e));
-    if np_pf_on == 1 {
+    if node_block_lend(sb_digs(e), n) == 1 {
+        // served from the node's own copy (val_glue: the slot its stream
+        // rebuilt the block into), not copied again
+    } else if np_pf_on == 1 {
         // TL_NETPROF: the block store's copy's minor faults (vd_pf_fst)
         let f0 = np_minflt();
         rv_store(sb_digs(e), b, n);

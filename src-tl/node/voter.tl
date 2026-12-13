@@ -321,7 +321,7 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 
 @halts("unreviewed") fn vtx_imp_seal(blk: u64) -> u64 { return imp_seal(blk); }
 // Slot i's block (vt_raw / vt_len) as a span of its n bytes.
-@trusted("vt_init maps VT_N + 1 buffers of VT_SLOTB bytes (nd_mmap, never unmapped) into vt_raw[i] and vt_tip_raw, setting vt_cap[i] and vt_tip_cap to VT_SLOTB (never assigned after); after it a buffer only moves between vt_raw[i], vt_tip_raw, vt_spare and the builder's vt_bld, which vt_init maps at VT_SLOTB too (vt_set_tip, vt_keep_slot, vt_keep_tip), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i]") @span(return, n) fn vt_rawb(i: u64, n: u64) -> u64 {
+@trusted("vt_init maps VT_N + 1 buffers of VT_SLOTB bytes (nd_mmap, never unmapped) into vt_raw[i] and vt_tip_raw, setting vt_cap[i] and vt_tip_cap to VT_SLOTB (never assigned after); after it a buffer only moves between vt_raw[i], vt_tip_raw, vt_spare, the builder's vt_bld and the stream rebuild's vt_skb, which vt_init maps at VT_SLOTB too (vt_set_tip, vt_keep_slot, vt_keep_tip), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i]") @span(return, n) fn vt_rawb(i: u64, n: u64) -> u64 {
     if i >= VT_N || vt_raw[i] == 0 || n != vt_len[i] || n > vt_cap[i] {
         rt_fatal(70);
         return 0;
@@ -377,8 +377,9 @@ const VT_SLOTB = 134217728;     // a block's bytes at most (node/vectors.tl RAW_
         vt_tip_raw = nd_mmap(VT_SLOTB);
         vt_tip_cap = VT_SLOTB;
     }
-    // the builder's (vt_bld_buf)
+    // the builder's (vt_bld_buf) and the stream rebuild's (vt_skb_buf)
     vt_bld = nd_mmap(VT_SLOTB);
+    vt_skb = nd_mmap(VT_SLOTB);
     // under xe's filer (TL_XE_FIN_W=1, before its fork: xe/xe_fin.tl
     // xfw_start) the entries are shared with it, so a committed block's job
     // names its entry instead of carrying its receipts (xfw_post)
@@ -632,6 +633,17 @@ var vt_dc_pn: u64;
 var vt_tip_sl1: u64;               // the slot the tip's bytes are (+ 1), 0: its own buffer
 var vt_spare: u64;                 // the buffer no one holds while vt_tip_sl1 != 0
 
+// The streamed block's rebuild buffer (node/val_glue.tl vgb_bp_skbuild):
+// one more buffer of VT_SLOTB bytes, which a slot keeping the block takes
+// in exchange for its own as it takes the builder's (vt_keep_slot), so a
+// follower's block is not copied again on arrival (1.2% of its consensus
+// thread at 270k on n4, Dec 13 2026).
+var vt_skb: u64;
+@span(return, VT_SLOTB) fn vt_skb_buf() -> u64 {
+    vt_init();
+    return vt_xbuf(1);
+}
+
 // The builder's block buffer (xe/xe_pipe.tl xpp_buf): one more buffer of
 // VT_SLOTB bytes, mapped with the others (vt_init). A block the
 // builder wrote there is kept by swapping it with the slot's buffer
@@ -639,9 +651,15 @@ var vt_spare: u64;                 // the buffer no one holds while vt_tip_sl1 !
 // block); the builder takes the buffer again at its next proposal
 // (vt_bld_buf), so the bytes it sealed stay where it left them until then.
 var vt_bld: u64;
-@trusted("vt_init maps vt_bld as one more buffer of VT_SLOTB bytes (nd_mmap, never unmapped, which halts rather than return 0); a buffer only moves between vt_raw[i], vt_tip_raw, vt_spare and vt_bld (vt_set_tip, vt_keep_slot, vt_keep_tip), so after vt_init vt_bld maps VT_SLOTB bytes") @span(return, VT_SLOTB) fn vt_bld_buf() -> u64 {
-    vt_init();
+// The builder's buffer (k 0, vt_bld_buf) or the stream rebuild's (k 1,
+// vt_skb_buf).
+@trusted("vt_init maps vt_bld and vt_skb as two more buffers of VT_SLOTB bytes each (nd_mmap, never unmapped, which halts rather than return 0), and both callers (vt_bld_buf, vt_skb_buf) run vt_init first; a buffer only moves between vt_raw[i], vt_tip_raw, vt_spare, vt_bld and vt_skb (vt_set_tip, vt_keep_slot, vt_keep_tip), so vt_bld and vt_skb each map VT_SLOTB bytes") @span(return, VT_SLOTB) fn vt_xbuf(k: u64) -> u64 {
+    if k == 1 { return vt_skb; }
     return vt_bld;
+}
+@span(return, VT_SLOTB) fn vt_bld_buf() -> u64 {
+    vt_init();
+    return vt_xbuf(0);
 }
 
 // Copies n bytes at p into slot s's buffer (vt_raw, vt_cap), or the
@@ -676,6 +694,13 @@ fn vt_keep_slot(s: u64, p: u64, n: u64) -> u64 {
         let t = vt_raw[s];
         vt_raw[s] = vt_bld;
         vt_bld = t;
+        return vt_raw[s];
+    }
+    if p != 0 && p == vt_skb {
+        // the rebuild's likewise (vt_skb_buf)
+        let t2 = vt_raw[s];
+        vt_raw[s] = vt_skb;
+        vt_skb = t2;
         return vt_raw[s];
     }
     mem_copy(vt_raw[s], p, n);
@@ -2813,6 +2838,7 @@ fn vt_settle(site: VtSite) -> u64 {
         vt_n_dsfail = wadd(vt_n_dsfail, 1);
     } else {
         vt_rx_save(bufaddr(vt_ds_d), vt_ds_reached);
+        vt_rx_bld_end();             // a streamed verify's entry (node/val_glue.tl vg_sv_open) filed
         let t1 = imp_now_us();
         vt_ds_rx = wsub(t1, t0);
         if ovl_seal(bufaddr(vt_ds_d)) != IfRes.Ok {
@@ -3107,6 +3133,7 @@ fn vt_dsh_run() -> u64 {
         vt_n_ds = wadd(vt_n_ds, 1);
     } else {
         vt_rx_save(dg, imp_reach_word());
+        vt_rx_bld_end();
         if ovl_seal(dg) == IfRes.Ok {
             ovl_open(dg);
         } else {
@@ -3827,6 +3854,9 @@ var vt_rxv_s: u64;                 // the senders pointer vt_rx_unalias puts bac
 }
 
 // node/import.tl's own rows back after vt_rx_alias.
+// While vt_rx_bld_on's entry is reserved (vt_rx_bld1) the rows go back to
+// it instead, so a commit's alias between a follower's verify and its
+// vt_rx_save (vt_settle) leaves its receipts where they are written.
 @total fn vt_rx_unalias() -> u64 {
     if imp_kv != 0 {
         if vt_rxv_s != 0 {
@@ -3834,6 +3864,13 @@ var vt_rxv_s: u64;                 // the senders pointer vt_rx_unalias puts bac
         }
         imp_kv = 0;
         imp_kvl = 0;
+    }
+    let b = vt_rx_bld1;
+    if b != 0 && b <= VT_RXN && imp_senders != 0 && vt_rx_mem[b - 1] != 0 && vt_rx_cap[b - 1] >= VT_RXCAP {
+        vt_rxv_s = imp_senders;
+        imp_senders = vtx_rxm(b - 1, 0, IMP_KEPT_REC);
+        imp_kv = vtx_rxm(b - 1, IMP_KEPT_REC, IMP_KEPT_REC);
+        imp_kvl = vtx_rxm(b - 1, 3 * IMP_KEPT_REC, IMP_KEPT_CAP);
     }
     return 0;
 }
@@ -3890,11 +3927,12 @@ var vt_rxv_s: u64;                 // the senders pointer vt_rx_unalias puts bac
 // vt_rx_bld_on undone: the import's own rows back, the entry no longer
 // reserved (kept if vt_rx_save filed it, free otherwise).
 @total fn vt_rx_bld_end() -> u64 {
-    if vt_rx_bld1 != 0 {
-        if vt_rx_bld1 <= VT_RXN && vt_rx_bld_aimed(vt_rx_bld1 - 1) == 1 {
+    let b = vt_rx_bld1;
+    if b != 0 {
+        vt_rx_bld1 = 0;
+        if b <= VT_RXN && vt_rx_bld_aimed(b - 1) == 1 {
             vt_rx_unalias();
         }
-        vt_rx_bld1 = 0;
     }
     return 0;
 }

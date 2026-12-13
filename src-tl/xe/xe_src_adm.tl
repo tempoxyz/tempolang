@@ -480,7 +480,7 @@ fn xsa_sc(r: u64) -> u64 {
     if (f & XR_F_HOT) == 0 || (f & XR_F_SENDER) == 0 {
         return 0;
     }
-    sc_put(x + XR_HASH, x + XR_SENDER, 0, 0, 0);
+    sc_put_w(x + XR_HASH, x + XR_SENDER);
     return 1;
 }
 

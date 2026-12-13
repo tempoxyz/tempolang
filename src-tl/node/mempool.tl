@@ -1994,6 +1994,27 @@ fn sc_enabled() -> u64 {
     return 0;
 }
 
+// sc_put of a primitive signature's sender (no keychain fields), by words:
+// one per admitted hot record (xe_src_adm.tl xsa_sc), where sc_put's
+// byte-tailed copies were most of its 2% of the consensus thread (perf n4
+// at 270k, Dec 13 2026).
+@span(h32, 32, sender20, 20) fn sc_put_w(h32: u64, sender20: u64) -> u64 {
+    if sc_enabled() == 0 {
+        return 0;
+    }
+    let e = sc_slot(h32);
+    store64(e, load64(h32));
+    store64(e + 8, load64(h32 + 8));
+    store64(e + 16, load64(h32 + 16));
+    store64(e + 24, load64(h32 + 24));
+    store64(e + 32, load64(sender20));
+    store64(e + 40, load64(sender20 + 8));
+    store32(e + 48, load32(sender20 + 16));
+    store32(e + 52, 0);              // kc, ot, the fee payer flag: 0
+    vt_n_sc_put = wadd(vt_n_sc_put, 1);
+    return 0;
+}
+
 // Attaches hash h32's recovered fee payer address to an existing cache entry.
 @span(h32, 32, fp20, 20) fn sc_put_fp(h32: u64, fp20: u64) -> u64 {
     if sc_enabled() == 0 {

@@ -128,6 +128,12 @@ fn node_block(digest: u64, bytes: u64, len: Len) -> u64 {
     return 0;
 }
 
+// A received block of digest d (n bytes) lent to the resolver from where
+// the node keeps it: no node here (vd_on_block copies it, rv_store).
+@span(digest, 32) fn node_block_lend(digest: u64, n: u64) -> u64 {
+    return 0;
+}
+
 // No state to snapshot.
 // Between network polls (val_glue: serves the JSON-RPC, node/val_rpc.tl,
 // and returns 2 or 1 while it is busy, so the next network wait is 0 or

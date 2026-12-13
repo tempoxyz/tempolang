@@ -49,7 +49,7 @@ const XRL_SH = 8388608;             // the shared mapping: two banks
 const XRL_BK = 4194304;             // bank b (round rd's: rd & 1) at XRL_BK b, its offsets below
 const XRL_H = 2048;                 // a bank's header (XRL_HN bytes): 0 its round, 8 its entries, 16-48 xe_fe_cfg's five values, 64 + 8 w worker w's first piece
 const XRL_HN = 320;                 // 64 + 8 XRL_MAXW, rounded up
-const XRL_C = 64;                   // worker w's control line at XRL_C * w (in bank 0's first XRL_H bytes): 0 the last round posted
+const XRL_C = 64;                   // worker w's control line at XRL_C * w (in bank 0's first XRL_H bytes): 0 the last round posted, 8 1 while it sleeps, 16 the workers posted to
 const XRL_PC = 8;                   // signatures a piece
 const XRL_NP = 32;                  // pieces at most (EB_MAX / XRL_PC)
 const XRL_D = 4096;                 // entry e's descriptor at XRL_D + 128 e: 0 data offset, 8 payload length, 16 parity, 24 kind (0 recover, 1 sender known, 2 invalid parity), 32 r, 64 s, 96 the known sender, 120 walk (1: the data are the raw bytes, x3_walk's walk is the lane's: xrl_wk)
@@ -78,6 +78,7 @@ var xrl_ready: XrlReady;            // xrl_start ran (its @once guard)
 @span(XRL_SH) var xrl_sh: u64;                    // the shared mapping (0: none)
 var xrl_n: u64;                     // workers (0: the lanes are off)
 var xrl_pid: u64;                   // the leader's pid
+var xrl_n_wake: u64;                // xrl_go's futex wakes (workers found asleep)
 var xrl_gen: u64;                   // the leader's last round
 var xrl_who: [u64; 64];             // bank b's piece p (32 b + p) -> the party whose results the leader reads
 var xrl_nb: u64;                    // rounds the lanes ran
@@ -472,6 +473,25 @@ var xrl_sl: [u8; 256];
     return xrl_walk(sh, b, w + 1, rd, n, np, p0);
 }
 
+// Worker w, its control line moved on: its children in the wake tree
+// (2w + 1, 2w + 2) woken when they sleep (their lines the leader posted
+// before it woke worker 0: xrl_go), so the leader pays one wake a round.
+@span(sh, XRL_SH) @pre(w < XRL_MAXW) fn xrl_kids(sh: u64, w: u64) -> u64 {
+    let nw = load64(mem_sl(sh, XRL_SH, XRL_C * w + 16, 8));
+    let k = 1;
+    while k <= 2 fuel 2 {
+        let v = wadd(wmul(2, w), k);
+        if v < XRL_MAXW && v < nw {
+            let c = mem_sl(sh, XRL_SH, XRL_C * v, 16);
+            if load64(c + 8) != 0 {
+                xo_wake(c, 1);
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
 // Worker w: serves its control line until the leader dies (xo_pdeath).
 // Two rounds may be live (the leader posts round rd + 1 before it joins
 // rd): the older one not yet walked first.
@@ -490,11 +510,18 @@ var xrl_sl: [u8; 256];
                 xo_pause();
                 sp = sp + 1;
             }
+            // asleep flagged (8 into the line) before the last look, so
+            // the leader's xrl_go, which posts and then looks at the flag,
+            // either is seen here or sees it and wakes this worker
+            store64(c + 8, 1);
+            xo_fence();
             if load64(c) == last {
                 xo_wait(c, last, 100000000);
             }
+            store64(c + 8, 0);
         } else {
             xo_fence();
+            xrl_kids(sh, w);
             let r = g;
             if g > 1 && wsub(g, 1) != last && wsub(g, last) == 2 {
                 r = wsub(g, 1);
@@ -643,10 +670,20 @@ fn xrl_nextb() -> u64 {
     xo_fence();
     w = 0;
     while w < nw fuel XRL_MAXW {
-        let c = mem_sl(sh, XRL_SH, XRL_C * w, 8);
-        store64(c, rd);
-        xo_wake(c, 1);
+        let cw = mem_sl(sh, XRL_SH, XRL_C * w, 24);
+        store64(cw + 16, nw);        // the workers' count, for xrl_kids
+        store64(cw, rd);
         w = w + 1;
+    }
+    // the leader wakes worker 0 alone, and only when it sleeps (xrl_serve's
+    // flag); each worker woken wakes its two children (xrl_kids) the same
+    // way: a futex wake from here for every worker every round was 2% of
+    // the consensus thread, in the kernel (perf n4 at 270k, Dec 13 2026)
+    xo_fence();
+    let c0 = mem_sl(sh, XRL_SH, 0, 16);
+    if load64(c0 + 8) != 0 {
+        xo_wake(c0, 1);
+        xrl_n_wake = wadd(xrl_n_wake, 1);
     }
     xrl_gen = rd;
     return rd;

@@ -2501,6 +2501,22 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
 // TL_NETPROF: node_tx_in's time on the consensus process's thread, block
 // parts (NP_PF_BP) apart from transaction batches and single transactions
 // (NP_PF_GRECV).
+// sx_validator.tl vd_on_block: block d (n bytes), when a slot already
+// keeps it (its stream's rebuild, vgb_bp_skbuild, came first), lent to
+// the resolver from the slot's buffer until vt_keep_slot writes over it
+// (vt_lgen), as a proposal is, instead of copied (0.8% of a follower's
+// thread at 270k on n4, Dec 13 2026). 1 when it was the slot's.
+@span(digest, 32) fn node_block_lend(digest: u64, n: u64) -> u64 {
+    let s = vt_find(digest);
+    if s >= VT_N || vt_raw[s] == 0 || vt_len[s] != n || n > vt_cap[s] {
+        return 0;
+    }
+    rv_lgat = bufaddr(vt_lgen);
+    rv_lgn = VT_N;
+    rv_lend(digest, vt_rawb(s, n), n, s, mem_ld64(bufaddr(vt_lgen), VT_N, s));
+    return 1;
+}
+
 @span(p, n) fn node_tx_in(p: u64, n: u64) -> u64 {
     if np_pf_on == 0 || spv_role == SpvRole.Mempool || n < 2 {
         return vg_tx_in(p, n);
@@ -5690,6 +5706,10 @@ fn vg_sv_open(s: u64) -> u64 {
     }
     let cb = mem_sl(re, VG_BP_ECAP, 104, 20);
     imp_sv_env(num, ts, gl, bf, cb, par);
+    // its receipts written straight into a kept entry, as a build's
+    // (voter.tl vt_rx_bld_on), so vt_settle's vt_rx_save files them without
+    // copying (1.3% of a follower's thread at 270k on n4, Dec 13 2026)
+    vt_rx_bld_on();
     if xe_sv_begin(par, ts, bf, gl, cb) == 0 {
         vt_sv_drop();
         vg_n_sv_why[VG_SV_W_OPEN] = wadd(vg_n_sv_why[VG_SV_W_OPEN], 1);
@@ -6273,7 +6293,9 @@ fn vg_bp_view(now: u64) -> u64 {
     if tot > VG_BP2_BCAP {
         return 0;
     }
-    let bb = bufaddr(vga_bp2_blk);
+    // built in the voter's rebuild buffer, which the slot keeping the
+    // block takes instead of copying it (voter.tl vt_keep_slot)
+    let bb = vt_skb_buf();
     let w = rlp_put_hdr_s(bb, VG_BP2_BCAP, 0, 0xc0, ob);
     if w > VG_BP2_BCAP || pn > VG_BP2_BCAP - w {
         return 0;
@@ -6335,7 +6357,9 @@ fn vg_bp_view(now: u64) -> u64 {
     // the streamed verify runs toward it
     let ch = np_ch;
     np_ch = 3;
+    vg_bp_skin = s + 1;              // vgb_bp_same: its list is the stream's records
     node_block(bufaddr(vga_bp2_d), mem_sl(bb, VG_BP2_BCAP, 0, tot), tot);
+    vg_bp_skin = 0;
     np_ch = ch;
     return 1;
 }
@@ -6464,6 +6488,10 @@ fn vg_bp_slots() -> u64 {
     return 0;
 }
 
+// Slot s + 1 while vgb_bp_skbuild hands on the block it rebuilt from that
+// slot's records (0 otherwise).
+var vg_bp_skin: u64;
+
 // TL_BP=1, 2: slot s's ended stream (what vgb_sx_* recorded, its digest)
 // equals the block b (n bytes, digest d) vgb_bp_parse just read: env
 // record, extra data, every transaction in order, digest. 1 equal.
@@ -6481,6 +6509,11 @@ fn vg_bp_slots() -> u64 {
     }
     if xn > 0 && mem_eq(mem_sl(re, VG_BP_ECAP, BP_ENV, xn), mem_sl(b, n, vg_bp_pxo, xn), xn) == 0 {
         return 0;
+    }
+    if vg_bp_skin == s + 1 {
+        // vgb_bp_skbuild's block: its list was written from these very
+        // records, in order (1.2% of a follower's thread compared again)
+        return 1;
     }
     let rx = mem_sl(bufaddr(vga_bp_rx), VG_BP_RCAP2, s * VG_BP_RCAP, VG_BP_RCAP);
     let rn = vg_bp_rxn[s];
