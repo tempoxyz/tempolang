@@ -101,6 +101,13 @@ before any vote, its parts streamed as it builds), proposed only in its view on 
 any other proposal drops it (its parts aborted). Never near an epoch boundary or while a
 streamed verify runs. The stats line adds " sl due/built/used/drop/fail".
 
+TL_VLEAD=1 (off by default; on in scripts/netbench/n4.sh) takes the shortcut on a follower
+too: when node_verify accepts a peer's block n and this validator leads v + 1, it builds and
+holds n + 1 on n's post-state at once, under the same rules (proposed only in v + 1 on that
+parent, else dropped). TL_VLEAD_MIN=<n> drops a verdict-time build of fewer than n
+transactions unsent so the proposal builds normally. n4 at 300k, 6 pairs: +0.9% with
+TL_VLEAD_MIN=16000 (230.9k -> 233.0k tx/s), a loss without it.
+
 ## Tests (tests/xe/multi.sh, the Hand)
 
 All on the hosted Hand (5 shared vCPUs: direction only), tests/xe/multi.sh's four STATE_FILES=xe

@@ -5151,6 +5151,37 @@ unitless vg_sl_view "a View kept plain: node_propose's view, as consensus passes
 unitless vg_sl_note.view "a View kept plain: node_propose's";
 unitless vg_sl_take.view "a View kept plain: node_propose's";
 
+// TL_VLEAD=1 (read once): the same held build after node_verify's 1 on a
+// peer's block of view v, when this validator leads v + 1 (vg_sl_build
+// waits for that leader to be known): the build starts at the verdict, not
+// at v's notarization, and is proposed only once v + 1 opens on that parent.
+var vg_vlk: [u8; 16] = "TL_VLEAD=";
+var vg_vl: VgSlOn;
+fn vg_vl_on() -> u64 {
+    if vg_vl == VgSlOn.Unread {
+        vg_vl = VgSlOn.Off;
+        if imp_env(bufaddr(vg_vlk), 9, 0) >= 1 {
+            vg_vl = VgSlOn.On;
+        }
+    }
+    if vg_vl == VgSlOn.On {
+        return 1;
+    }
+    return 0;
+}
+
+var vg_sl_vl: u64;                 // 1: the pending block was noted at a verdict (TL_VLEAD)
+var vg_vlm_k: [u8; 16] = "TL_VLEAD_MIN=";
+var vg_vlm: u64;
+var vg_vlm_r: u64;
+fn vg_vl_min() -> u64 {
+    if vg_vlm_r == 0 {
+        vg_vlm_r = 1;
+        vg_vlm = imp_env(bufaddr(vg_vlm_k), 13, 0);
+    }
+    return vg_vlm;
+}
+
 fn vg_sl_on() -> u64 {
     if vg_sl == VgSlOn.Unread {
         vg_sl = VgSlOn.Off;
@@ -5183,6 +5214,7 @@ fn vg_sl_on() -> u64 {
     vg_sl_view = view + 1;
     vg_sl_ep = e;
     vg_sl_st = VgSlSt.Due;
+    vg_sl_vl = 0;
     return 1;
 }
 
@@ -5248,6 +5280,12 @@ fn vg_sl_build() -> u64 {
     }
     vg_sl_st = VgSlSt.Held;
     vg_n_sl_built = wadd(vg_n_sl_built, 1);
+    if vg_sl_vl == 1 && pr_nsel < vg_vl_min() {
+        // TL_VLEAD: built at the verdict with too little ready (the parent's
+        // transactions still held): dropped, the proposal builds at its view
+        vg_sl_take(bufaddr(vga_sl_out), 0, vg_sl_ep, bufaddr(vga_sl_out));
+        return 0;
+    }
     return 1;
 }
 
@@ -7254,7 +7292,11 @@ fn vg_wait_noted() -> u64 {
     if r == 1 {
         vg_ver_ok = wadd(vg_ver_ok, 1);
         vd_ver_ok = wadd(vd_ver_ok, 1);
-        vg_spec_want(digest, sx_hook_view);
+        if vg_spec_want(digest, sx_hook_view) == 0 && vg_vl_on() == 1 {
+            if vg_sl_note(digest, sx_hook_view, sx_hook_epoch) == 1 {   // TL_VLEAD: built at once if we lead the next view
+                vg_sl_vl = 1;
+            }
+        }
         vg_nv(5, q);
     } else if r == 0 {
         vg_ver_bad = wadd(vg_ver_bad, 1);
