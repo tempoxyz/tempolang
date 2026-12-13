@@ -1835,6 +1835,13 @@ fn st_fc_final(cs: u64, n: u64, num: u64) -> u64 {
 // Candidate e (staged at epoch jep) freed when nothing wrote it since and
 // it is a zero, clean slot in the big table or the overlay; 1 when freed.
 fn st_sfree_one(e: u64, jep: u64) -> u64 {
+    return st_sfree_one_h(e, jep, 0, 0);
+}
+
+// st_sfree_one with record e's slot hash hv when hk is 1 (st_fc_run's
+// prefetch stage computed it from the record's account and key, which a
+// candidate's free does not change), else hashed here.
+fn st_sfree_one_h(e: u64, jep: u64, hk: u64, hv0: u64) -> u64 {
     let s = st_sr(e);
     let a = load64(s + ST_S_ACCT);
     if a == 0 || load64(s + ST_S_JEP) != jep || load64(s + ST_S_DIRTY) != 0 || load64(s + ST_S_MPEND) != 0 || st_is_zero32(s + ST_S_VAL) == 0 {
@@ -1842,7 +1849,10 @@ fn st_sfree_one(e: u64, jep: u64) -> u64 {
         return 0;
     }
     let ar = st_ar(a);
-    let hv = st_shv(a, s + ST_S_RAW);
+    let hv = hv0;
+    if hk != 1 {
+        hv = st_shv(a, s + ST_S_RAW);
+    }
     if st_stab == 0 {
         st_sfree_skip = wadd(st_sfree_skip, 1);
         return 0;
@@ -1870,19 +1880,22 @@ fn st_sfree_one(e: u64, jep: u64) -> u64 {
 
 // Between blocks: the queued ranges of blocks up to lim freed (a range
 // the ring wrote over since is lost); how many records.
-const ST_FC_PF = 16;       // candidates ahead whose records are prefetched
+const ST_FC_PF = 32;       // candidates ahead whose records are prefetched
 // ... and ST_FC_PF2 ahead (the record there by now): its home cell in the
 // slot table and its account's record (the free list's head), then
 // ST_FC_PF3 ahead (that cell's line there by now): the records of the run's
 // next cells, which st_sdel's shift rehashes. Each delete otherwise waits on
 // those misses one after another (sfr= ~32k a block at 450k tx/s: ~3.4 ms of
 // the leader's thread in st_sdel, between the build and the proposal).
-const ST_FC_PF2 = 8;
-const ST_FC_PF3 = 4;
-var st_fc_hv: [u64; 16];       // candidate k's home cell (hv & mask, + 1; 0 none) at k & 15
+const ST_FC_PF2 = 16;
+const ST_FC_PF3 = 8;
+// candidate k's record (0 none) and its slot hash, at k & 63: st_fc_run's
+// free takes the hash when the record there is still candidate k's
+var st_fc_he: [u64; 64];
+var st_fc_hv: [u64; 64];
 fn st_fc_pf2(cs: u64, k: u64) -> u64 {
     let e = load64(st_fc_at(wadd(cs, k)));
-    st_fc_hv[k & 15] = 0;
+    st_fc_he[k & 63] = 0;
     if e == 0 {
         return 0;
     }
@@ -1891,18 +1904,19 @@ fn st_fc_pf2(cs: u64, k: u64) -> u64 {
     if a == 0 || st_stab == 0 || st_scap == 0 {
         return 0;
     }
-    let h = st_shv(a, s + ST_S_RAW) & wsub(st_scap, 1);
-    st_fc_hv[k & 15] = wadd(h, 1);
+    let hv = st_shv(a, s + ST_S_RAW);
+    let h = hv & wsub(st_scap, 1);
+    st_fc_he[k & 63] = e;
+    st_fc_hv[k & 63] = hv;
     prefetch(wadd(st_stab, wmul(8, h)));
     prefetch(st_ar(a) + ST_A_FREE);
     return 0;
 }
 fn st_fc_pf3(k: u64) -> u64 {
-    let h1 = st_fc_hv[k & 15];
-    if h1 == 0 || st_stab == 0 || st_scap == 0 {
+    if st_fc_he[k & 63] == 0 || st_stab == 0 || st_scap == 0 {
         return 0;
     }
-    return st_fc_pf3t(st_stab, st_scap, wsub(h1, 1));
+    return st_fc_pf3t(st_stab, st_scap, st_fc_hv[k & 63] & wsub(st_scap, 1));
 }
 @span(tab, cap * 8) fn st_fc_pf3t(tab: u64, cap: u64, h: u64) -> u64 {
     let m = wsub(cap, 1);
@@ -1954,7 +1968,12 @@ fn st_fc_run(lim: u64) -> u64 {
                     st_fc_pf3(k + ST_FC_PF3);
                 }
                 let p = st_fc_at(wadd(cs, k));
-                freed = wadd(freed, st_sfree_one(load64(p), load64(p + 8)));
+                let e = load64(p);
+                let hk = 0;
+                if e != 0 && k >= ST_FC_PF2 && st_fc_he[k & 63] == e {
+                    hk = 1;
+                }
+                freed = wadd(freed, st_sfree_one_h(e, load64(p + 8), hk, st_fc_hv[k & 63]));
                 k = k + 1;
             }
         }
