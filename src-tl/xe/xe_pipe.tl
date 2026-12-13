@@ -1678,6 +1678,69 @@ machine XeSkp {
     * -> Held;
 }
 var xe_skp: XeSkp;                   // Held while xe_seal_keep_pre's hashes wait for the digest
+// The leader's last XSB_N sealed blocks, for admission's balances
+// (xe_src_adm.tl xsa_sbal): at slot k % XSB_N the build that sealed it
+// (xsb_seq + 1 when it sealed), 1 when the kernel's cache followed all of
+// it (xsb_pure: the leader's build, the cache live to the seal) and its
+// digest. x3_put_bal keeps each pathUSD balance it writes in xsb_bal's
+// plane for its build (xsb_cell: the build % XSB_N) stamped with the build
+// (xsb_seq + 1), so the committed head's values outlive the builds the
+// leader runs ahead of it; a write of the general segment (xe_x3.tl
+// x3_inv's x3_bal_sync) clears that stamp; every seal, sealed or not, ends
+// the build (xsb_seq + 1), so a dropped build's stamps match no block.
+// XA_SBR: the first build that stamped the account's record since it was
+// set (xe_idx.tl clears it), so a cell an earlier record at the index left
+// is not taken.
+// xsb_tid1: pathUSD's token id + 1 once admission named it (0: x3_put_bal
+// stamps nothing).
+const XSB_N = 4;
+const XSB_PL = 67108864;       // a plane: XE_MAXA cells of 32 bytes
+const XSB_BALB = 268435456;    // XSB_N planes
+var xsb_seq: u64;              // builds ended; the current one's stamp is xsb_seq + 1
+var xsb_k: u64;
+var xsb_run: [u64; 4];
+var xsb_pure: [u64; 4];
+var xsb_dg: [u8; 128];
+var xsb_tid1: u64;
+var xsb_bal: [u8; 268435456];  // per build plane, per account (lo, hi, build): the pathUSD balance x3_put_bal last wrote
+
+// Account i's cell in build r's plane of xsb_bal.
+@span(return, 32) @pre(i < XE_MAXA) fn xsb_cell(r: u64, i: u64) -> u64 {
+    return mem_sl(bufaddr(xsb_bal), XSB_BALB, XSB_PL * (r % XSB_N) + 32 * i, 32);
+}
+
+// x3_sealed: the build ends; when sealed (ok 1), out its digest and pure 1
+// when the kernel wrote every balance of it.
+@span(d32, 32) fn xsb_note(ok: u64, pure: u64, d32: u64) -> u64 {
+    if ok == 1 {
+        let s = xsb_k % XSB_N;
+        xsb_k = wadd(xsb_k, 1);
+        xsb_run[s] = wadd(xsb_seq, 1);
+        xsb_pure[s] = pure;
+        mem_copy(mem_sl(bufaddr(xsb_dg), 128, 32 * s, 32), d32, 32);
+    }
+    xsb_seq = wadd(xsb_seq, 1);
+    return 0;
+}
+
+// The build that sealed the node's committed head (imp_p_hash, the state
+// admission's reads see) when the cache followed that build to the seal
+// (each account whose XA_SBR it stamps holds the head's balance in
+// xsb_bal: the kernel wrote it last); 0 none.
+fn xsb_head() -> u64 {
+    if imp_p_hash == 0 {
+        return 0;
+    }
+    let s = 0;
+    while s < XSB_N fuel XSB_N {
+        if xsb_pure[s] == 1 && mem_eq(mem_sl(bufaddr(xsb_dg), 128, 32 * s, 32), imp_p_hash_m(), 32) == 1 {
+            return xsb_run[s];
+        }
+        s = s + 1;
+    }
+    return 0;
+}
+
 @span(d32, 32) fn xe_seal_keep(d32: u64) -> u64 {
     if xe_skp == XeSkp.Held {
         xe_skp = XeSkp.Off;

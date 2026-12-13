@@ -1153,6 +1153,34 @@ var xsn_newz: [u8; 64];
     return 0;
 }
 
+// The leader: account idx's cell set to the balance (lo, hi) at head
+// number hd, one the caller holds as the state's (xe_src_adm.tl xsa_sbal:
+// the kernel's cell the finalized tip's run wrote). 1 set; 0 no cell, or
+// a zero balance (left to xsn_bal_fill's read).
+fn xsn_bal_set(idx: u64, hd: u64, lo: u64, hi: u64) -> u64 {
+    if xsn_bal0 == 0 || idx >= xsn_baln || (lo | hi) == 0 {
+        return 0;
+    }
+    let c = xsn_balc(idx);
+    let s = load64(c);
+    store64(c, wadd(s | 1, 0));
+    store64(c + 8, wadd(hd, 1));
+    store64(c + 16, 0);
+    store64(c + 24, lo);
+    store64(c + 32, hi);
+    store64(c, wadd(s | 1, 1));
+    xsn_n_ref = wadd(xsn_n_ref, 1);
+    return 1;
+}
+
+// A hint ahead of xsn_bal_set(idx, ..): its cell. Reads nothing it writes.
+fn xsn_bal_pf(idx: u64) -> u64 {
+    if xsn_bal0 != 0 && idx < xsn_baln {
+        prefetch(xsn_balc(idx));
+    }
+    return 0;
+}
+
 // Admission's xe_adm_hot: the token's policy from the leader's table; a
 // token not there yet is asked for and not hot (the general tier): 2, so
 // xad_hotq does not keep that answer for the head and the next record of

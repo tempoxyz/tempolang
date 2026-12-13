@@ -60,6 +60,7 @@ const XA_HB = 168;     // record handles: balances[addr] per token id (XE_NTOK w
 const XA_RB = 200;     // the run that last read its balance per token id (XE_NTOK words)
 const XA_URUN = 232;   // the run that last read user_tokens[addr]
 const XA_UNZ = 240;    // 1 when that value was nonzero
+const XA_SBR = 248;    // the first run whose x3_put_bal wrote its pathUSD balance since the record was set (xe_pipe.tl xsb_cell; 0 none)
 
 // A token's record (XE_NTOK of them).
 const XT_REC = 256;
@@ -287,6 +288,7 @@ var xi_wpid: u64;      // with xi_ax: the process that may insert into the accou
     store64(r + XA_HU, 0);
     store64(r + XA_URUN, 0);
     store64(r + XA_UNZ, 0);
+    store64(r + XA_SBR, 0);
     let t = 0;
     while t < XE_NTOK fuel XE_NTOK {
         store64(r + XA_HB + 8 * t, 0);
@@ -376,6 +378,7 @@ var xic_nhit: u64;                // records filled from the cache
     store64(r + XA_HU, 0);
     store64(r + XA_URUN, 0);
     store64(r + XA_UNZ, 0);
+    store64(r + XA_SBR, 0);
     let t = 0;
     while t < XE_NTOK fuel XE_NTOK {
         store64(r + XA_HB + 8 * t, 0);

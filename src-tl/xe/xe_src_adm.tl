@@ -294,6 +294,72 @@ fn xsa_upf(j: u64, u: u64, stage: u64) -> u64 {
     return xin_lpf(xsa_us[j], xsa_ur[j], stage);
 }
 
+// The senders xsa_flush picked (xsa_us / xsa_ur, u of them) whose
+// balance the committed head's build wrote last (xe_pipe.tl xsb_head: the
+// leader's own block, the kernel's alone, xsb_cell's stamp): admission's cell set from
+// the kernel's (xe_seam_node.tl xsn_bal_set), not read again from the
+// state, which holds the same value; the rest kept, in order, for
+// xin_lread. How many are kept. TL_XSA_SBOFF=1: every one kept.
+var xsa_n_sb: u64;
+var xsa_sbk: [u8; 16] = "TL_XSA_SBOFF=";
+enum XsaSbOn {
+    Unread,
+    On,
+    Off,
+}
+var xsa_sbo: XsaSbOn;
+fn xsa_sbal(u: u64) -> u64 {
+    if xsa_sbo == XsaSbOn.Unread {
+        xsa_sbo = XsaSbOn.On;
+        if xe_getenv(bufaddr(xsa_sbk), 13) == 1 {
+            xsa_sbo = XsaSbOn.Off;
+        }
+    }
+    if xsa_sbo != XsaSbOn.On || xi_ax != 1 {
+        return u;
+    }
+    let t = xin_lptid();
+    if t >= XE_NTOK {
+        return u;
+    }
+    xsb_tid1 = wadd(t, 1);
+    let hr = xsb_head();
+    if hr == 0 || u == 0 {
+        return u;
+    }
+    let o = 0;
+    let j = 0;
+    while j < u && j < XSA_U fuel XSA_U {
+        let ja = wadd(j, 8);
+        if ja < u && ja < XSA_U {
+            let sa = xsa_us[ja];
+            if sa < XE_MAXA {
+                prefetch(xi_rec(sa) + XA_SBR);
+                prefetch(xsb_cell(hr, sa));
+                xsn_bal_pf(sa);
+            }
+        }
+        let si = xsa_us[j];
+        let ok = 0;
+        if si < XE_MAXA {
+            let c = xsb_cell(hr, si);
+            let f = load64(xi_rec(si) + XA_SBR);
+            if load64(c + 16) == hr && f != 0 && f <= hr {
+                ok = xsn_bal_set(si, xin_lhd, load64(c), load64(c + 8));
+            }
+        }
+        if ok == 1 {
+            xsa_n_sb = wadd(xsa_n_sb, 1);
+        } else if o < XSA_U {
+            xsa_us[o] = si;
+            xsa_ur[o] = xsa_ur[j];
+            o = o + 1;
+        }
+        j = j + 1;
+    }
+    return o;
+}
+
 // The pending refs sent back, each on the fin ring of the admission shard
 // whose pool slots hold it (xe_in.tl xin_rsh; one shard: all on its ring),
 // in queue order on each.
@@ -341,6 +407,7 @@ fn xsa_flush() -> u64 {
             k = wadd(k, 1);
         }
     }
+    u = xsa_sbal(u);
     let j = 0;
     while j < u && j < XSA_U fuel XSA_U {
         xsa_upf(j + 16, u, 0);

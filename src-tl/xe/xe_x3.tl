@@ -1567,6 +1567,10 @@ fn x3_rm_mask() -> u64 {
 // (the general segment): refreshed in place from the slot record's value
 // now when the cell is cached (no read through the state).
 @pre(t < XE_NTOK && i < XI_MAX) fn x3_bal_sync(t: u64, i: u64, j: u64) -> u64 {
+    if wadd(t, 1) == xsb_tid1 && i < XE_MAXA {
+        // not the kernel's alone: admission reads it (xe_pipe.tl xsb_bal)
+        store64(xsb_cell(wadd(xsb_seq, 1), i) + 16, 0);
+    }
     if i == xi_fm {
         return 0;                    // the fee manager's are read every block (xe_fee)
     }
@@ -3790,6 +3794,13 @@ fn x3_r3_tick(n: u64) -> u64 {
 @unspecced("writes each balance into its store record through xn_wr: no term names a store record") @cell(balance) fn x3_put_bal() -> u64 {
     let v = x3_s(X3_SV);
     let n = x3_dn;
+    // pathUSD's token id + 1 while admission takes the run's balances from
+    // the kernel's cells (xe_src_adm.tl xsa_sbal): each one written here is
+    // stamped with the run (xe_pipe.tl xsb_cell); 0: none, nothing stamped
+    let sbt = XE_NTOK;
+    if xsb_tid1 != 0 && x3_vm == 0 {
+        sbt = wsub(xsb_tid1, 1);
+    }
     let q = 0;
     while q < n fuel X3_DLN {
         // the account's xi record (its key and handles) 16 ahead, then the
@@ -3814,6 +3825,9 @@ fn x3_r3_tick(n: u64) -> u64 {
                 if ia < XE_MAXA {
                     prefetch(xe_cell(ta, ia));
                 }
+                if ta == sbt && ia < XE_MAXA {
+                    prefetch(xsb_cell(wadd(xsb_seq, 1), ia));
+                }
             }
         }
         let e = load64(mem_sl(x3_dlm(), X3_DLB, 8 * q, 8));
@@ -3829,6 +3843,16 @@ fn x3_r3_tick(n: u64) -> u64 {
                 return 0;
             }
             store64(r + XA_HB + 8 * t, h);
+            if t == sbt && i < XE_MAXA {
+                let sr = wadd(xsb_seq, 1);
+                if load64(r + XA_SBR) == 0 {
+                    store64(r + XA_SBR, sr);
+                }
+                let sc = xsb_cell(sr, i);
+                store64(sc, load64(c));
+                store64(sc + 8, load64(c + 8));
+                store64(sc + 16, sr);
+            }
             x3_r3_tick(1);
         }
         q = q + 1;
@@ -4612,6 +4636,11 @@ fn x3_cf_count(h: u64) -> u64 {
             c = c + 1;
         }
     }
+    let pure = 0;
+    if xe_mode == 3 && ok == 1 && x3_vm == 0 && x3_live == X3Live.Live {
+        pure = 1;
+    }
+    xsb_note(ok, pure, out);
     x3_live = X3Live.Off;
     return 0;
 }
