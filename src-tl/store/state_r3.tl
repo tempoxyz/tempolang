@@ -124,6 +124,7 @@ var sr3_env: [u8; 65536];
 var sr3_envn: u64;
 var sr3_k_on: [u8; 16] = "TL_FULL_R3=";
 var sr3_k_w: [u8; 16] = "TL_FULL_R3_W=";
+var sr3_k_pw: [u8; 8] = "TL_PW=";
 var sr3_k_fl: [u8; 24] = "TL_FULL_R3_FLUSH=";
 var sr3_k_st: [u8; 24] = "TL_FULL_R3_STATS=";
 var sr3_k_mx: [u8; 24] = "TL_FULL_R3_MAXMB=";
@@ -317,6 +318,11 @@ var sr3_prepd: Sr3Prepd;
     }
     sr3_cfgd = Sr3Cfgd.Ready;
     sr3_prep();
+    // TL_PW=<n> (xe/xe_pw.tl): the slab, journal and dirty list shared now,
+    // while empty (store/state.tl st_pa_early)
+    if sr3_getenv(bufaddr(sr3_k_pw), 6, 0) != 0 {
+        st_pa_early();
+    }
     if sr3_getenv(bufaddr(sr3_k_on), 11, 0) != 1 {
         return 0;
     }
@@ -852,6 +858,52 @@ fn sr3_early() -> u64 {
     sr3_ns_stream = wadd(sr3_ns_stream, wsub(r3s_now(), t0));
     sr3_n_early = wadd(sr3_n_early, 1);
     return 1;
+}
+
+// xe's parallel writes (xe/xe_x4.tl x4p_*): 1 when the parties' records may
+// go to r3 from their staging (the early stream would run now, sr3_early's
+// test, and the catch-up list has room for n more).
+fn sr3_pa_ok(n: u64) -> u64 {
+    if st_r3 == StR3.Tries || sr3_up == Sr3Up.Down || st_in_block == StBlock.Between || sr3_inl == 1 || r3_isprod() == 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// 1 when the catch-up list takes n more records (the parties then put
+// their marks), else 0 with the list full from here (sr3_pend_s's rule:
+// once full, no record is listed or marked until it is emptied).
+fn sr3_pa_pend(n: u64) -> u64 {
+    if sr3_pfull == Sr3Lists.Full {
+        return 0;
+    }
+    if sr3_psn > SR3_PMAX || n > SR3_PMAX - sr3_psn {
+        sr3_pfull = Sr3Lists.Full;
+        return 0;
+    }
+    return 1;
+}
+
+// One staged write to r3 (owner and hslot the hashed keys, val the value),
+// record s listed for the tries' catch-up when pend is 1 (its party put the
+// mark, as sr3_pend_s does).
+@span(owner, 32, hslot, 32, val, 32) fn sr3_pa_slot(owner: u64, hslot: u64, val: u64, s: u64, pend: u64) -> u64 {
+    r3_slot(r3_prod(Sr3Site.Slot), owner, hslot, val);
+    sr3_n_slot = wadd(sr3_n_slot, 1);
+    if pend == 1 {
+        let k = sr3_psn;
+        if k < SR3_PMAX {
+            store64(sr3_ps_s() + 8 * k, s);
+            sr3_psn = k + 1;
+        }
+    }
+    return 0;
+}
+
+// After the staged writes: r3's tries moved (sr3_early's mark).
+fn sr3_pa_end() -> u64 {
+    st_tgen = wadd(st_tgen, 1);
+    return 0;
 }
 
 // r3 started now, between blocks, over the tries when they hold the

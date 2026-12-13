@@ -47,3 +47,6 @@ xe/xe_seal.tl:xsl_ltot the streamed block's transaction count to the seal helper
 xe/xe_x4.tl:x4k_keys the key workers' posts (TL_X3_KW): each worker's H0 and H1, then its REQ word written last, then FUTEX_WAKE; every output is per position (disjoint bytes), and L reads them only after x4k_wait saw that worker's DONE equal to the post; no harness yet
 xe/xe_x4.tl:x4k_main a key worker's loop (TL_X3_KW): sleeps on its REQ word, runs its part, then DONE written last and FUTEX_WAKE; dies with L (PDEATHSIG); no harness yet
 xe/xe_x4.tl:x4k_wait L's wait for a key worker's DONE word (a spin, then FUTEX_WAIT of at most 2 ms; a dead worker's part run by L); no harness yet
+xe/xe_pw.tl:pw_main a party helper's loop (TL_PW): sleeps on its REQ word, runs its party over the post's words, then DONE written last and FUTEX_WAKE; dies with its caller (PDEATHSIG); no harness yet
+xe/xe_pw.tl:pw_post the caller's post to the party helpers (TL_PW): the post's words, then each helper's REQ word written last, then FUTEX_WAKE; each record has one party (pw_part), and the caller reads a helper's answer only after pw_wait saw its DONE equal to the post; no harness yet
+xe/xe_pw.tl:pw_wait the caller's wait for a party helper's DONE word (a spin, then FUTEX_WAIT of at most 2 ms; a dead helper halts the caller: its writes are not known); no harness yet

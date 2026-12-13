@@ -4207,8 +4207,8 @@ fn pr_fx_reap(st: u64) -> u64 {
     if ovl_on() == 0 || vt_self_check != 0 || (if_par_veto != IfParVeto.Off && ovl_kid_on() == 0) || if_root_here != 0 {
         return pr_sp_build(parent, view, ts_ms);
     }
-    if pr_fx == 0 {
-        return pr_sp_build(parent, view, ts_ms);     // no mapping (pr_fx_init): built here
+    if pr_fx == 0 || pw_live() == 1 {
+        return pr_sp_build(parent, view, ts_ms);     // no mapping (pr_fx_init), or the tables shared with xe's party helpers (xe/xe_pw.tl pw_live): built here
     }
     let h = pr_fxm();
     pr_fx_gen = wadd(pr_fx_gen, 1);

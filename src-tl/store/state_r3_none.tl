@@ -80,6 +80,20 @@ fn sr3_post() -> u64 {
     return 0;
 }
 
+// No engine: the parties' records are marked dirty (xe/xe_x4.tl x4p_*).
+@total fn sr3_pa_ok(n: u64) -> u64 {
+    return 0;
+}
+@total @span(owner, 32, hslot, 32, val, 32) fn sr3_pa_slot(owner: u64, hslot: u64, val: u64, s: u64, pend: u64) -> u64 {
+    return 0;
+}
+@total fn sr3_pa_end() -> u64 {
+    return 0;
+}
+@total fn sr3_pa_pend(n: u64) -> u64 {
+    return 0;
+}
+
 // No engine: no workers read the tries (state_r3.tl's pool generation).
 @total fn sr3_pool_w() -> u64 {
     return 0;

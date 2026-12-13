@@ -51,6 +51,8 @@ xe/xe_x3.tl
 # TL_XE=4: the leader only orders (docs/engine/xe_shard_exec.md); stage 1,
 # the sealer process: the hot segment's receipts and receipts root off L
 xe/xe_x4.tl
+# party writes: x3_put_nonce_at's existing records over helper processes (TL_PW)
+xe/xe_pw.tl
 # TL_X3_COV=1: x3's ring and seen table loaded whole, over disk3 by its
 # feeder off L (docs/engine/xe_x3.md "Coverage")
 xe/xe_x3r.tl

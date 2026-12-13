@@ -3193,6 +3193,9 @@ const ST_HB = 4096;
 // 0: the slot slab is shared until st_unshare_slab; 1: not (left private).
 // The slab's whole pages: st_init's mapping, from a page boundary.
 fn st_share_slab() -> u64 {
+    if st_pa != StPa.Off {
+        return 0;                   // shared already, for good (st_pa_early)
+    }
     if st_sfd != 0 || st_sn != 0 || st_sslab == 0 {
         return 1;
     }
@@ -3222,6 +3225,220 @@ fn st_unshare_slab() -> u64 {
     }
     st_sfd = 0;
     return 0;
+}
+
+// ---- parallel value writes (TL_X3_PW=1: xe/xe_x4.tl x4p_*) ---------------
+// xe's key workers (forked once, after st_pa_share) write the hot segment's
+// ring slots and evicted seen entries beside L: records that exist, found
+// by the handles x3 keeps, each record by one party (its address picks the
+// party), so no record has two writers. For that the slot slab, the journal
+// and the slots' dirty list are remapped shared once at startup, between
+// blocks and before the workers fork (st_pa_share: memfds holding their
+// bytes; every process forked earlier keeps its own copy, and the forks that
+// would write the state (node/propose.tl pr_fork's build child) build here
+// instead while it is on). A party journals each record it writes into its
+// own range of the journal and lists the records it dirtied in its own range
+// of the dirty list; L closes the gaps after the parties (st_pa_close).
+machine StPa {
+    Off, Shared, On;
+    Off -> Shared;
+    Shared -> On;
+}
+var st_pa: StPa;                // Shared: the slab or the journal shared, the writes stay on L; On: all three
+var st_pa_nm: [u8; 16];         // the memfds' name
+
+
+// TL_PW (store/state_r3.tl sr3_cfg, right after st_init, before the load):
+// the slot slab, the journal and the dirty slots' list made shared now,
+// while all three are empty: the slab by a memfd over its range
+// (st_shm_over, which st_share_slab uses for a parallel load and which the
+// slab keeps from here: st_share_slab and st_unshare_slab leave it), the
+// journal and the list as fresh shared mappings of their fixed sizes. 1
+// when all three are shared (st_pa On).
+var st_pa_fd: u64;              // the slab's memfd (kept open)
+fn st_pa_early() -> u64 {
+    if st_pa != StPa.Off || st_ready == StReady.Unset || st_sslab == 0 || st_sn != 0 || st_sfd != 0 || st_jn != 0 || st_dsn != 0 || st_in_block != StBlock.Between {
+        return 0;
+    }
+    store64(bufaddr(st_pa_nm), 0x61705f6c7374736c);
+    store64(bufaddr(st_pa_nm) + 8, 0);
+    // (the private ones they replace are left mapped: once, at startup)
+    st_j = st_shmap(ST_J_B);
+    if st_j == 0 {
+        st_j = mpt_block(ST_J_B, 1);
+        return 0;
+    }
+    st_ds = st_shmap(ST_D_B);
+    if st_ds == 0 {
+        st_ds = mpt_block(ST_D_B, 1);
+        return 0;
+    }
+    let ls = wmul(wadd(st_sbytes, 4095) / 4096, 4096);
+    let fd = st_shm_over(st_sslab, ls, load64(bufaddr(st_pa_nm)));
+    if fd == 0 {
+        return 0;
+    }
+    st_pa_fd = fd;
+    os_madv(st_sslab, st_sbytes, 14);
+    st_pa = StPa.Shared;
+    st_pa = StPa.On;
+    return 1;
+}
+
+// The tables' owner before its helpers fork (xe/xe_pw.tl pw_start): 1 when
+// st_pa_early shared them, between blocks.
+fn st_pa_share() -> u64 {
+    if st_pa == StPa.On && st_in_block == StBlock.Between && st_nojr == 0 && st_fetch == 0 && st_trk != StTrack.On && st_canary == 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// 1 while the slab or the journal is shared (a fork that writes the state
+// must not run: node/propose.tl pr_fork).
+@total fn st_pa_shared() -> u64 {
+    if st_pa == StPa.Off {
+        return 0;
+    }
+    return 1;
+}
+
+// 1 when the parties may write now: shared, inside a block, journaling, and
+// room for n more journal entries and dirty slots.
+fn st_pa_room(n: u64) -> u64 {
+    if st_pa != StPa.On || st_ready == StReady.Unset || st_in_block != StBlock.Open || st_nojr != 0 || st_trk == StTrack.On || st_canary != 0 || st_fetch != 0 {
+        return 0;
+    }
+    if st_jn > ST_J_CAP || n > ST_J_CAP - st_jn || st_dsn > ST_D_CAP || n > ST_D_CAP - st_dsn {
+        return 0;
+    }
+    return 1;
+}
+
+// A party's write of slot record s (a handle x3 kept) of account record a
+// to v32, when s is a's record of slot k32 (st_hint_slot's check; sn the
+// slab's records at the post): its old value journaled at journal entry ji
+// (always, so a party's entries fill its range: a record journaled already
+// this epoch gets a second entry, which the undo applies after the first),
+// the value written, s marked dirty. 0: not that record (nothing written);
+// 1: written; 2: written and newly dirty (the caller lists it).
+// With sm 1 or 2 (the early stream to r3 runs: store/state_r3.tl
+// sr3_pa_ok) a record not dirty yet is not marked: it goes to r3 from the
+// party's staging instead, the 80 bytes at stg (0 the record, 8 1 when this
+// party put its catch-up mark (sm 1 only: 2 when the list is full), 16 its trie key, 48 its value), and 3 is
+// returned. L's stream then never reads a record another core wrote.
+@span(k32, 32, v32, 32, stg, 80) fn st_pa_put(s: u64, a: u64, k32: u64, v32: u64, ji: u64, jep: u64, sn: u64, stg: u64, sm: u64) -> u64 {
+    if st_sslab == 0 || s < st_sslab || sn > st_slim {
+        return 0;
+    }
+    let i = (s - st_sslab) / ST_S_SIZE;
+    if i >= sn || s - st_sslab != wmul(ST_S_SIZE, i) {
+        return 0;
+    }
+    let r = st_srec(i);
+    if load64(r + ST_S_ACCT) != a || veq(r + ST_S_RAW, k32, 32) == 0 {
+        return 0;
+    }
+    let jr = st_jent(ji);
+    store64(jr, 2);
+    store64(jr + 8, r);
+    st_cp32(jr + 32, r + ST_S_VAL);
+    store64(r + ST_S_JEP, jep);
+    if st_eq(r + ST_S_VAL, v32, 32) == 1 {
+        return 1;
+    }
+    st_cp32(r + ST_S_VAL, v32);
+    if load64(r + ST_S_DIRTY) != 0 {
+        return 1;
+    }
+    if sm != 0 {
+        store64(stg, r);
+        store64(stg + 8, 0);
+        if sm == 1 && load64(r + ST_S_MPEND) == 0 {
+            store64(r + ST_S_MPEND, 1);
+            store64(stg + 8, 1);
+        }
+        st_cp32(stg + 16, r + ST_S_HSLOT);
+        st_cp32(stg + 48, v32);
+        return 3;
+    }
+    store64(r + ST_S_DIRTY, 1);
+    return 2;
+}
+
+// Account record a's trie key (the parties' records' owner for r3).
+@span(return, 32) fn st_pa_hkey(a: u64) -> u64 {
+    return mpt_sl(st_ar(a), ST_A_SIZE, ST_A_HKEY, 32);
+}
+
+// Dirty slots' list entry k (a party's range of it) names record s.
+fn st_pa_dput(k: u64, s: u64) -> u64 {
+    if k >= ST_D_CAP || st_ds == 0 {
+        return 0;
+    }
+    store64(st_ds_s() + 8 * k, s);
+    return 0;
+}
+
+// L after the parties: n journal entries from src moved down to dst, and
+// n dirty list entries from dsrc to ddst (dst <= src, ddst <= dsrc).
+fn st_pa_move(dst: u64, src: u64, n: u64, ddst: u64, dsrc: u64, dn: u64) -> u64 {
+    if dst < src {
+        let k = 0;
+        while k < n && k < ST_J_CAP fuel ST_J_CAP {
+            let a = st_jent(wadd(dst, k));
+            let b = st_jent(wadd(src, k));
+            let o = 0;
+            while o < 16 fuel 16 {
+                store64(a + 8 * o, load64(b + 8 * o));
+                o = o + 1;
+            }
+            k = k + 1;
+        }
+    }
+    if ddst < dsrc && st_ds != 0 {
+        let ds = st_ds_s();
+        let k2 = 0;
+        while k2 < dn && k2 < ST_D_CAP fuel ST_D_CAP {
+            let a2 = wadd(ddst, k2);
+            let b2 = wadd(dsrc, k2);
+            if a2 < ST_D_CAP && b2 < ST_D_CAP {
+                store64(ds + 8 * a2, load64(ds + 8 * b2));
+            }
+            k2 = k2 + 1;
+        }
+    }
+    return 0;
+}
+
+// L after the parties: the journal's and the dirty list's new ends.
+fn st_pa_close(jn: u64, dsn: u64) -> u64 {
+    if jn > ST_J_CAP || dsn > ST_D_CAP || jn < st_jn || dsn < st_dsn {
+        return 0;
+    }
+    if jn > st_jn || dsn > st_dsn {
+        st_root_ok = RootCache.Stale;
+    }
+    st_jn = jn;
+    if st_jn > st_jmax {
+        st_jmax = st_jn;
+    }
+    st_dsn = dsn;
+    return 1;
+}
+
+// The journal's and the dirty list's ends and the epoch, for the post.
+@total fn st_pa_jn() -> u64 {
+    return st_jn;
+}
+@total fn st_pa_dsn() -> u64 {
+    return st_dsn;
+}
+@total fn st_pa_jep() -> u64 {
+    return st_jep;
+}
+@total fn st_pa_sn() -> u64 {
+    return st_sn;
 }
 
 // keccak(slot) into the slot records lo..hi of the slab.

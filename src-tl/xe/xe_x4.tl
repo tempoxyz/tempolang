@@ -410,6 +410,7 @@ fn x4_spawn(me: u64, w: u64) -> u64 {
 @init fn x4_warm() -> u64 {
     x4_start();
     x4k_start();
+    pw_start();                      // TL_PW: the tables shared, the party helpers forked (xe_pw.tl)
     xrl_start();
     return 0;
 }
@@ -472,7 +473,8 @@ var x4k_why: u64;                  // L: 0 not asked (TL_X3_KW unset), 1 running
 // them private when still 0), under TL_XE=4 and TL_X3_KW>=1 only.
 var x4k_tsm: u64;                  // the shared x3_tsm_p made here (0: none)
 fn x4k_pre() -> u64 {
-    if x3_tsm_p != 0 || x3_mkm_p != 0 || xe_mode_env() != 4 || imp_env(bufaddr(x4k_k), 9, 0) == 0 {
+    pw_pre();                        // TL_PW: the ring handles shared (xe_pw.tl)
+    if x3_tsm_p != 0 || x3_mkm_p != 0 || xe_mode_env() != 4 || (imp_env(bufaddr(x4k_k), 9, 0) == 0 && pw_env() == 0) {
         return 0;
     }
     x3_tsm_p = nd_mmap_shared(X3_TSB);
@@ -1160,6 +1162,20 @@ fn x4_print(t: u64) -> u64 {
     put_num(x4k_n_wus);
     put(':');
     put_num(x4k_n_late);
+    put(' '); put('p'); put('w'); put('=');
+    put_num(pw_nw);
+    put(':');
+    put_num(pw_n_job);
+    put(':');
+    put_num(pw_n_us);
+    put(':');
+    put_num(pw_n_wus);
+    put(':');
+    put_num(pw_n_fb);
+    put(':');
+    put_num(pw_n_stg);
+    put(':');
+    put_num(pw_why);
     put(' '); put('x'); put('4'); put('_'); put('g'); put('e'); put('n'); put('=');
     put_num(x4_n_gen);
     put(' '); put('x'); put('4'); put('_'); put('e'); put('a'); put('r'); put('l'); put('y'); put('=');

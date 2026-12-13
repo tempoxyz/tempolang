@@ -2431,6 +2431,7 @@ fn x3_spf_old(i: u64, h: u64, nm: u64) -> u64 {
 // when its slot has a record handle, which the write takes instead).
 const X3_HVN = 64;                 // > X3_PFD: a position's entry outlives its write
 var x3_hv_g: u64;                  // the pass (x3_put_nonce_at's call)
+var x3_pw: u64;                    // 1: this pass's existing records written by the parties (xe_pw.tl pw_post, pw_join)
 var x3_hv_t: [u64; 64];
 var x3_hv_a: [u64; 64];
 var x3_hv_s: [u64; 64];
@@ -2469,7 +2470,7 @@ fn x3_spf_new(i: u64, h: u64, nm: u64) -> u64 {
             xn_spf(nm, x3_rec(a) + XR_SEEN, 0);
         }
         let pa = load64(x3_tsp(a) + X3_TPOS);
-        if pa < XE_RN {
+        if pa < XE_RN && (x3_pw == 0 || load64(x3_tsp(a) + X3_TFL) == 0) {
             if ac != 0 && load64(x3_hdl(pa)) == 0 {
                 let hr = xn_shv(ac, x3_tsp(a) + X3_TRK);
                 x3_hv_r[j] = hr;
@@ -2488,7 +2489,7 @@ fn x3_spf_new(i: u64, h: u64, nm: u64) -> u64 {
             xn_spf(nm, x3_rec(b) + XR_SEEN, 1);
         }
         let pb = load64(x3_tsp(b) + X3_TPOS);
-        if pb < XE_RN {
+        if pb < XE_RN && (x3_pw == 0 || load64(x3_tsp(b) + X3_TFL) == 0) {
             if jb < X3_HVN && x3_hv_r[jb] != 0 && load64(x3_hdl(pb)) == 0 {
                 xn_spfh(x3_hv_r[jb], 1, 0);
             } else {
@@ -3871,10 +3872,23 @@ fn x3_r3_tick(n: u64) -> u64 {
         return 0;
     }
     let nm = xe_fixa_nm();
+    // TL_PW: the writes of existing records (the evicted hashes' seen
+    // entries, the held ring slots) on the helpers and here at once
+    // (xe_pw.tl pw_post, pw_join); the loops below then write the rest
+    let pw = XE_U64;
+    if pw_post(h0, h, nm) == 0 {
+        pw = pw_join();
+    }
+    x3_pw = 0;
+    let i = h0;
+    if pw != XE_U64 {
+        x3_pw = 1;
+        x3_r3_tick(pw);
+        i = h;
+    }
     let v = x3_s(X3_SV);
     let z = x3_s(X3_SK);
     hd_zero(z, 32);
-    let i = h0;
     while i < h fuel PR_MAXTX {
         x3_spf_old(i, h, nm);
         let x = x3_tsp(i);
@@ -3927,6 +3941,8 @@ fn x3_r3_tick(n: u64) -> u64 {
                 ha = 0;
             }
             wr = xn_wr_hv(nm, x2 + X3_TRK, x2 + X3_TRTR, r + XR_REPLAY, 1, ha, hr);
+        } else if x3_pw == 1 {
+            wr = load64(hd);         // written by the parties (xe_pw.tl)
         } else {
             wr = xn_ring_wr(p2, nm, x2 + X3_TRK, load64(hd), r + XR_REPLAY);
         }
@@ -3935,7 +3951,7 @@ fn x3_r3_tick(n: u64) -> u64 {
             return 0;
         }
         store64(hd, wr);
-        x3_r3_tick(2);
+        x3_r3_tick(2 - x3_pw);
         i2 = i2 + 1;
     }
     if h > h0 {
