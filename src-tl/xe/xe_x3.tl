@@ -1842,6 +1842,15 @@ fn x3_ring_sync(p0: u64, cnt: u64) -> u64 {
 
 // The node's ring pointer, XE_RN when it did not read.
 fn x3_node_ptr() -> u64 {
+    // TL_XE_S: once the state process writes the hot segment, L's tables
+    // hold the ring pointer of the fork; x3's own is the node's
+    if x4s_live() == 1 {
+        let p0 = load64(xe_misc() + XM_PTR);
+        if p0 >= XE_RN {
+            return XE_RN;
+        }
+        return p0;
+    }
     let kp = mem_sl(x3_sbm(), X3_SB, X3_SKP, 32);
     let v = x3_s(X3_SV);
     if xn_rd(xe_fixa_nm(), kp, xe_hptr, v) == 0 || hd_iszero(v, 24) == 0 {
@@ -4069,10 +4078,16 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
         if h > PR_MAXTX || k0 > h {
             return XE_U64;           // (never: xe_sv_chunk ran k0 .. h) the stream ends
         }
-        x3_put_bal();
+        if x4s_on() == 1 {
+            x4s_hot(k0, h);              // TL_XE_S: written by the state process (xe_x4.tl)
+        } else {
+            x3_put_bal();
+        }
         x3_ser = wadd(x3_ser, 1);        // the next chunk lists its cells again
         x3_dn = 0;
-        x3_put_nonce_at(k0, h);
+        if x4s_on() == 0 {
+            x3_put_nonce_at(k0, h);
+        }
         let bl = imp_bloom_m();
         let b = xe_rtm();
         let b2 = xe_rt2m();
@@ -4145,7 +4160,10 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
     }
     let t0 = imp_now_us();
     x3_r3c = 0;
-    if h > 0 {
+    if h > 0 && x4s_on() == 1 {
+        x4s_hot(0, h);                   // TL_XE_S: written by the state process (xe_x4.tl)
+        x3_dn = 0;
+    } else if h > 0 {
         x3_put_bal();
         x3_put_nonce_at(0, h);
         // exec's per-block cache reads the node state again (tempo.tl

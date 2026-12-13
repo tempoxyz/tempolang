@@ -411,6 +411,7 @@ fn x4_spawn(me: u64, w: u64) -> u64 {
     x4_start();
     x4k_start();
     xrl_start();
+    x4s_start();
     return 0;
 }
 
@@ -472,12 +473,24 @@ var x4k_why: u64;                  // L: 0 not asked (TL_X3_KW unset), 1 running
 // them private when still 0), under TL_XE=4 and TL_X3_KW>=1 only.
 var x4k_tsm: u64;                  // the shared x3_tsm_p made here (0: none)
 fn x4k_pre() -> u64 {
-    if x3_tsm_p != 0 || x3_mkm_p != 0 || xe_mode_env() != 4 || imp_env(bufaddr(x4k_k), 9, 0) == 0 {
+    if x3_tsm_p != 0 || x3_mkm_p != 0 || xe_mode_env() != 4 || (imp_env(bufaddr(x4k_k), 9, 0) == 0 && x4s_env() == 0) {
         return 0;
     }
     x3_tsm_p = nd_mmap_shared(X3_TSB);
     x3_mkm_p = nd_mmap_shared(X3_MKA);
     x4k_tsm = x3_tsm_p;
+    // TL_XE_S=1: the balances and the account index too (the state
+    // process reads them: x4s_*), when not mapped yet
+    if x4s_env() == 1 {
+        if xe_m == 0 {
+            xe_m = nd_mmap_shared(XE_BYTES);
+            x4s_why = x4s_why | 1;
+        }
+        if xi_acc == 0 {
+            xi_acc = nd_mmap_shared(XI_RB);
+            x4s_why = x4s_why | 2;
+        }
+    }
     return 0;
 }
 
@@ -648,6 +661,306 @@ fn x4k_keys(h: u64) -> u64 {
         x4k_n_job = wadd(x4k_n_job, 1);
     }
     x4k_n_wus = wadd(x4k_n_wus, wsub(imp_now_us(), t0));
+    return 0;
+}
+
+// ---- S: the state process (TL_XE_S=1, a bench prototype) ----------------------------
+//
+// With TL_XE_S=1 under TL_XE=4, a child S forked once at startup (x4_warm,
+// after the sealer and the key workers, before r3 has started) keeps the
+// node's tables (store/state.tl, forked with them, no fork skip) and owns
+// r3: L detaches from r3 (store/state_r3.tl sr3_detach) and S repins it
+// (sr3_repin), so r3's first root starts its workers from S. Per block L
+// does not write the hot segment into its own tables: it posts the hot
+// segment to S (x4s_hot: positions, the dirty balance cells, the ring
+// pointer and fee flags, the refs), and S runs x3_put_bal and
+// x3_put_nonce_at over its own tables with xe's arenas mapped shared (the
+// balances, the account index, the per-position scratch: x4s_env), streams
+// them to r3 as it writes (sr3_early), and at L's root post (x4s_post) roots
+// and commits its block (st_begin_any .. st_commit_one); L takes the root
+// for its header (x4s_take). L's journal, seal walk and r3 stream then carry
+// the general segment alone.
+// Prototype limits (bench only): the general segment's writes are not
+// sent to S (its root misses them), L's own reads of hot keys see the
+// tables as of the fork, S keeps no overlays (no undo, no fork switch, no
+// history), the RPC's state reads are L's.
+const X4S_C = 3072;                // S's control words in x4k_m: 0 L's posts (sequence), 64 S's done, 128 S's pid word
+const X4S_Q = 3328;                // post q's slot at X4S_Q + 64 (q % 4): 0 kind (1 hot, 2 close), 8 block number, 16 h0, 24 h, 32 cells, 40 ring pointer, 48 fee flags (bit t: x3_fu[t])
+const X4S_RT = 3712;               // the last close's root (32 bytes)
+const X4S_REFS = 1048576;          // the hot post's refs (u32), by position
+const X4S_DL = 1179648;            // its dirty cells (u64), X3_DLN at most
+var x4s_k: [u8; 16] = "TL_XE_S=";
+machine X4sOn {
+    Off, On;
+    Off -> On;
+}
+var x4s_st: X4sOn;                 // On: S runs (L)
+var x4s_pid: u64;
+var x4s_seq: u64;                  // L: the last post
+var x4s_n_wus: u64;                // L: us waited for S's roots
+var x4s_n_post: u64;
+var x4s_s_app: u64;                // S: us applying hot segments
+var x4s_s_nh: u64;                 // S: positions applied
+var x4s_s_post: u64;               // S: us in root posts
+var x4s_s_take: u64;               // S: us waiting for r3's roots
+var x4s_s_nc: u64;                 // S: closes
+var x4s_why: u64;                  // bits: 1 the balances, 2 the account index mapped shared by x4k_pre; 4 S forked
+
+// 1 when TL_XE_S=1 under TL_XE=4 (read at each call: the mappings it
+// shares are made before S's fork).
+fn x4s_env() -> u64 {
+    if xe_mode_env() != 4 {
+        return 0;
+    }
+    if imp_env(bufaddr(x4s_k), 8, 0) == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// 1 while S runs (L's hooks: xe_x3.tl xe_hot_put, node/import.tl's root
+// post, xe_pipe.tl xe_seal_block's take).
+@total fn x4s_on() -> u64 {
+    if x4s_st == X4sOn.On {
+        return 1;
+    }
+    return 0;
+}
+
+@pre(q < 4 && o <= 56) fn x4s_slot(q: u64, o: u64) -> u64 {
+    return mem_sl(x4k_m(), X4K_SHB, X4S_Q + 64 * q + o, 8);
+}
+
+// S forked (x4_warm, after Z and the key workers): 1 when it runs.
+fn x4s_start() -> u64 {
+    if x4s_st == X4sOn.On || x4_sh == 0 || x4s_env() == 0 {
+        return 0;
+    }
+    // the balances and the account index shared with S, in place (mapped
+    // private before x4k_pre could: store/state.tl st_shm_copy)
+    if (x4s_why & 1) == 0 && xe_m != 0 && st_shm_copy(xe_m, XE_BYTES, XE_BYTES, st_scp_name()) == 1 {
+        x4s_why = x4s_why | 8;
+    }
+    if (x4s_why & 2) == 0 && xi_acc != 0 && st_shm_copy(xi_acc, XI_RB, XI_RB, st_scp_name()) == 1 {
+        x4s_why = x4s_why | 16;
+    }
+    store64(mem_sl(x4k_m(), X4K_SHB, X4S_C, 8), 0);
+    store64(mem_sl(x4k_m(), X4K_SHB, X4S_C + 64, 8), 0);
+    x4s_seq = 0;
+    let me = xo_getpid();
+    flush();
+    let pid = xo_fork();
+    if pid == 0 {
+        ly_child();
+        x4s_main(me);
+        xo_exit(0);
+        return 0;
+    }
+    if sk_bad(pid) == 1 {
+        return 0;
+    }
+    x4s_pid = pid;
+    x4s_why = x4s_why | 4;
+    sr3_detach();
+    x4s_st = X4sOn.On;
+    return 1;
+}
+
+// 1 once L has posted a hot segment to S (L's tables lag S's from there).
+@total fn x4s_live() -> u64 {
+    if x4s_st == X4sOn.On && x4s_n_post > 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// L: post q's slot free (S done with post q - 4), then the post written
+// by the caller and published here.
+fn x4s_free(q: u64) -> u64 {
+    if q <= 4 {
+        return 0;
+    }
+    return x4s_wait(q - 4);
+}
+
+fn x4s_pub(q: u64) -> u64 {
+    let c = mem_sl(x4k_m(), X4K_SHB, X4S_C, 8);
+    store64(c, q);
+    xo_wake(c, 1);
+    x4s_n_post = wadd(x4s_n_post, 1);
+    return 0;
+}
+
+// L: S done with post q; its death halts L.
+fn x4s_wait(q: u64) -> u64 {
+    let dn = mem_sl(x4k_m(), X4K_SHB, X4S_C + 64, 8);
+    let it = 0;
+    while it < 18446744073709551615 fuel 18446744073709551615 {
+        let d = load64(dn);
+        if d >= q {
+            return 1;
+        }
+        if it > 4096 {
+            xo_wait(dn, d, 2000000);
+            if it % 64 == 0 && xo_wait4(x4s_pid, 1, RT_CH_XE_X4) == x4s_pid {
+                exit(X4_HALT);
+            }
+        }
+        it = it + 1;
+    }
+    return 0;
+}
+
+// L: the hot segment h0 .. h (its dirty cells x3_dn) to S instead of L's
+// tables.
+fn x4s_hot(h0: u64, h: u64) -> u64 {
+    if h > PR_MAXTX || h0 > h || x3_dn > X3_DLN {
+        rt_fatal(98);
+        return 0;
+    }
+    let q = wadd(x4s_seq, 1);
+    x4s_free(q);
+    let sh = x4k_m();
+    let i = h0;
+    while i < h fuel PR_MAXTX {
+        xe_st32(mem_sl(sh, X4K_SHB, X4S_REFS + 4 * i, 4), xpp_ref(i));
+        i = i + 1;
+    }
+    let n = x3_dn;
+    let k = 0;
+    while k < n && k < X3_DLN fuel X3_DLN {
+        store64(mem_sl(sh, X4K_SHB, X4S_DL + 8 * k, 8), load64(mem_sl(x3_dlm(), X3_DLB, 8 * k, 8)));
+        k = k + 1;
+    }
+    let fu = 0;
+    let t = 0;
+    while t < XE_NTOK fuel XE_NTOK {
+        if x3_fu[t] == 1 {
+            fu = fu | (1 << t);
+        }
+        t = t + 1;
+    }
+    let s = q & 3;
+    store64(x4s_slot(s, 0), 1);
+    store64(x4s_slot(s, 8), st_number);
+    store64(x4s_slot(s, 16), h0);
+    store64(x4s_slot(s, 24), h);
+    store64(x4s_slot(s, 32), n);
+    store64(x4s_slot(s, 40), x3_ptr1);
+    store64(x4s_slot(s, 48), fu);
+    x4s_seq = q;
+    x4s_pub(q);
+    return 0;
+}
+
+// L: the block's close to S (its root and commit there): the ticket.
+fn x4s_post() -> u64 {
+    let q = wadd(x4s_seq, 1);
+    x4s_free(q);
+    let s = q & 3;
+    store64(x4s_slot(s, 0), 2);
+    store64(x4s_slot(s, 8), st_number);
+    x4s_seq = q;
+    x4s_pub(q);
+    return q;
+}
+
+// L: ticket t's root into out.
+@span(out, 32) fn x4s_take(t: u64, out: u64) -> u64 {
+    let t0 = imp_now_us();
+    x4s_wait(t);
+    mem_copy(out, mem_sl(x4k_m(), X4K_SHB, X4S_RT, 32), 32);
+    x4s_n_wus = wadd(x4s_n_wus, wsub(imp_now_us(), t0));
+    return 0;
+}
+
+// S's loop: each post in order; it dies with L.
+@unspecced("calls x3_put_bal and x3_put_nonce_at over the state process's tables, whose cells are store records no term names") fn x4s_main(ppid: u64) -> u64 {
+    xo_pdeath(ppid);
+    keccak_use_jit();
+    sr3_repin();
+    let sh = x4k_m();
+    let rq = mem_sl(sh, X4K_SHB, X4S_C, 8);
+    let dn = mem_sl(sh, X4K_SHB, X4S_C + 64, 8);
+    let done = 0;
+    let it = 0;
+    while it < 18446744073709551615 fuel 18446744073709551615 {
+        it = it + 1;
+        let q = load64(rq);
+        if q <= done {
+            if it % 64 == 0 {
+                xo_wait(rq, q, 100000000);
+            }
+        } else {
+            let p = wadd(done, 1);
+            let s = p & 3;
+            let kind = load64(x4s_slot(s, 0));
+            let num = load64(x4s_slot(s, 8));
+            if st_in_block == StBlock.Between {
+                st_begin_any(num);
+            }
+            if kind == 1 {
+                let h0 = load64(x4s_slot(s, 16));
+                let h = load64(x4s_slot(s, 24));
+                let n = load64(x4s_slot(s, 32));
+                if h0 <= h && h <= PR_MAXTX && n <= X3_DLN {
+                    let i = h0;
+                    while i < h fuel PR_MAXTX {
+                        xe_st32(mem_sl(bufaddr(xpp_refs), XPP_REFB, wmul(i, 4), 4), xe_ld32(mem_sl(sh, X4K_SHB, X4S_REFS + 4 * i, 4)));
+                        i = i + 1;
+                    }
+                    let k = 0;
+                    while k < n fuel X3_DLN {
+                        store64(mem_sl(x3_dlm(), X3_DLB, 8 * k, 8), load64(mem_sl(sh, X4K_SHB, X4S_DL + 8 * k, 8)));
+                        k = k + 1;
+                    }
+                    x3_dn = n;
+                    x3_ptr1 = load64(x4s_slot(s, 40));
+                    let fu = load64(x4s_slot(s, 48));
+                    let t = 0;
+                    while t < XE_NTOK fuel XE_NTOK {
+                        x3_fu[t] = (fu >> t) & 1;
+                        t = t + 1;
+                    }
+                    x3_r3c = 0;
+                    let ta = imp_now_us();
+                    x3_put_bal();
+                    x3_dn = 0;
+                    if h > h0 {
+                        x3_put_nonce_at(h0, h);
+                    }
+                    xn_root_early();
+                    x4s_s_app = wadd(x4s_s_app, wsub(imp_now_us(), ta));
+                    x4s_s_nh = wadd(x4s_s_nh, wsub(h, h0));
+                }
+            } else {
+                let tp = imp_now_us();
+                let tk = state_root_post();
+                let tt = imp_now_us();
+                state_root_take(tk, mem_sl(sh, X4K_SHB, X4S_RT, 32));
+                let tc = imp_now_us();
+                st_commit_one();
+                x4s_s_post = wadd(x4s_s_post, wsub(tt, tp));
+                x4s_s_take = wadd(x4s_s_take, wsub(tc, tt));
+                x4s_s_nc = wadd(x4s_s_nc, 1);
+                if x4s_s_nc % 50 == 0 {
+                    // S's line: its closes, positions, and us in its applies,
+                    // root posts (the close's stream) and root waits
+                    put('X'); put('S'); put(' ');
+                    put_num(x4s_s_nc); put(' ');
+                    put_num(x4s_s_nh); put(' ');
+                    put_num(x4s_s_app); put(' ');
+                    put_num(x4s_s_post); put(' ');
+                    put_num(x4s_s_take); put(10);
+                    flush();
+                }
+            }
+            done = p;
+            store64(dn, p);
+            xo_wake(dn, 1);
+            it = 0;
+        }
+    }
     return 0;
 }
 
@@ -1160,6 +1473,12 @@ fn x4_print(t: u64) -> u64 {
     put_num(x4k_n_wus);
     put(':');
     put_num(x4k_n_late);
+    put(' '); put('x'); put('4'); put('s'); put('=');
+    put_num(x4s_why);
+    put(':');
+    put_num(x4s_n_post);
+    put(':');
+    put_num(x4s_n_wus);
     put(' '); put('x'); put('4'); put('_'); put('g'); put('e'); put('n'); put('=');
     put_num(x4_n_gen);
     put(' '); put('x'); put('4'); put('_'); put('e'); put('a'); put('r'); put('l'); put('y'); put('=');
