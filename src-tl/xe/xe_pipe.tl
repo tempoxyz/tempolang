@@ -809,6 +809,7 @@ fn xpp_multi_on() -> u64 {
         xfn_fz[i] = 1;
         xpp_n_fnote = wadd(xpp_n_fnote, 1);
     }
+    xe_src_fmark(d32);               // its queued refs marked dead (xe_src.tl)
     xe_src_sweep();                  // the queue's head a finalized block included (xe_src.tl)
     return 0;
 }

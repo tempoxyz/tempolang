@@ -947,10 +947,10 @@ fn xe_src_gone(r: u64) -> u64 {
                 // admission's own record: with TL_XE_GOSSIP=1 a peer's
                 // finalized block may hold its transaction (xe_src_adm.tl
                 // xsa_gossip)
-                if (xsa_gos == XsaGos.On || mh_xon == MhX.On) && mp_was_included(x + XR_HASH) == 1 {
+                if mh_xgone(x + XR_HASH) == 1 {
                     return 1;
                 }
-                if mh_xgone(x + XR_HASH) == 1 {
+                if (xsa_gos == XsaGos.On || mh_xon == MhX.On) && mp_was_included(x + XR_HASH) == 1 {
                     return 1;
                 }
                 // with every mempool-file line at every validator (xe_in.tl
@@ -985,7 +985,7 @@ fn xe_src_gone(r: u64) -> u64 {
 // hash read: the line k 0 asked for).
 fn xe_src_pf(r: u64, k: u64) -> u64 {
     if XSV_ADM == 1 {
-        if xin_src_on() == 1 && mh_xon == MhX.On && xsa_mpos(r) == 0 {
+        if xin_src_on() == 1 && mh_xon == MhX.On && xsa_mpos(r) == 0 && xsa_ixed(r) == 0 {
             let x = xe_src_rec(r);
             if k == 0 {
                 prefetch(x + XR_HASH);
@@ -1000,8 +1000,21 @@ fn xe_src_pf(r: u64, k: u64) -> u64 {
 fn xe_src_fgone(r: u64, now_s: u64) -> u64 {
     if XSV_ADM == 1 {
         if xin_src_on() == 1 && mh_xon == MhX.On && xsa_mpos(r) == 0 {
+            // an indexed ref from xe_src_adm.tl's per-ref arrays (its
+            // record and mark not read)
+            let g = xsa_fgone(r, now_s);
+            if g != 3 {
+                return g;
+            }
             let x = xe_src_rec(r);
-            if mp_was_included(x + XR_HASH) == 1 || mh_xgone(x + XR_HASH) == 1 {
+            // the final mark alone (its probe the one xe_src_pf
+            // prefetched): every finalized block's hashes are marked
+            // (voter.tl's mh_xfinal) and kept MH_XKEEP blocks, where the
+            // mempool's included ring (MP_INC) holds about two of xe's
+            // blocks, so its lookup (a miss, for each of the ~45k refs a
+            // sweep keeps) found nothing more; a ref a mark missed stays
+            // queued and the selection's xe_src_gone asks both
+            if mh_xgone(x + XR_HASH) == 1 {
                 return 1;
             }
             let vb = load64(x + XR_VB);
@@ -1022,6 +1035,15 @@ fn xe_src_fgone(r: u64, now_s: u64) -> u64 {
 // not carry the others' three blocks of transactions to its next
 // selection (whose walk is XSV_N refs at most) or let them expire there.
 // The refs freed or dropped.
+// The finalized block of digest d32: its queued refs marked dead for the
+// sweep (xe_src_adm.tl xsa_fmark), from xe_pipe.tl xe_fin_note.
+@span(d32, 32) fn xe_src_fmark(d32: u64) -> u64 {
+    if XSV_ADM == 1 {
+        return xsa_fmark(d32);
+    }
+    return 0;
+}
+
 const XSV_SWN = 131072;              // refs a sweep walks at most (XSV_N)
 const XSV_SWK = 4096;                // refs in a row kept that end it
 const XSV_SWB = 524288;              // XSV_SWN * 4
