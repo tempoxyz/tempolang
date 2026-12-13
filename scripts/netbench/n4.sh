@@ -122,7 +122,11 @@ fi
 # (store/r3.tl r3_slot_wq) instead of once a record. 6 interleaved pairs
 # (Dec 13 2026, bc9b5c500, RATE 300000): 248.5k -> 250.3k tx/s (+0.7%,
 # 6/6), block_mean 130.3 -> 129.4 ms, lost ~0; replay OK.
-VAL_ENV=${VAL_ENV:-TL_XE=4 TL_XE_MULTI=1 TL_SVER=1 TL_RX3=1 TL_FULL_R3=1 TL_STAGES=1 TL_XE_SRC=1 TL_X3_KW=2 TL_VLEAD=1 TL_VLEAD_MIN=16000 TL_SV_VTRE=1 TL_SV_RDIRECT=1 TL_R3_BATCH=1}
+# TL_SVER_K=2048: a follower verifies up to 2048 transactions a
+# node_idle pass (node/val_glue.tl VG_SV_K, 512) before polling the
+# network again. 7 interleaved pairs (Dec 13 2026, d62920e26, RATE
+# 300000): 245.1k -> 246.5k tx/s (+0.6%, 7/7), lost ~0; replay OK.
+VAL_ENV=${VAL_ENV:-TL_XE=4 TL_XE_MULTI=1 TL_SVER=1 TL_RX3=1 TL_FULL_R3=1 TL_STAGES=1 TL_XE_SRC=1 TL_X3_KW=2 TL_VLEAD=1 TL_VLEAD_MIN=16000 TL_SV_VTRE=1 TL_SV_RDIRECT=1 TL_R3_BATCH=1 TL_SVER_K=2048}
 # r3 linked: store/state_r3.tl's knob names are in the ELF (state_r3_none.tl has none)
 case " $VAL_ENV " in *" TL_FULL_R3=1 "*)
   [ "${ROOT_INLINE:-0}" = 1 ] || grep -aq 'TL_FULL_R3_W=' "$VAL" || { echo "n4: refused: $VAL has no r3 (built without FULL_R3=1), so TL_FULL_R3=1 would root inline; rebuild with STATE_FILES=xe FULL_R3=1, or ROOT_INLINE=1 to measure inline roots on purpose" >&2; exit 2; } ;;
