@@ -71,7 +71,10 @@ before. With TL_SVER unset nothing is sent and no code path changes.
   TL_SV_VTRE=1 (on in scripts/netbench/n4.sh) the transactions root's worker (TL_VTR) gets the
   block at the stream's final part, once its block is in a slot (the parts' skeleton), not at
   node_verify, and no hashes when the skeleton kept them: n4 at 300k, finish 11.6 -> 6.2 ms,
-  231.4k -> 238.1k tx/s (6 pairs). Verified,
+  231.4k -> 238.1k tx/s (6 pairs). With TL_SV_RDIRECT=1 (on in n4.sh) a chunk's receipts
+  are encoded straight into xe_seal.tl's receipts region (xsl_ldput) rather than into the
+  open receipts trie and copied there (xsl_lput); the trie stays empty and the helper's root
+  is the only one: 242.6k -> 248.4k tx/s (6 pairs). Verified,
   the slot is Valid and the block is left open for its seal after the vote, as vt_at leaves
   one; node_verify answers from it (vt_sv_verdict: the parent and the consensus context, as
   vt_node_verify's shortcut).

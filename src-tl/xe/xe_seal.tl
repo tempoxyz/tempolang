@@ -2410,6 +2410,45 @@ fn xsl_lput(m: u64, k0: u64, k1: u64) -> u64 {
     return 0;
 }
 
+// The caller (TL_SV_RDIRECT=1): the open stream's value k, its head h
+// (hl bytes) then its tail t (tl bytes), written straight into the
+// region's receipts part after its earlier ones, so the caller's receipts
+// trie keeps none of them (xe_x3.tl xe_hot_put, x3s_rd). 0, else 1: the
+// stream's values left (not in order, or past the region), and with them
+// its receipts root (the stream ends).
+@span(h, hl, t, tl) fn xsl_ldput(k: u64, h: u64, hl: u64, t: u64, tl: u64) -> u64 {
+    if xsl_lid == 0 || xsl_sh == 0 || k != xsl_lk || k >= XSL_MAXN {
+        xsl_lid = 0;
+        return 1;
+    }
+    let vl = wadd(hl, tl);
+    let o = xsl_lo;
+    if vl == 0 || vl > XSL_VMAX || o > XSL_SH || vl > XSL_SH - o {
+        xsl_lid = 0;
+        return 1;
+    }
+    let sh = xsl_shp();
+    xsl_vcopy(mpt_sl(sh, XSL_SH, o, hl), h, hl);
+    xsl_vcopy(mpt_sl(sh, XSL_SH, o + hl, tl), t, tl);
+    store64(mpt_sl(sh, XSL_SH, XSL_S_RL + 8 * k, 8), vl);
+    xsl_lo = o + vl;
+    xsl_lk = k + 1;
+    return 0;
+}
+
+// The caller: the values xsl_ldput wrote so far told to the helper (its
+// count, then the doorbell), as xsl_lput's end. 0, else 1 (no stream).
+fn xsl_lbell() -> u64 {
+    if xsl_lid == 0 || xsl_sh == 0 {
+        return 1;
+    }
+    let sh = xsl_shp();
+    store64(sh + XSL_S_LN, xsl_lk);
+    store64(sh + XSL_S_BELL, wadd(load64(sh + XSL_S_BELL), 1));
+    xo_wake(sh + XSL_S_BELL, 1);
+    return 0;
+}
+
 // The caller: the open stream's receipts root posted, its n values in
 // place (xsl_lput): the helper roots them as an xsl_rpost's, taking the
 // leaf hashes it made ahead (xsl_rserve, xsl_lref); xsl_rwait takes the

@@ -1542,7 +1542,16 @@ fn xe_sv_rposted() -> u64 {
         return xe_rroot(out);
     }
     let m = sti_marks[sti_depth - 1];
-    if m >= mpt_n || mpt_n - m != xsl_rn {
+    // TL_SV_RDIRECT: the values only in the helper's region, the trie empty
+    let tw = 0;
+    if x3s_rd == X3sRd.Direct {
+        if m != mpt_n {
+            tw = 1;
+        }
+    } else if m >= mpt_n || mpt_n - m != xsl_rn {
+        tw = 1;
+    }
+    if tw == 1 {
         xsl_rwait(q, bufaddr(xsl_hrr));  // (its answer goes nowhere: the trie is not the post's)
         return xe_rroot(out);
     }

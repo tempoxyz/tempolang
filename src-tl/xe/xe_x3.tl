@@ -4077,6 +4077,15 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
         let b = xe_rtm();
         let b2 = xe_rt2m();
         let cum = x3s_cum;
+        // TL_SV_RDIRECT: the receipts straight into xe_seal.tl's region
+        // (xsl_ldput), none into the open receipts trie; set at the
+        // stream's first chunk, kept to its end (x3s_rd)
+        if k0 == 0 {
+            x3s_rd = X3sRd.Trie;
+            if x3s_rdon() == 1 && xsl_lid != 0 && enc_fault == 0 {
+                x3s_rd = X3sRd.Direct;
+            }
+        }
         let q = k0;
         while q < h && q < PR_MAXTX fuel PR_MAXTX {
             x3_tpf(wadd(q, X3_TPF), h);
@@ -4088,7 +4097,22 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
             }
             let rt = x3_tail(q);
             let bo = x3_bl_or(bl);
-            if rt == xe_rtm() {
+            if x3s_rd == X3sRd.Direct {
+                let tn = XE_RT - 8;
+                if rt != xe_rtm() {
+                    tn = XE_RT2 - 8;
+                }
+                let kl = imp_r76_head(q, cum, tn);
+                let hl = wsub(wp, kl);
+                if hl > 40 || kl > 40 - hl {
+                    return XE_U64;
+                }
+                if rt == xe_rtm() {
+                    e = xsl_ldput(q, enc_at(kl, hl), hl, mem_sl(b, XE_RT, 8, XE_RT - 8), XE_RT - 8);
+                } else {
+                    e = xsl_ldput(q, enc_at(kl, hl), hl, mem_sl(b2, XE_RT2, 8, XE_RT2 - 8), XE_RT2 - 8);
+                }
+            } else if rt == xe_rtm() {
                 e = imp_receipt_t76(q, cum, mem_sl(b, XE_RT, 8, XE_RT - 8), XE_RT - 8);
             } else {
                 e = imp_receipt_t76(q, cum, mem_sl(b2, XE_RT2, 8, XE_RT2 - 8), XE_RT2 - 8);
@@ -4111,7 +4135,11 @@ fn x3_tpf(i: u64, h: u64) -> u64 {
         // the chunk's receipts to xe_seal.tl's helper too (the receipts trie
         // the innermost open one, its entries in key order: else nothing
         // goes there and the finish roots the trie on L)
-        if sti_depth > 0 {
+        if x3s_rd == X3sRd.Direct {
+            if xsl_lbell() != 0 {
+                return XE_U64;           // (never: xsl_ldput kept the stream) the stream ends
+            }
+        } else if sti_depth > 0 {
             xsl_lput(sti_marks[sti_depth - 1], k0, h);
         }
         return h;

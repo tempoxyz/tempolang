@@ -945,6 +945,33 @@ var x3s_n_undo: u64;               // of those, their kernel run taken back (x3s
 var x3s_ran: u64;                  // the stream's positions the kernel ran (0 .. x3s_ran)
 var x3s_why: [u64; 16];            // by reason (above)
 var x3s_us: u64;                   // us in xe_sv_chunk
+// TL_SV_RDIRECT=1: the stream's receipts go straight into xe_seal.tl's
+// region (xe_x3.tl xe_hot_put); Trie: into the open receipts trie, then
+// copied there (xsl_lput)
+enum X3sRd {
+    Trie,
+    Direct,
+}
+var x3s_rd: X3sRd;
+var x3s_rdk: [u8; 16] = "TL_SV_RDIRECT=";
+enum X3sRdOn {
+    Unread,
+    On,
+    Off,
+}
+var x3s_rdo: X3sRdOn;
+fn x3s_rdon() -> u64 {
+    if x3s_rdo == X3sRdOn.Unread {
+        x3s_rdo = X3sRdOn.Off;
+        if xe_getenv(bufaddr(x3s_rdk), 14) == 1 {
+            x3s_rdo = X3sRdOn.On;
+        }
+    }
+    if x3s_rdo == X3sRdOn.On {
+        return 1;
+    }
+    return 0;
+}
 var x3s_rq: u64;                   // the stream's receipts post (xe_sv_rpost: xe_seal.tl xsl_lpost's sequence number; 0: none)
 var x3s_n_rh: u64;                 // streams whose receipts root the helper gave (xe_pipe.tl xe_sv_rroot)
 
@@ -1122,6 +1149,7 @@ fn x3s_undo() -> u64 {
     x3s_gas = 0;
     x3s_cum = 0;
     x3s_n = 0;
+    x3s_rd = X3sRd.Trie;
     x3s_hf = hf;
     x3_r3c = 0;
     if xsl_ready == XslReady.Unset {

@@ -1167,6 +1167,18 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
     if enc_fault != 0 || tl > 65535 {
         return imp_receipt_tail(0x76, k, 1, cum, q, tl, imp_bloom_m());
     }
+    let kl = imp_r76_head(k, cum, tl);
+    let vl = wsub(wp, kl);
+    if trie_put2(enc_at(0, kl), kl, enc_at(kl, vl), vl, q, tl) != IfRes.Ok {
+        return ImpErr.UnavTrie;
+    }
+    return 0;
+}
+
+// imp_receipt_t76's key and value head for a tail of tl bytes (259 <=
+// tl <= 65535, enc_fault 0): rlp(k) at enc_at(0, kl), then the 0x76 type
+// byte, the list header, status 1 and cum, up to wp. Its key length kl.
+@pre(tl >= 259 && tl <= 65535) fn imp_r76_head(k: u64, cum: u64, tl: u64) -> u64 {
     enc_init();
     let p = enc_at(0, 40);
     let kl = imp_rlp_u64_at(mem_sl(p, 40, 0, 9), k);
@@ -1184,11 +1196,7 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
     o = o + 1;
     o = o + imp_rlp_u64_at(mem_sl(p, 40, o, 9), cum);
     wp = o;
-    let vl = wsub(o, kl);
-    if trie_put2(enc_at(0, kl), kl, enc_at(kl, vl), vl, q, tl) != IfRes.Ok {
-        return ImpErr.UnavTrie;
-    }
-    return 0;
+    return kl;
 }
 
 // Receipt k (typ: its 2718 type byte, 256 legacy; status ok, cumulative gas

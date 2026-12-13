@@ -111,7 +111,13 @@ fi
 # finish 11.6 -> 6.2 ms. 6 interleaved pairs on c7i.metal-48xl (Dec 13
 # 2026, cf69a2896, RATE 300000): 231.4k -> 238.1k tx/s (+2.9%, 6/6), lost
 # 0.75M -> 0.31M of 9M, block_mean 140.0 -> 136.0 ms, empty 0; replay OK.
-VAL_ENV=${VAL_ENV:-TL_XE=4 TL_XE_MULTI=1 TL_SVER=1 TL_RX3=1 TL_FULL_R3=1 TL_STAGES=1 TL_XE_SRC=1 TL_X3_KW=2 TL_VLEAD=1 TL_VLEAD_MIN=16000 TL_SV_VTRE=1}
+# TL_SV_RDIRECT=1: a stream's receipts encoded straight into xe_seal.tl's
+# region (xsl_ldput) instead of into the receipts trie and then copied
+# there (xsl_lput): the consensus thread's receipts work per chunk halves.
+# 6 interleaved pairs (Dec 13 2026, 67e4eb330, RATE 300000): 242.6k ->
+# 248.4k tx/s (+2.4%, 6/6), lost 0.15M -> ~0 of 9M, block_mean 133.5 ->
+# 130.4 ms, empty 0; replay OK.
+VAL_ENV=${VAL_ENV:-TL_XE=4 TL_XE_MULTI=1 TL_SVER=1 TL_RX3=1 TL_FULL_R3=1 TL_STAGES=1 TL_XE_SRC=1 TL_X3_KW=2 TL_VLEAD=1 TL_VLEAD_MIN=16000 TL_SV_VTRE=1 TL_SV_RDIRECT=1}
 # r3 linked: store/state_r3.tl's knob names are in the ELF (state_r3_none.tl has none)
 case " $VAL_ENV " in *" TL_FULL_R3=1 "*)
   [ "${ROOT_INLINE:-0}" = 1 ] || grep -aq 'TL_FULL_R3_W=' "$VAL" || { echo "n4: refused: $VAL has no r3 (built without FULL_R3=1), so TL_FULL_R3=1 would root inline; rebuild with STATE_FILES=xe FULL_R3=1, or ROOT_INLINE=1 to measure inline roots on purpose" >&2; exit 2; } ;;
