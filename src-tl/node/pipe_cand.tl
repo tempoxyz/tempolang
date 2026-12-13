@@ -52,7 +52,7 @@
 //   copy (below). The body is not summed: node_block checks
 //   keccak(header) == digest and vt_node_certify every root, so a damaged
 //   body is never voted on.
-// The file is two regions of ppc_fmax bytes (PPC_FMAX: 64 MiB at most in
+// The file is two regions of ppc_fmax bytes (PPC_FMAX: 512 MiB at most in
 // all), at offsets 0 and ppc_fmax. Each holds a session: a chain of
 // records from the region's start, the sequence number's high 32 bits the
 // session's tag and its low ones the record's index (each record its
@@ -135,7 +135,15 @@ const PPC_HDR = 72;
 const PPC_MAGIC = 3622106042521898068;   // "TLPCAND2" little-endian
 const PPC_MAGIC_C = 7166750542549650516; // "TLPCANDc": a carried copy
 const PPC_BMAX = 8388608;                // net/bstore.tl BS_BMAX (node/propose.tl PR_CAP)
-const PPC_FMAX = 33554432;               // a region's bytes at most (ppc_fmax's default)
+// A region's bytes at most (ppc_fmax's default): 256 MiB, ~40 of a 520k
+// bench's ~6 MiB blocks, so a switch (which writes every unfinalized kept
+// block again) comes every ~40 proposals. At 32 MiB (to Dec 13 2026) it came
+// every few, and its carried copies were as many bytes as the proposals'
+// own: 2.9% of the leader's thread at 448k tps (pwrite into JOURNAL.cand),
+// 0.2% at 256 MiB. A file written with 32 MiB regions reads as region 0's
+// chain only: upgrade a validator stopped at a finalized tip (nothing
+// above it kept).
+const PPC_FMAX = 268435456;
 const PPC_K = 256;                       // kept blocks above the tip at most (VT_N: the slots they are carried from)
 const PPC_TD = 8192;                     // PPC_K digests
 const PPC_TAG = 4294967296;              // a sequence number's tag unit (its low 32 bits the index)
