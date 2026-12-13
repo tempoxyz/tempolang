@@ -111,7 +111,7 @@ const X4_LOGM = 507;               // transferWithMemo's: 0xf9 0x01 0xf8, 157 + 
 // the header and the list's header in front of them (x4_rs_block)
 const X4_BODY = 131072;            // where the items start: room for the block's header before them
 const X4_BB = 8519680;             // X4_BODY + XPP_CAP
-const X4_SHT = 11141120;           // the shared region: Z's control region (X4_SHB), the block buffer (X4_BB), then the key workers' region (X4K_SHB at X4_KOFF)
+const X4_SHT = 17432576;           // the shared region: Z's control region (X4_SHB), the block buffer (X4_BB), then the key workers' region (X4K_SHB at X4_KOFF)
 const X4_KOFF = 9043968;           // the key workers' region in it (X4_SHB + X4_BB)
 
 var x4_sh: u64;                    // Z's control region (shared), mapped once before the fork
@@ -428,7 +428,7 @@ fn x4_spawn(me: u64, w: u64) -> u64 {
 // use); the refs and x3_ring_need's hints for its part are copied into K's
 // region with the post, and K copies them into its own globals before it
 // runs the passes. A dead or late K: L runs the part itself (x4k_wait).
-const X4K_SHB = 2097152;           // the region: control page, refs, two hint arrays
+const X4K_SHB = 8388608;           // the region: control page, refs, two hint arrays, the parallel writes' lists and staging
 const X4K_C_REQ = 0;               // L: worker w's post's sequence number (it sleeps on it), at 256 w
 const X4K_C_DONE = 64;             // worker w: the last sequence number it answered
 const X4K_C_H0 = 128;              // L: worker w's first position
@@ -471,6 +471,7 @@ var x4k_why: u64;                  // L: 0 not asked (TL_X3_KW unset), 1 running
 // startup mappings call this before their first use; their accessors map
 // them private when still 0), under TL_XE=4 and TL_X3_KW>=1 only.
 var x4k_tsm: u64;                  // the shared x3_tsm_p made here (0: none)
+var x4p_hdm: u64;                  // the shared x3_hdm_p made here (0: none)
 fn x4k_pre() -> u64 {
     if x3_tsm_p != 0 || x3_mkm_p != 0 || xe_mode_env() != 4 || imp_env(bufaddr(x4k_k), 9, 0) == 0 {
         return 0;
@@ -478,6 +479,11 @@ fn x4k_pre() -> u64 {
     x3_tsm_p = nd_mmap_shared(X3_TSB);
     x3_mkm_p = nd_mmap_shared(X3_MKA);
     x4k_tsm = x3_tsm_p;
+    // TL_X3_PW=1: the ring slots' record handles too (the parties read them)
+    if imp_env(bufaddr(x4p_k), 9, 0) == 1 && x3_hdm_p == 0 {
+        x3_hdm_p = nd_mmap_shared(X3_HDB);
+        x4p_hdm = x3_hdm_p;
+    }
     return 0;
 }
 
@@ -500,6 +506,20 @@ fn x4k_start() -> u64 {
     if x4k_tsm == 0 || x4k_tsm != x3_tsm_p {
         x4k_why = 2;
         return 0;
+    }
+    // TL_X3_PW=1: the state's slab, journal and dirty list shared before
+    // the workers fork (store/state.tl st_pa_share), with the handles
+    // (node/propose.tl pr_fork builds here while it is on: its child's
+    // writes would reach the shared state; xe's proposals turn the child
+    // off for good, xe_glue.tl xgg_nospec, and x4p_nonce runs only then)
+    if x4p_on == X4pOn.Off && imp_env(bufaddr(x4p_k), 9, 0) == 1 {
+        if x4p_hdm == 0 || x4p_hdm != x3_hdm_p {
+            x4p_why = 16;
+        } else if st_pa_share() != 1 {
+            x4p_why = 48;
+        } else {
+            x4p_on = X4pOn.On;
+        }
     }
     xo_populate(x4k_m(), 4096);
     x4k_seq = 0;
@@ -547,7 +567,12 @@ fn x4k_start() -> u64 {
         } else {
             let h0 = load64(x4k_cw(w, X4K_C_H0));
             let h1 = load64(x4k_cw(w, X4K_C_H1));
-            if h0 < h1 && h1 <= PR_MAXTX {
+            if load64(x4k_cw(w, X4K_C_OP)) == 2 {
+                let np = x4k_rd(X4P_NP);
+                if np <= 9 {
+                    x4p_run(w + 1, np);
+                }
+            } else if h0 < h1 && h1 <= PR_MAXTX {
                 let i = h0;
                 while i < h1 fuel PR_MAXTX {
                     xe_st32(mem_sl(bufaddr(xpp_refs), XPP_REFB, wmul(i, 4), 4), xe_ld32(mem_sl(sh, X4K_SHB, X4K_REFS + 4 * i, 4)));
@@ -624,6 +649,7 @@ fn x4k_keys(h: u64) -> u64 {
         if x4k_pidv[w] != 0 {
             store64(x4k_cw(w, X4K_C_H0), x4k_cut(w + 1, nw, h));
             store64(x4k_cw(w, X4K_C_H1), x4k_cut(w + 2, nw, h));
+            store64(x4k_cw(w, X4K_C_OP), 0);
             store64(x4k_cw(w, X4K_C_REQ), q);
             xo_wake(x4k_cw(w, X4K_C_REQ), 1);
         }
@@ -648,6 +674,428 @@ fn x4k_keys(h: u64) -> u64 {
         x4k_n_job = wadd(x4k_n_job, 1);
     }
     x4k_n_wus = wadd(x4k_n_wus, wsub(imp_now_us(), t0));
+    return 0;
+}
+
+// ---- P: the hot segment's existing nonce records written in parallel (TL_X3_PW=1) ----
+//
+// With the key workers (TL_X3_KW=N) and TL_X3_PW=1, x3_put_nonce_at's
+// writes of records that exist (each evicted hash's seen entry zeroed, each
+// held ring slot's new hash: X3_TFL 1, the records the slot's handles name,
+// xe_x3.tl x3_hdl) run on L and the N workers at once, the parties of a
+// post: L party 0, worker w party w + 1. Each record goes to one party, by
+// its address (x4p_part), so a record two positions write (a hash evicted
+// from two ring slots) has one writer, in position order. Every party walks
+// the whole segment, counts each party's records, takes its own, and writes
+// them through store/state.tl st_pa_put, which checks each handle is the
+// record of that slot (else the write is the party's to hand back: its
+// fallback list, which L writes the usual way after the parties) and
+// journals the old value into the party's range of the journal (the ranges
+// in party order, each as long as the party's count). L then closes the
+// gaps a handed-back write left (st_pa_move, st_pa_close), writes the
+// handed-back ones, and the new seen entries and empty ring slots as before.
+// The writes are the sequential pass's: the same records take the same
+// values, and a record's undo entries are in the order it was written.
+// The state's three structures are shared once at startup (store/state.tl
+// st_pa_share, before the workers fork); a worker that dies during a post
+// halts L (its writes and journal entries are not known).
+const X4K_C_OP = 32;               // L: worker w's post kind (0 the keys, 2 the nonce writes)
+const X4P_H0 = 2048;               // the post: its first position
+const X4P_H = 2056;                // its end
+const X4P_J0 = 2064;               // the journal's end at the post (the first party's first entry)
+const X4P_D0 = 2072;               // the dirty slots' list's end at the post
+const X4P_SN = 2080;               // the slab's records at the post
+const X4P_JEP = 2088;              // the journal's epoch
+const X4P_A = 2096;                // the NonceManager's account record
+const X4P_NP = 2104;               // the parties
+const X4P_STG = 2112;              // 1 or 2: the records go to r3 from the staging (store/state_r3.tl sr3_pa_ok; 2 the catch-up list full, no marks), else marked dirty
+const X4P_ST = 2097152;            // the staging: party q's at X4P_ST + 80 (its first journal entry - X4P_J0), 80 bytes a record (store/state.tl st_pa_put)
+const X4P_R = 2304;                // party q's answer at X4P_R + 64 q: 0 entries journaled, 8 dirty listed (or staged), 16 handed back
+const X4P_FB = 659456;             // party q's handed-back writes at X4P_FB + X4P_FBQ q (position << 1 | kind)
+const X4P_FBQ = 32768;             // X4P_FBN * 8
+const X4P_FBN = 4096;
+const X4P_MIN = 4096;              // smaller segments stay on L
+const X4P_PF = 8;                  // a party's prefetch distance over its records
+var x4p_k: [u8; 16] = "TL_X3_PW=";
+machine X4pOn {
+    Off, On;
+    Off -> On;
+}
+var x4p_on: X4pOn;                 // On: the state shared and the handles' mapping too (x4k_start)
+var x4p_n_job: u64;                // L: posts
+var x4p_n_wus: u64;                // L: us waited for the workers
+var x4p_n_us: u64;                 // L: us of the whole parallel step
+var x4p_n_fb: u64;                 // L: writes handed back
+var x4p_n_stg: u64;                // L: posts whose records went to r3 from the staging
+var x4p_why: u64;                  // L: the last reason the step did not run (1 off, 2 verifying, 3 small, 4 no account, 5 no room) or 0, plus 16 x st_pa_share's
+var x4p_cnt: [u64; 9];             // a party's walk: each party's records
+var x4p_s: [u64; 65536];           // and its own: the record
+var x4p_i: [u64; 65536];           // and position << 1 | kind (0 the evicted seen entry, 1 the ring slot)
+var x4p_z: [u8; 32];               // zero
+
+// 1 while the parallel writes are on (the state shared): node/propose.tl
+// pr_fork then builds in this process.
+@total fn x4p_live() -> u64 {
+    if x4p_on == X4pOn.On {
+        return 1;
+    }
+    return 0;
+}
+
+// The party of record s among np.
+@total fn x4p_part(s: u64, np: u64) -> u64 {
+    if np == 0 {
+        return 0;
+    }
+    return (s / 152) % np;
+}
+
+// Party q's handed-back write e (its k-th).
+@pre(q < 9) fn x4p_fbput(q: u64, k: u64, e: u64) -> u64 {
+    if k >= X4P_FBN {
+        return 0;
+    }
+    store64(mem_sl(x4k_m(), X4K_SHB, X4P_FB + X4P_FBQ * q + 8 * k, 8), e);
+    return 0;
+}
+
+// Party q of np over positions h0 .. h (the post's words in x4k_m): its
+// records written, its answer at X4P_R + 64 q. Run by L (q 0, and a dead
+// worker's party before the post) and by the workers.
+@pre(q < 9 && np <= 9) fn x4p_run(q: u64, np: u64) -> u64 {
+    let sh = x4k_m();
+    let h0 = x4k_rd(X4P_H0);
+    let h = x4k_rd(X4P_H);
+    let j0 = x4k_rd(X4P_J0);
+    let d0 = x4k_rd(X4P_D0);
+    let sn = x4k_rd(X4P_SN);
+    let jep = x4k_rd(X4P_JEP);
+    let a = x4k_rd(X4P_A);
+    let stg = x4k_rd(X4P_STG);
+    let r0 = X4P_R + 64 * q;
+    let c = 0;
+    while c < 9 fuel 9 {
+        x4p_cnt[c] = 0;
+        c = c + 1;
+    }
+    let n = 0;
+    let nfb = 0;
+    if h0 < h && h <= PR_MAXTX && np > 0 {
+        let i = h0;
+        while i < h fuel PR_MAXTX {
+            let x = x3_tsp(i);
+            if load64(x + X3_TFL) == 1 {
+                let p = load64(x + X3_TPOS);
+                if p < XE_RN {
+                    let hd = x3_hdl(p);
+                    let k = 0;
+                    while k < 2 fuel 2 {
+                        let s = load64(hd + 8);
+                        if k == 1 {
+                            s = load64(hd);
+                        }
+                        if s == 0 {
+                            if q == 0 {
+                                x4p_fbput(0, nfb, wadd(wmul(i, 2), k));
+                                nfb = wadd(nfb, 1);
+                            }
+                        } else {
+                            let pt = x4p_part(s, np);
+                            if pt < 9 {
+                                x4p_cnt[pt] = wadd(x4p_cnt[pt], 1);
+                            }
+                            if pt == q && n < 65536 {
+                                x4p_s[n] = s;
+                                x4p_i[n] = wadd(wmul(i, 2), k);
+                                n = n + 1;
+                            }
+                        }
+                        k = k + 1;
+                    }
+                }
+            }
+            i = i + 1;
+        }
+    }
+    let pre = 0;
+    let c2 = 0;
+    while c2 < q && c2 < 9 fuel 9 {
+        pre = wadd(pre, x4p_cnt[c2]);
+        c2 = c2 + 1;
+    }
+    let jo = wadd(j0, pre);
+    let dofs = wadd(d0, pre);
+    let uj = 0;
+    let ud = 0;
+    let e = 0;
+    while e < n && e < 65536 fuel 65536 {
+        let f = wadd(e, X4P_PF);
+        if f < n && f < 65536 {
+            let sf = x4p_s[f];
+            prefetch(sf);
+            prefetch(wadd(sf, 64));
+            prefetch(wadd(sf, 128));
+        }
+        let s2 = x4p_s[e];
+        let pi = x4p_i[e];
+        let i2 = pi >> 1;
+        let r = 0;
+        let sm = 0;
+        let so = wadd(pre, ud);
+        if stg != 0 && so < 65536 {
+            sm = stg;
+        } else {
+            so = 0;
+        }
+        let sg = mem_sl(sh, X4K_SHB, X4P_ST + 80 * so, 80);
+        if i2 < PR_MAXTX {
+            let x2 = x3_tsp(i2);
+            if (pi & 1) == 0 {
+                r = st_pa_put(s2, a, x2 + X3_TOK, bufaddr(x4p_z), wadd(jo, uj), jep, sn, sg, sm);
+            } else {
+                let rf = xe_ld32(mem_sl(sh, X4K_SHB, X4K_REFS + 4 * i2, 4));
+                r = st_pa_put(s2, a, x2 + X3_TRK, xe_src_rec(rf) + XR_REPLAY, wadd(jo, uj), jep, sn, sg, sm);
+            }
+        }
+        if r == 0 {
+            x4p_fbput(q, nfb, pi);
+            nfb = wadd(nfb, 1);
+        } else {
+            uj = wadd(uj, 1);
+            if r == 2 {
+                st_pa_dput(wadd(dofs, ud), s2);
+                ud = wadd(ud, 1);
+            } else if r == 3 {
+                ud = wadd(ud, 1);
+            }
+        }
+        e = e + 1;
+    }
+    x4k_wr(r0, uj);
+    x4k_wr(r0 + 8, ud);
+    x4k_wr(r0 + 16, nfb);
+    return 0;
+}
+
+// Worker w's answer to post q; its death halts L (the records it wrote and
+// their journal entries are not known).
+@pre(w < X4K_WMAX) fn x4p_wait(w: u64, q: u64) -> u64 {
+    let dn = x4k_cw(w, X4K_C_DONE);
+    let it = 0;
+    while it < 18446744073709551615 fuel 18446744073709551615 {
+        if load64(dn) == q {
+            return 1;
+        }
+        if it > X4K_SPIN {
+            xo_wait(dn, load64(dn), 2000000);
+            if it % 64 == 0 && xo_wait4(x4k_pidv[w], 1, RT_CH_XE_X4) == x4k_pidv[w] {
+                exit(X4_HALT);
+            }
+        }
+        it = it + 1;
+    }
+    return 0;
+}
+
+// L: x3_put_nonce_at's writes of existing records over h0 .. h (nm the
+// NonceManager's address) on the parties, the journal and dirty list
+// closed and the handed-back writes done here: the records written (each
+// once), or XE_U64 when it did not run (the caller writes them itself).
+@span(nm, 20) fn x4p_nonce(h0: u64, h: u64, nm: u64) -> u64 {
+    let nw = x4k_nw;
+    if x4p_on != X4pOn.On || nw == 0 || nw > X4K_WMAX {
+        x4p_why = (x4p_why & 0xFFFFFFF0) | 1;
+        return XE_U64;
+    }
+    if x3_vm == 1 || vg_spec != 0 {
+        x4p_why = (x4p_why & 0xFFFFFFF0) | 2;
+        return XE_U64;
+    }
+    if h > PR_MAXTX || h0 >= h || h - h0 < X4P_MIN {
+        x4p_why = (x4p_why & 0xFFFFFFF0) | 3;
+        return XE_U64;
+    }
+    let a = xn_sha(nm);
+    if a == 0 {
+        x4p_why = (x4p_why & 0xFFFFFFF0) | 4;
+        return XE_U64;
+    }
+    if st_pa_room(wmul(2, h - h0)) == 0 {
+        x4p_why = (x4p_why & 0xFFFFFFF0) | 5;
+        return XE_U64;
+    }
+    x4p_why = x4p_why & 0xFFFFFFF0;
+    let t0 = imp_now_us();
+    let np = nw + 1;
+    let sh = x4k_m();
+    let i = h0;
+    while i < h fuel PR_MAXTX {
+        xe_st32(mem_sl(sh, X4K_SHB, X4K_REFS + 4 * i, 4), xpp_ref(i));
+        i = i + 1;
+    }
+    let j0 = st_pa_jn();
+    let d0 = st_pa_dsn();
+    let stg = sr3_pa_ok(wmul(2, h - h0));
+    if stg == 1 && sr3_pa_pend(wmul(2, h - h0)) == 0 {
+        stg = 2;
+    }
+    x4k_wr(X4P_STG, stg);
+    if stg != 0 {
+        x4p_n_stg = wadd(x4p_n_stg, 1);
+    }
+    x4k_wr(X4P_H0, h0);
+    x4k_wr(X4P_H, h);
+    x4k_wr(X4P_J0, j0);
+    x4k_wr(X4P_D0, d0);
+    x4k_wr(X4P_SN, st_pa_sn());
+    x4k_wr(X4P_JEP, st_pa_jep());
+    x4k_wr(X4P_A, a);
+    x4k_wr(X4P_NP, np);
+    x4k_seq = wadd(x4k_seq, 1);
+    let q = x4k_seq;
+    let w = 0;
+    while w < nw && w < X4K_WMAX fuel X4K_WMAX {
+        if x4k_pidv[w] != 0 {
+            store64(x4k_cw(w, X4K_C_OP), 2);
+            store64(x4k_cw(w, X4K_C_REQ), q);
+            xo_wake(x4k_cw(w, X4K_C_REQ), 1);
+        }
+        w = w + 1;
+    }
+    x4p_run(0, np);
+    let t1 = imp_now_us();
+    let w2 = 0;
+    while w2 < nw && w2 < X4K_WMAX fuel X4K_WMAX {
+        if x4k_pidv[w2] == 0 {
+            x4p_run(w2 + 1, np);       // a worker dead before the post: its party here
+        } else {
+            x4p_wait(w2, q);
+        }
+        w2 = w2 + 1;
+    }
+    x4p_n_wus = wadd(x4p_n_wus, wsub(imp_now_us(), t1));
+    // the journal's and the dirty list's gaps closed (a party's handed-back
+    // writes left its range short), in party order; the counts are party
+    // 0's walk's (every party's walk counts the same records)
+    let aj = j0;
+    let ad = d0;
+    let pre = 0;
+    let all = 0;
+    let fb = 0;
+    let p = 0;
+    while p < np && p < 9 fuel 9 {
+        let r0 = X4P_R + 64 * p;
+        let uj = x4k_rd(r0);
+        let ud = x4k_rd(r0 + 8);
+        let nf = x4k_rd(r0 + 16);
+        if stg != 0 {
+            st_pa_move(aj, wadd(j0, pre), uj, 0, 0, 0);
+            x4p_stream(a, pre, ud);
+        } else {
+            st_pa_move(aj, wadd(j0, pre), uj, ad, wadd(d0, pre), ud);
+            ad = wadd(ad, ud);
+        }
+        aj = wadd(aj, uj);
+        pre = wadd(pre, x4p_cnt[p]);
+        all = wadd(all, uj);
+        if nf > X4P_FBN {
+            fb = 1;
+        }
+        p = p + 1;
+    }
+    st_pa_close(aj, ad);
+    if stg != 0 {
+        sr3_pa_end();
+    }
+    // the handed-back writes, the usual way: the evicted seen entries
+    // first, then the ring slots (the sequential pass's order)
+    let z = x3_s(X3_SK);
+    hd_zero(z, 32);
+    let kind = 0;
+    while kind < 2 fuel 2 {
+        let p2 = 0;
+        while p2 < np && p2 < 9 fuel 9 {
+            let nf2 = x4k_rd(X4P_R + 64 * p2 + 16);
+            if nf2 > X4P_FBN {
+                nf2 = X4P_FBN;
+            }
+            let k = 0;
+            while k < nf2 fuel X4P_FBN {
+                let e = load64(mem_sl(sh, X4K_SHB, X4P_FB + X4P_FBQ * p2 + 8 * k, 8));
+                let i2 = e >> 1;
+                if (e & 1) == kind && i2 < PR_MAXTX {
+                    x4p_back(i2, kind, nm, z);
+                    x4p_n_fb = wadd(x4p_n_fb, 1);
+                }
+                k = k + 1;
+            }
+            p2 = p2 + 1;
+        }
+        kind = kind + 1;
+    }
+    if fb != 0 {
+        // a party's list overflowed (never at today's sizes): every
+        // existing record written again the usual way (the written ones
+        // take the same value again: no journal entry, no new dirty mark)
+        let kind2 = 0;
+        while kind2 < 2 fuel 2 {
+            let i3 = h0;
+            while i3 < h fuel PR_MAXTX {
+                if load64(x3_tsp(i3) + X3_TFL) == 1 {
+                    x4p_back(i3, kind2, nm, z);
+                }
+                i3 = i3 + 1;
+            }
+            kind2 = kind2 + 1;
+        }
+    }
+    x4p_n_job = wadd(x4p_n_job, 1);
+    x4p_n_us = wadd(x4p_n_us, wsub(imp_now_us(), t0));
+    return all;
+}
+
+// L: a party's n staged records from staging entry k0 on to r3 (owner
+// account record a's).
+fn x4p_stream(a: u64, k0: u64, n: u64) -> u64 {
+    let sh = x4k_m();
+    let hk = st_pa_hkey(a);
+    let k = 0;
+    while k < n && k < 65536 fuel 65536 {
+        let so = wadd(k0, k);
+        if so < 65536 {
+            let e = mem_sl(sh, X4K_SHB, X4P_ST + 80 * so, 80);
+            let f = wadd(so, 8);
+            if f < 65536 && wadd(k, 8) < n {
+                prefetch(mem_sl(sh, X4K_SHB, X4P_ST + 80 * f, 80));
+            }
+            sr3_pa_slot(hk, e + 16, e + 48, load64(e), load64(e + 8));
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// A handed-back write of position i (kind 0 its evicted hash's seen entry
+// zeroed, 1 its ring slot's new hash), as x3_put_nonce_at writes it.
+@span(nm, 20, z, 32) @pre(i < PR_MAXTX) fn x4p_back(i: u64, kind: u64, nm: u64, z: u64) -> u64 {
+    let x = x3_tsp(i);
+    let p = load64(x + X3_TPOS);
+    if p >= XE_RN || load64(x + X3_TFL) != 1 {
+        return 0;
+    }
+    let hd = x3_hdl(p);
+    if kind == 0 {
+        if xn_wr(nm, x + X3_TOK, load64(hd + 8), z) == 0 {
+            rt_fatal(99);
+        }
+        return 0;
+    }
+    let wr = xn_ring_wr(p, nm, x + X3_TRK, load64(hd), x3_rec(i) + XR_REPLAY);
+    if wr == 0 {
+        rt_fatal(99);
+        return 0;
+    }
+    store64(hd, wr);
     return 0;
 }
 
@@ -1160,6 +1608,18 @@ fn x4_print(t: u64) -> u64 {
     put_num(x4k_n_wus);
     put(':');
     put_num(x4k_n_late);
+    put(' '); put('x'); put('4'); put('p'); put('=');
+    put_num(x4p_why);
+    put(':');
+    put_num(x4p_n_job);
+    put(':');
+    put_num(x4p_n_us);
+    put(':');
+    put_num(x4p_n_wus);
+    put(':');
+    put_num(x4p_n_fb);
+    put(':');
+    put_num(x4p_n_stg);
     put(' '); put('x'); put('4'); put('_'); put('g'); put('e'); put('n'); put('=');
     put_num(x4_n_gen);
     put(' '); put('x'); put('4'); put('_'); put('e'); put('a'); put('r'); put('l'); put('y'); put('=');
