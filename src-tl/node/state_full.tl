@@ -1099,6 +1099,54 @@ fn ovl_seal_drop() -> u64 {
     return IfRes.Ok;
 }
 
+// TL_XE_SP (xe/xe_pipe.tl xsp_rekey): the overlay sealed under the
+// provisional digest old32 filed under new32: 1, else 0 (none).
+@span(old32, 32, new32, 32) fn ovl_rekey(old32: u64, new32: u64) -> u64 {
+    sf_init();
+    let o = sf_find(old32);
+    if o >= SF_OV_MAX {
+        return 0;
+    }
+    st_cp32(bufaddr(sf_ov_dg) + 32 * o, new32);
+    return 1;
+}
+
+// TL_XE_SP (xe/xe_pipe.tl xsp_child): in the overlay sealed under d32,
+// every slot record whose value after the block is old32 (the EIP-2935
+// history slot its system call wrote with its parent's provisional hash)
+// given new32, and the table's slot too while it holds old32 (the overlay
+// applied): the records changed.
+@span(d32, 32, old32, 32, new32, 32) fn ovl_fixval(d32: u64, old32: u64, new32: u64) -> u64 {
+    sf_init();
+    let o = sf_find(d32);
+    if o >= SF_OV_MAX {
+        return 0;
+    }
+    let n = sf_ov_rn[o];
+    let rs = sf_ov_rs[o];
+    if n > SF_RECS {
+        return 0;
+    }
+    let c = 0;
+    let k = 0;
+    while k < n fuel SF_RECS {
+        let r = sf_rec(wadd(rs, k));
+        if load64(r) != 1 {
+            let v = st_sl(r, SF_REC, 16 + SF_SIDE + 16, 32);
+            if st_eq(v, old32, 32) == 1 {
+                st_cp32(v, new32);
+                let s = st_sr(load64(r + 8));
+                if st_eq(s + ST_S_VAL, old32, 32) == 1 {
+                    st_cp32(s + ST_S_VAL, new32);
+                }
+                c = wadd(c, 1);
+            }
+        }
+        k = k + 1;
+    }
+    return c;
+}
+
 // The digest of overlay o, the committed head's for SF_NONE.
 @span(return, 32) fn sf_dig(o: u64) -> u64 {
     if o >= SF_OV_MAX {

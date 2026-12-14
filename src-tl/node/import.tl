@@ -2187,6 +2187,17 @@ fn imp_b_clock(k: u64) -> Millis {
 // again with the real hash. Provisional hashes never enter the BLOCKHASH
 // ring.
 var imp_b_defer: u64;
+// TL_XE_SP (xe/xe_pipe.tl xsp_propose): 1 while the build runs on a parent
+// whose digest is provisional (its state root not yet written): as under
+// deferred sealing the parent's hash enters no BLOCKHASH ring and a block
+// that reads it (BLOCKHASH of its parent, the EIP-2935 history account) is
+// unavailable (if_bh_miss, tp_bh_hit)
+machine ImpPpro {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var imp_b_ppro: ImpPpro;
 // The build's state root deferred to its seal (xe/xe_pipe.tl xpp_exec_once
 // arms it, TL_XE_SRD): imp_b_rdefer Deferred and the store's root deferred
 // (state_root_post: r3's workers root it), the build posts the root
@@ -7580,11 +7591,17 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
             mem_copy(env + BE_PARENT_HASH, imp_b_preal, 32);
             tp_bh_guard = TpBhGuard.Off;
         }
+    } else if imp_b_ppro == ImpPpro.On {
+        na_bh_nohist = NaBhHist.NoHist;
+        tp_bh_guard = TpBhGuard.On;
     }
     tp_bh_hit = TpBhHit.Miss;
     let num = imp_u(hdr, I_NUMBER);
     if num > 0 && tp_bh_guard == TpBhGuard.Off {
         if_bh_put(num - 1, env + BE_PARENT_HASH);
+    }
+    if imp_b_ppro == ImpPpro.On && num > 0 {
+        if_bh_forget(num - 1);       // the provisional hash its parent record put (node/voter.tl vt_ad_take)
     }
     if_bh_miss = 0;
     // after a deferred root the parent's root was never computed
@@ -7867,7 +7884,9 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         // hash it while this thread posts the receipts and the seal writes
         // the block; the seal takes it (imp_b_rtk)
         imp_b_rtk = 0;
-        if imp_b_rdefer == ImpRoot.Deferred {
+        if x4s_on() == 1 {
+            imp_b_rtk = x4s_post();     // TL_XE_S: the state process roots the block (xe/xe_x4.tl)
+        } else if imp_b_rdefer == ImpRoot.Deferred {
             imp_b_rtk = state_root_post();
         }
         // the receipts root: xe's ordered trie over the open trie's entries

@@ -409,8 +409,11 @@ fn x4_spawn(me: u64, w: u64) -> u64 {
 // then x3_prep's lanes (xe_rl.tl xrl_start, TL_XE=3 or 4), after Z's fork.
 @init fn x4_warm() -> u64 {
     x4_start();
+    x4s_start();
     x4k_start();
-    pw_start();                      // TL_PW: the tables shared, the party helpers forked (xe_pw.tl)
+    if x4s_on() == 0 {
+        pw_start();                  // TL_PW: the tables shared, the party helpers forked (xe_pw.tl); under TL_XE_S the state process's (x4s_main)
+    }
     xrl_start();
     return 0;
 }
@@ -474,12 +477,24 @@ var x4k_why: u64;                  // L: 0 not asked (TL_X3_KW unset), 1 running
 var x4k_tsm: u64;                  // the shared x3_tsm_p made here (0: none)
 fn x4k_pre() -> u64 {
     pw_pre();                        // TL_PW: the ring handles shared (xe_pw.tl)
-    if x3_tsm_p != 0 || x3_mkm_p != 0 || xe_mode_env() != 4 || (imp_env(bufaddr(x4k_k), 9, 0) == 0 && pw_env() == 0) {
+    if x3_tsm_p != 0 || x3_mkm_p != 0 || xe_mode_env() != 4 || (imp_env(bufaddr(x4k_k), 9, 0) == 0 && pw_env() == 0 && x4s_env() == 0) {
         return 0;
     }
     x3_tsm_p = nd_mmap_shared(X3_TSB);
     x3_mkm_p = nd_mmap_shared(X3_MKA);
     x4k_tsm = x3_tsm_p;
+    // TL_XE_S=1: the balances and the account index too (the state
+    // process reads them: x4s_*), when not mapped yet
+    if x4s_env() == 1 {
+        if xe_m == 0 {
+            xe_m = nd_mmap_shared(XE_BYTES);
+            x4s_why = x4s_why | 1;
+        }
+        if xi_acc == 0 {
+            xi_acc = nd_mmap_shared(XI_RB);
+            x4s_why = x4s_why | 2;
+        }
+    }
     return 0;
 }
 
@@ -650,6 +665,801 @@ fn x4k_keys(h: u64) -> u64 {
         x4k_n_job = wadd(x4k_n_job, 1);
     }
     x4k_n_wus = wadd(x4k_n_wus, wsub(imp_now_us(), t0));
+    return 0;
+}
+
+// ---- S: the state process (TL_XE_S=1, a bench prototype) ----------------------------
+//
+// With TL_XE_S=1 under TL_XE=4, a child S forked once at startup (x4_warm,
+// after the sealer and the key workers, before r3 has started) keeps the
+// node's tables (store/state.tl, forked with them, no fork skip) and owns
+// r3: L detaches from r3 (store/state_r3.tl sr3_detach) and S repins it
+// (sr3_repin), so r3's first root starts its workers from S. Per block L
+// does not write the hot segment into its own tables: it posts the hot
+// segment to S (x4s_hot: positions, the dirty balance cells, the ring
+// pointer and fee flags, the refs), and S runs x3_put_bal and
+// x3_put_nonce_at over its own tables with xe's arenas mapped shared (the
+// balances, the account index, the per-position scratch: x4s_env), streams
+// them to r3 as it writes (sr3_early), and at L's root post (x4s_post) roots
+// and commits its block (st_begin_any .. st_commit_one); L takes the root
+// for its header (x4s_take). L's tables never take the hot segment: L
+// ships the rest of each block, every record its journal holds at its
+// value then (store/state.tl st_dl_ship: the general segment, the system
+// writes), with the close post (x4s_post), and S writes it over its own
+// tables (st_dl_apply) before it roots. L's reads of the keys hot
+// segments write come from xe's cells while L's tables lag S's (x4s_rd,
+// from xe_nst.tl xn_rdh and node/state_api.tl state_sload): a balance in
+// a token xe knows of an account whose cell xe holds, the fee manager's
+// balance and collected_fees, the nonce manager's pointer and the ring
+// slot at it; a key L wrote after the last hot post is its table's (the
+// record's journal epoch, kept across undo). S gets L's fixed addresses
+// and token records (made after its fork) with each hot post.
+// Prototype limits (bench only): L's reads of the seen entries hot
+// segments wrote see its tables (they decide only a replay or a full
+// ring), as do the RPC's state reads; a cache drop after the first hot
+// post halts (xe's cells are the hot keys' only copy on L); S keeps no
+// overlays (no undo, no fork switch, no history).
+const X4S_C = 3072;                // S's control words in x4k_m: 0 L's posts (sequence), 64 S's done, 128 S's pid word
+const X4S_Q = 3328;                // post q's slot at X4S_Q + 64 (q % 4): 0 kind (1 hot, 2 close), 8 block number, 16 h0, 24 h, 32 cells, 40 ring pointer, 48 fee flags (bit t: x3_fu[t])
+const X4S_RT = 3712;               // close q's root (32 bytes) at X4S_RT + 32 (q % 8): a close's root outlives the next close's (TL_XE_SP)
+const X4S_REFS = 1048576;          // the hot post's refs (u32), by position
+const X4S_DL = 1179648;            // its dirty cells (u64), X3_DLN at most
+// L's other writes of a block (store/state.tl st_dl_ship: what the block
+// wrote besides the hot segment, at its close), in one of two halves of a
+// shared region mapped before S's fork, by close parity: S writes them
+// before its root (st_dl_apply)
+const X4S_GH = 134217728;          // a half
+const X4S_GB = 268439552;          // the region: the two halves, then the hot post's fixed data (X4S_FX)
+const X4S_FX = 268435456;          // L's xe_idx.tl fixed addresses (XF_B), token records (XT_B), xi_fm: S has none of its own (made after its fork)
+var x4s_gm: u64;                   // the region (0: none)
+var x4s_gcl: [u64; 2];             // L: the last close post that used each half
+var x4s_ncl: u64;                  // L: closes posted
+var x4s_ehot: u64;                 // L: the journal epoch of the last hot post (store/state.tl st_jep_mark)
+var x4s_fmw: u64;                  // L: bit t: S wrote the fee manager's balance and collected_fees in token t
+var x4s_ep0: u64;                  // L: 1 + xe's cache epoch at the first hot post (a later drop halts)
+var x4s_n_rd: u64;                 // L: reads served from xe's cells
+var x4s_n_rdt: u64;                // L: reads of those keys the table answered (L wrote them since)
+var x4s_n_nm: u64;                 // L: the nonce manager's reads x4s_rd saw, the ring slot's key matched, its slot not held
+var x4s_n_rk: u64;
+var x4s_n_rh: u64;
+var x4s_kb: [u8; 96];              // L: x4s_nm_keep's: 32 the ring slot's key, 64 the pointer's value
+var x4s_pre: [u8; 64];             // L: a ring slot's key preimage
+var x4s_n_ship: u64;               // L: us shipping its other writes
+var x4s_s_gen: u64;                // S: us applying them
+// TL_XE_SP: the close of a block built ahead (on its parent's provisional
+// digest, node/import.tl imp_b_ppro) is held until L knows the parent's
+// real digest (xe_pipe.tl xsp_propose): its EIP-2935 history slot holds the
+// provisional one, set right in the shipment (x4s_fixval) before S roots it
+var x4s_hq: u64;                   // L: the held close post (0: none)
+var x4s_hb: u64;                   // its half, bytes
+var x4s_hn: u64;
+var x4s_n_fix: u64;                // L: slots set right
+var x4s_k: [u8; 16] = "TL_XE_S=";
+machine X4sOn {
+    Off, On;
+    Off -> On;
+}
+var x4s_st: X4sOn;                 // On: S runs (L)
+var x4s_pid: u64;
+var x4s_seq: u64;                  // L: the last post
+var x4s_n_wus: u64;                // L: us waited for S's roots
+var x4s_n_post: u64;
+var x4s_s_cmt: u64;                // S: us in st_commit_one
+var x4s_s_all: u64;                // S: us busy on posts
+machine X4sEarly {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var x4s_early: X4sEarly;           // L: On when x3_hot posted this block's hot segment already (xe_hot_put posts nothing)
+var x4s_s_app: u64;                // S: us applying hot segments
+var x4s_s_nh: u64;                 // S: positions applied
+var x4s_s_post: u64;               // S: us in root posts
+var x4s_s_take: u64;               // S: us waiting for r3's roots
+var x4s_s_nc: u64;                 // S: closes
+var x4s_why: u64;                  // bits: 1 the balances, 2 the account index mapped shared by x4k_pre; 4 S forked
+machine X4sSp {
+    Off, On = 1;
+    * -> On;
+}
+var x4s_sp: X4sSp;                 // L: On under TL_XE_SP (xe_pipe.tl xsp_*): L posts the next block while S works on the last
+var x4s_lhot: u64;                 // L: the last hot post
+var x4s_n_sync: u64;               // L: us waited in x4s_hot_sync
+
+// 1 when TL_XE_S=1 under TL_XE=4 (read at each call: the mappings it
+// shares are made before S's fork).
+fn x4s_env() -> u64 {
+    if xe_mode_env() != 4 {
+        return 0;
+    }
+    if imp_env(bufaddr(x4s_k), 8, 0) == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// 1 while S runs (L's hooks: xe_x3.tl xe_hot_put, node/import.tl's root
+// post, xe_pipe.tl xe_seal_block's take).
+@total fn x4s_on() -> u64 {
+    if x4s_st == X4sOn.On {
+        return 1;
+    }
+    return 0;
+}
+
+@pre(q < 4 && o <= 56) fn x4s_slot(q: u64, o: u64) -> u64 {
+    return mem_sl(x4k_m(), X4K_SHB, X4S_Q + 64 * q + o, 8);
+}
+
+// S forked (x4_warm, after Z and the key workers): 1 when it runs.
+fn x4s_start() -> u64 {
+    if x4s_st == X4sOn.On || x4_sh == 0 || x4s_env() == 0 {
+        return 0;
+    }
+    // the balances and the account index shared with S, in place (mapped
+    // private before x4k_pre could: store/state.tl st_shm_copy)
+    if (x4s_why & 1) == 0 && xe_m != 0 && st_shm_copy(xe_m, XE_BYTES, XE_BYTES, st_scp_name()) == 1 {
+        x4s_why = x4s_why | 8;
+    }
+    if (x4s_why & 2) == 0 && xi_acc != 0 && st_shm_copy(xi_acc, XI_RB, XI_RB, st_scp_name()) == 1 {
+        x4s_why = x4s_why | 16;
+    }
+    if x4s_gm == 0 {
+        x4s_gm = nd_mmap_shared(X4S_GB);
+    }
+    store64(mem_sl(x4k_m(), X4K_SHB, X4S_C, 8), 0);
+    store64(mem_sl(x4k_m(), X4K_SHB, X4S_C + 64, 8), 0);
+    x4s_seq = 0;
+    // a core of its own (the fourth hot role: lib/layout.tl ly_hot), taken
+    // before the key workers and the lanes fork, so their pool leaves it
+    let cpu = ly_hot(3);
+    let me = xo_getpid();
+    flush();
+    let pid = xo_fork();
+    if pid == 0 {
+        if cpu < 1024 {
+            xo_pin(cpu);
+        } else {
+            ly_child();
+        }
+        x4s_main(me);
+        xo_exit(0);
+        return 0;
+    }
+    if sk_bad(pid) == 1 {
+        return 0;
+    }
+    x4s_pid = pid;
+    x4s_why = x4s_why | 4;
+    sr3_detach();
+    st_pa_detach();                  // TL_PW: the shared tables are S's now (store/state.tl)
+    x4s_st = X4sOn.On;
+    return 1;
+}
+
+// 1 once L has posted a hot segment to S (L's tables lag S's from there).
+@total fn x4s_live() -> u64 {
+    if x4s_st == X4sOn.On && x4s_n_post > 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// L: post q's slot free (S done with post q - 4), then the post written
+// by the caller and published here.
+fn x4s_free(q: u64) -> u64 {
+    if q <= 4 {
+        return 0;
+    }
+    return x4s_wait(q - 4);
+}
+
+fn x4s_pub(q: u64) -> u64 {
+    let c = mem_sl(x4k_m(), X4K_SHB, X4S_C, 8);
+    store64(c, q);
+    xo_wake(c, 1);
+    x4s_n_post = wadd(x4s_n_post, 1);
+    return 0;
+}
+
+// L: S done with post q; its death halts L.
+fn x4s_wait(q: u64) -> u64 {
+    let dn = mem_sl(x4k_m(), X4K_SHB, X4S_C + 64, 8);
+    let it = 0;
+    while it < 18446744073709551615 fuel 18446744073709551615 {
+        let d = load64(dn);
+        if d >= q {
+            return 1;
+        }
+        if it > 4096 {
+            xo_wait(dn, d, 2000000);
+            if it % 64 == 0 && xo_wait4(x4s_pid, 1, RT_CH_XE_X4) == x4s_pid {
+                exit(X4_HALT);
+            }
+        }
+        it = it + 1;
+    }
+    return 0;
+}
+
+// L: the hot segment h0 .. h (its dirty cells x3_dn) to S instead of L's
+// tables.
+fn x4s_hot(h0: u64, h: u64) -> u64 {
+    if h > PR_MAXTX || h0 > h || x3_dn > X3_DLN {
+        rt_fatal(98);
+        return 0;
+    }
+    x4s_pub_held();
+    let q = wadd(x4s_seq, 1);
+    x4s_free(q);
+    if x4s_sp == X4sSp.On && x4s_lhot != 0 {
+        x4s_wait(x4s_lhot);          // TL_XE_SP: S done with the last hot post's refs and cells (one copy, below)
+    }
+    let sh = x4k_m();
+    let fx = mem_sl(x4s_gbm(), X4S_GB, X4S_FX, 4096);
+    mem_copy(mem_sl(fx, 4096, 0, XF_B), xi_fixm(), XF_B);
+    mem_copy(mem_sl(fx, 4096, 512, XT_B), xi_tokm(), XT_B);
+    store64(mem_sl(fx, 4096, 1536, 8), xi_fm);
+    let i = h0;
+    while i < h fuel PR_MAXTX {
+        xe_st32(mem_sl(sh, X4K_SHB, X4S_REFS + 4 * i, 4), xpp_ref(i));
+        i = i + 1;
+    }
+    let n = x3_dn;
+    let k = 0;
+    while k < n && k < X3_DLN fuel X3_DLN {
+        store64(mem_sl(sh, X4K_SHB, X4S_DL + 8 * k, 8), load64(mem_sl(x3_dlm(), X3_DLB, 8 * k, 8)));
+        k = k + 1;
+    }
+    let fu = 0;
+    let t = 0;
+    while t < XE_NTOK fuel XE_NTOK {
+        if x3_fu[t] == 1 {
+            fu = fu | (1 << t);
+        }
+        t = t + 1;
+    }
+    // L's later writes have later journal epochs (x4s_rd); xe's cells
+    // stay the hot keys' values from here (a cache drop would lose them)
+    x4s_fmw = x4s_fmw | fu;
+    x4s_ehot = st_jep_mark();
+    st_wbits_clear();
+    x4s_win_build(x3_ptr1);
+    if x4s_ep0 == 0 {
+        x4s_ep0 = wadd(x3_ep, 1);
+        st_wall_on();
+    } else if x4s_ep0 != wadd(x3_ep, 1) {
+        rt_fatal(98);
+        return 0;
+    }
+    let s = q & 3;
+    store64(x4s_slot(s, 0), 1);
+    store64(x4s_slot(s, 8), st_number);
+    store64(x4s_slot(s, 16), h0);
+    store64(x4s_slot(s, 24), h);
+    store64(x4s_slot(s, 32), n);
+    store64(x4s_slot(s, 40), x3_ptr1);
+    store64(x4s_slot(s, 48), fu);
+    x4s_seq = q;
+    x4s_lhot = q;
+    x4s_pub(q);
+    return 0;
+}
+
+// L (TL_XE_SP): S done with the last hot post, before the next block's
+// execution writes what S reads for it (xe's arenas, the per-position
+// scratch).
+fn x4s_hot_sync() -> u64 {
+    if x4s_lhot == 0 {
+        return 0;
+    }
+    let t0 = imp_now_us();
+    x4s_wait(x4s_lhot);
+    x4s_n_sync = wadd(x4s_n_sync, wsub(imp_now_us(), t0));
+    return 0;
+}
+
+// The region of L's other writes.
+@span(return, X4S_GB) fn x4s_gbm() -> u64 {
+    if x4s_gm == 0 {
+        exit(X4_HALT);
+    }
+    return x4s_gm;
+}
+
+// Half b of it.
+@span(return, X4S_GH) fn x4s_gbuf(b: u64) -> u64 {
+    return mem_sl(x4s_gbm(), X4S_GB, X4S_GH * (b & 1), X4S_GH);
+}
+
+// L: slot k32 of a20 answered from xe's cells into out32 (1), when it is a
+// key the hot segments write and L's tables lag S's (0: the table
+// answers): a balance of an account whose cell xe holds in a token it
+// knows, the fee manager's balance and collected_fees in a token S wrote
+// them in, the ring pointer and the ring slot at it. A key L wrote after
+// the last hot post (its record's journal epoch is later: x4s_ehot) is
+// the table's. Not the seen entries (a gap: their reads decide only a
+// replay or a full ring, never in the bench).
+@span(a20, 20, k32, 32, out32, 32) fn x4s_rd(a20: u64, k32: u64, out32: u64) -> u64 {
+    if x4s_st != X4sOn.On || x4s_ep0 == 0 {
+        return 0;
+    }
+    let w0 = load64(a20);
+    let nm = xe_fixa_nm();
+    if w0 == load64(nm) && hd_eqs(a20, nm, 20) == 1 {
+        return x4s_rd_nm(a20, k32, out32);
+    }
+    let fma = xi_fixa(XFA_FM) + 12;
+    if w0 == load64(fma) && hd_eqs(a20, fma, 20) == 1 {
+        let t2 = 0;
+        while t2 < XE_NTOK fuel XE_NTOK {
+            if ((x4s_fmw >> t2) & 1) == 1 && xe_eq32(xi_trec(t2) + XT_COLL, k32) == 1 {
+                let cl = mem_sl(xe_misc(), 512, XM_COLL + 16 * t2, 16);
+                return x4s_rd_take(a20, k32, out32, load64(cl), load64(cl + 8));
+            }
+            t2 = t2 + 1;
+        }
+        return 0;
+    }
+    let t = 0;
+    while t < XE_NTOK fuel XE_NTOK {
+        let tr = xi_trec(t);
+        if load64(tr + XT_USED) == 1 && w0 == load64(tr + 12) && hd_eqs(a20, tr + 12, 20) == 1 {
+            // the fee manager first (x3's reverse map has only the
+            // accounts its fills read: xe_fee reads the fee manager's)
+            let i = xi_fm;
+            if i >= XI_MAX || xe_eq32(xi_rec(i) + XA_BKEY, k32) == 0 {
+                i = x3_rm_find(k32);
+            }
+            if i >= XI_MAX || xe_eq32(xi_rec(i) + XA_BKEY, k32) == 0 {
+                return 0;
+            }
+            if i == xi_fm {
+                if ((x4s_fmw >> t) & 1) == 0 {
+                    return 0;
+                }
+            } else {
+                if i >= XE_MAXA || load64(x3_ar(i) + X3_ABE + 8 * t) != x3_ep || (load8(xe_flg(i)) & XF_WIDE) != 0 {
+                    return 0;
+                }
+            }
+            let c = xe_cell(t, i);
+            return x4s_rd_take(a20, k32, out32, load64(c), load64(c + 8));
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// x4s_rd's answer (lo, hi) as a u128 slot, unless L wrote the key after
+// the last hot post (the table's answer then).
+@span(a20, 20, k32, 32, out32, 32) fn x4s_rd_take(a20: u64, k32: u64, out32: u64, lo: u64, hi: u64) -> u64 {
+    if st_wbit(k32) == 1 && st_slot_jep(a20, k32, out32) > x4s_ehot {
+        x4s_n_rdt = wadd(x4s_n_rdt, 1);
+        return 1;
+    }
+    xe_put128(out32, lo, hi);
+    x4s_n_rd = wadd(x4s_n_rd, 1);
+    return 1;
+}
+
+// The nonce manager's slots the general segment reads while L's tables
+// lag S's: from the kernel's pointer after a hot post (x3_ptr1), X4S_WN
+// ring slots and the seen entries of the hashes they hold (the ones a
+// general transaction there evicts), their keys in a table (x4s_win_build
+// at the post, x4s_win_find); exec reads the pointer from its own cache
+// after the first, so a slot's key, not the pointer, names it.
+const X4S_WN = 1024;
+const X4S_WT = 4096;               // the table's cells: 1 + the key's index (a ring slot's, + X4S_WN its seen entry's), 0 empty
+var x4s_wp0: u64;                  // the window's first position
+var x4s_wpre: [u8; 65536];         // X4S_WN preimages
+var x4s_wrk: [u8; 32768];          // the ring slots' keys
+var x4s_wsk: [u8; 32768];          // the seen entries' keys
+var x4s_wtab: [u64; 4096];
+var x4s_wfl: [u64; 1024];          // window slot i: 1 + the serial of the build that made its seen entry's key (x4s_wser)
+var x4s_wser: u64;
+
+@span(k32, 32) fn x4s_win_put(k32: u64, v: u64) -> u64 {
+    let i = load64(k32) & (X4S_WT - 1);
+    let n = 0;
+    while n < X4S_WT fuel X4S_WT {
+        if x4s_wtab[i] == 0 {
+            x4s_wtab[i] = v;
+            return 1;
+        }
+        i = (i + 1) & (X4S_WT - 1);
+        n = n + 1;
+    }
+    return 0;
+}
+
+// 1 + the window key's index for k32, 0 when it is none of them.
+@span(k32, 32) fn x4s_win_find(k32: u64) -> u64 {
+    let i = load64(k32) & (X4S_WT - 1);
+    let n = 0;
+    while n < X4S_WT fuel X4S_WT {
+        let v = x4s_wtab[i];
+        if v == 0 {
+            return 0;
+        }
+        let ix = v - 1;
+        if ix < X4S_WN {
+            if xe_eq32(mem_sl(bufaddr(x4s_wrk), 32768, 32 * ix, 32), k32) == 1 {
+                return v;
+            }
+        } else if ix < 2 * X4S_WN {
+            if xe_eq32(mem_sl(bufaddr(x4s_wsk), 32768, 32 * (ix - X4S_WN), 32), k32) == 1 {
+                return v;
+            }
+        }
+        i = (i + 1) & (X4S_WT - 1);
+        n = n + 1;
+    }
+    return 0;
+}
+
+fn x4s_win_build(p0: u64) -> u64 {
+    x4s_wser = wadd(x4s_wser, 1);
+    let t = 0;
+    while t < X4S_WT fuel X4S_WT {
+        x4s_wtab[t] = 0;
+        t = t + 1;
+    }
+    if p0 >= XE_RN {
+        return 0;
+    }
+    x4s_wp0 = p0;
+    let pre = bufaddr(x4s_wpre);
+    let kb = 0;
+    let i = 0;
+    let p = p0;
+    while i < X4S_WN fuel X4S_WN {
+        let q = mem_sl(pre, 65536, 64 * i, 64);
+        hd_u64_32(q, p);
+        hd_u64_32(q + 32, HD_RING);
+        xe_kput(kb, q, 64, mem_sl(bufaddr(x4s_wrk), 32768, 32 * i, 32));
+        kb = kb + 1;
+        if kb >= XE_KB {
+            xe_kmany(XE_KB);
+            kb = 0;
+        }
+        p = wadd(p, 1);
+        if p >= XE_RN {
+            p = 0;
+        }
+        i = i + 1;
+    }
+    xe_kmany(kb);
+    i = 0;
+    while i < X4S_WN fuel X4S_WN {
+        x4s_win_put(mem_sl(bufaddr(x4s_wrk), 32768, 32 * i, 32), i + 1);
+        i = i + 1;
+    }
+    kb = 0;
+    i = 0;
+    p = p0;
+    let ns = 0;
+    while i < X4S_WN fuel X4S_WN {
+        let rs = xe_ring(p);
+        if load64(x3_rsl(p)) == x3_ep && std_bytes_is_zero32(rs) == 0 {
+            let q2 = mem_sl(pre, 65536, 64 * i, 64);
+            hd_copy(q2, rs, 32);
+            hd_u64_32(q2 + 32, HD_SEEN);
+            xe_kput(kb, q2, 64, mem_sl(bufaddr(x4s_wsk), 32768, 32 * i, 32));
+            kb = kb + 1;
+            if kb >= XE_KB {
+                xe_kmany(XE_KB);
+                kb = 0;
+            }
+            x4s_wfl[i] = x4s_wser;
+        }
+        p = wadd(p, 1);
+        if p >= XE_RN {
+            p = 0;
+        }
+        i = i + 1;
+    }
+    xe_kmany(kb);
+    i = 0;
+    while i < X4S_WN fuel X4S_WN {
+        if x4s_wfl[i] == x4s_wser {
+            x4s_win_put(mem_sl(bufaddr(x4s_wsk), 32768, 32 * i, 32), X4S_WN + i + 1);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The nonce manager's: the ring pointer, the ring slot at it. The pointer
+// and its slot's key are kept (x4s_kb) until the journal, xe's pointer or
+// the last hot post move: most of the nonce manager's reads are seen
+// entries, which match neither key.
+var x4s_c_jn: u64;                 // st_jn, xe's pointer, x4s_ehot when kept (x4s_ehot is 1 or more: 0 none kept)
+var x4s_c_xp: u64;
+var x4s_c_eh: u64;
+var x4s_c_p: u64;                  // the pointer (the ring slot's key at x4s_kb + 32 is its, when under XE_RN)
+machine X4sPt {
+    Xe, Table;
+    * -> Xe;
+    * -> Table;
+}
+var x4s_c_pt: X4sPt;               // Table: L wrote the pointer after the last hot post (its value at x4s_kb + 64)
+fn x4s_nm_keep(a20: u64) -> u64 {
+    // (whether L wrote the pointer since the last hot post changes only
+    // with the journal's length; once it did, its value is read each time)
+    let xp = load64(xe_misc() + XM_PTR);
+    let kb = bufaddr(x4s_kb);
+    let kp = mem_sl(x3_sbm(), X3_SB, X3_SKP, 32);
+    if x4s_c_eh == x4s_ehot && x4s_c_jn == st_dl_jn() && x4s_c_xp == xp {
+        if x4s_c_pt == X4sPt.Xe {
+            return 0;
+        }
+        st_slot_jep(a20, kp, mem_sl(kb, 96, 64, 32));
+        if bswap(load64(mem_sl(kb, 96, 88, 8))) == x4s_c_p {
+            return 0;
+        }
+    }
+    let p = xp;
+    x4s_c_pt = X4sPt.Xe;
+    if st_slot_jep(a20, kp, mem_sl(kb, 96, 64, 32)) > x4s_ehot {
+        x4s_c_pt = X4sPt.Table;
+        p = bswap(load64(mem_sl(kb, 96, 88, 8)));
+    }
+    x4s_c_p = p;
+    x4s_c_jn = st_dl_jn();
+    x4s_c_xp = xp;
+    x4s_c_eh = x4s_ehot;
+    return 0;
+}
+
+@span(a20, 20, k32, 32, out32, 32) fn x4s_rd_nm(a20: u64, k32: u64, out32: u64) -> u64 {
+    x4s_n_nm = wadd(x4s_n_nm, 1);
+    x4s_nm_keep(a20);
+    let kb = bufaddr(x4s_kb);
+    let kp = mem_sl(x3_sbm(), X3_SB, X3_SKP, 32);
+    if xe_eq32(kp, k32) == 1 {
+        if x4s_c_pt == X4sPt.Table {
+            hd_copy(out32, mem_sl(kb, 96, 64, 32), 32);
+            x4s_n_rdt = wadd(x4s_n_rdt, 1);
+        } else {
+            hd_u64_32(out32, x4s_c_p);
+            x4s_n_rd = wadd(x4s_n_rd, 1);
+        }
+        return 1;
+    }
+    // a ring slot of the window or the seen entry of the hash it holds
+    let v = x4s_win_find(k32);
+    if v == 0 {
+        return 0;
+    }
+    x4s_n_rk = wadd(x4s_n_rk, 1);
+    let ix = v - 1;
+    let w = ix % X4S_WN;
+    let p = wadd(x4s_wp0, w);
+    if p >= XE_RN {
+        p = p - XE_RN;
+    }
+    if p >= XE_RN || load64(x3_rsl(p)) != x3_ep {
+        x4s_n_rh = wadd(x4s_n_rh, 1);
+        return 0;
+    }
+    if st_wbit(k32) == 1 && st_slot_jep(a20, k32, out32) > x4s_ehot {
+        x4s_n_rdt = wadd(x4s_n_rdt, 1);
+        return 1;
+    }
+    let rs = xe_ring(p);
+    if ix < X4S_WN {
+        hd_copy(out32, rs, 32);
+    } else {
+        // seen[h] of the hash h the slot holds: exp[pos] of h's cell (the
+        // arenas are exact under TL_XE=4: no cell, no live entry)
+        let mm = xe_mm();
+        let c = xe_seen_find(mm, rs);
+        let e = 0;
+        if c != 0 && c <= XE_SCAP {
+            e = xe_seen_exp(mm, c - 1);
+        }
+        hd_u64_32(out32, e);
+    }
+    x4s_n_rd = wadd(x4s_n_rd, 1);
+    return 1;
+}
+
+// L: the block's close to S (its root and commit there), with the block's
+// other writes (every record L still has marked: store/state.tl
+// st_dl_ship) in a half of the region S is done with: the ticket.
+fn x4s_post() -> u64 {
+    x4s_pub_held();
+    let q = wadd(x4s_seq, 1);
+    let t0 = imp_now_us();
+    let b = x4s_ncl & 1;
+    if x4s_gcl[b] != 0 {
+        x4s_wait(x4s_gcl[b]);
+    }
+    let gn = st_dl_ship(x4s_gbuf(b), X4S_GH);
+    if gn == 0 {
+        rt_fatal(98);
+        return 0;
+    }
+    st_dl_drop();                    // L roots nothing: its marks dropped
+    x4s_free(q);
+    let s = q & 3;
+    store64(x4s_slot(s, 0), 2);
+    store64(x4s_slot(s, 8), st_number);
+    store64(x4s_slot(s, 16), b);
+    store64(x4s_slot(s, 24), gn);
+    x4s_gcl[b] = q;
+    x4s_ncl = wadd(x4s_ncl, 1);
+    x4s_seq = q;
+    x4s_n_ship = wadd(x4s_n_ship, wsub(imp_now_us(), t0));
+    if x4s_sp == X4sSp.On && imp_b_ppro == ImpPpro.On {
+        x4s_hq = q;
+        x4s_hb = b;
+        x4s_hn = gn;
+        return q;
+    }
+    x4s_pub(q);
+    return q;
+}
+
+// L (TL_XE_SP): the held close's shipment with old32, its parent's
+// provisional digest, set to new32, the real one.
+@span(old32, 32, new32, 32) fn x4s_fixval(old32: u64, new32: u64) -> u64 {
+    let hn = x4s_hn;
+    if x4s_hq == 0 || hn > X4S_GH {
+        return 0;
+    }
+    let k = st_dl_fixval(mem_sl(x4s_gbuf(x4s_hb), X4S_GH, 0, hn), hn, old32, new32);
+    x4s_n_fix = wadd(x4s_n_fix, k);
+    return k;
+}
+
+// L: the held close published (S roots it now).
+fn x4s_pub_held() -> u64 {
+    if x4s_hq == 0 {
+        return 0;
+    }
+    let q = x4s_hq;
+    x4s_hq = 0;
+    x4s_pub(q);
+    return 0;
+}
+
+// L (TL_XE_SP): BLOCKHASH(n) the node's ring missed (exec/node_adapter.tl
+// na_bh_get): xe_pipe.tl xsp_bh's answer for the block built ahead, else 0.
+@span(out32, 32) fn x4s_bh(n: u64, out32: u64) -> u64 {
+    if x4s_sp != X4sSp.On {
+        return 0;
+    }
+    return xsp_bh(n, out32);
+}
+
+// L: ticket t's root into out.
+@span(out, 32) fn x4s_take(t: u64, out: u64) -> u64 {
+    let t0 = imp_now_us();
+    x4s_wait(t);
+    mem_copy(out, mem_sl(x4k_m(), X4K_SHB, X4S_RT + 32 * (t & 7), 32), 32);
+    x4s_n_wus = wadd(x4s_n_wus, wsub(imp_now_us(), t0));
+    return 0;
+}
+
+// S's loop: each post in order; it dies with L.
+@unspecced("calls x3_put_bal and x3_put_nonce_at over the state process's tables, whose cells are store records no term names") fn x4s_main(ppid: u64) -> u64 {
+    xo_pdeath(ppid);
+    keccak_use_jit();
+    sr3_repin();
+    pw_start();                      // TL_PW: its tables shared with its own party helpers (xe_pw.tl)
+    let sh = x4k_m();
+    let rq = mem_sl(sh, X4K_SHB, X4S_C, 8);
+    let dn = mem_sl(sh, X4K_SHB, X4S_C + 64, 8);
+    let done = 0;
+    let it = 0;
+    while it < 18446744073709551615 fuel 18446744073709551615 {
+        it = it + 1;
+        let q = load64(rq);
+        if q <= done {
+            if it % 64 == 0 {
+                xo_wait(rq, q, 100000000);
+            }
+        } else {
+            let p = wadd(done, 1);
+            let s = p & 3;
+            let kind = load64(x4s_slot(s, 0));
+            let tw = imp_now_us();
+            let num = load64(x4s_slot(s, 8));
+            if st_in_block == StBlock.Between {
+                st_begin_any(num);
+            }
+            if kind == 1 {
+                let h0 = load64(x4s_slot(s, 16));
+                let h = load64(x4s_slot(s, 24));
+                let n = load64(x4s_slot(s, 32));
+                if h0 <= h && h <= PR_MAXTX && n <= X3_DLN {
+                    // L's fixed addresses and token records (xe_idx.tl),
+                    // x3's constants (the ring pointer's key)
+                    x3_init();
+                    let fx = mem_sl(x4s_gbm(), X4S_GB, X4S_FX, 4096);
+                    mem_copy(xi_fixm(), mem_sl(fx, 4096, 0, XF_B), XF_B);
+                    mem_copy(xi_tokm(), mem_sl(fx, 4096, 512, XT_B), XT_B);
+                    xi_fm = load64(mem_sl(fx, 4096, 1536, 8));
+                    let i = h0;
+                    while i < h fuel PR_MAXTX {
+                        xe_st32(mem_sl(bufaddr(xpp_refs), XPP_REFB, wmul(i, 4), 4), xe_ld32(mem_sl(sh, X4K_SHB, X4S_REFS + 4 * i, 4)));
+                        i = i + 1;
+                    }
+                    let k = 0;
+                    while k < n fuel X3_DLN {
+                        store64(mem_sl(x3_dlm(), X3_DLB, 8 * k, 8), load64(mem_sl(sh, X4K_SHB, X4S_DL + 8 * k, 8)));
+                        k = k + 1;
+                    }
+                    x3_dn = n;
+                    x3_ptr1 = load64(x4s_slot(s, 40));
+                    let fu = load64(x4s_slot(s, 48));
+                    let t = 0;
+                    while t < XE_NTOK fuel XE_NTOK {
+                        x3_fu[t] = (fu >> t) & 1;
+                        t = t + 1;
+                    }
+                    x3_r3c = 0;
+                    let ta = imp_now_us();
+                    x3_put_bal();
+                    x3_dn = 0;
+                    if h > h0 {
+                        x3_put_nonce_at(h0, h);
+                    }
+                    xn_root_early();
+                    x4s_s_app = wadd(x4s_s_app, wsub(imp_now_us(), ta));
+                    x4s_s_nh = wadd(x4s_s_nh, wsub(h, h0));
+                }
+            } else {
+                // the block's other writes (L's st_dl_ship), then its root
+                let gb = load64(x4s_slot(s, 16));
+                let gn = load64(x4s_slot(s, 24));
+                if gn > X4S_GH {
+                    rt_fatal(98);
+                    return 0;
+                }
+                let tg = imp_now_us();
+                st_dl_apply(mem_sl(x4s_gbuf(gb), X4S_GH, 0, gn), gn);
+                x4s_s_gen = wadd(x4s_s_gen, wsub(imp_now_us(), tg));
+                let tp = imp_now_us();
+                let tk = state_root_post();
+                let tt = imp_now_us();
+                state_root_take(tk, mem_sl(sh, X4K_SHB, X4S_RT + 32 * (p & 7), 32));
+                let tc = imp_now_us();
+                st_commit_one();
+                x4s_s_cmt = wadd(x4s_s_cmt, wsub(imp_now_us(), tc));
+                x4s_s_post = wadd(x4s_s_post, wsub(tt, tp));
+                x4s_s_take = wadd(x4s_s_take, wsub(tc, tt));
+                x4s_s_nc = wadd(x4s_s_nc, 1);
+                if x4s_s_nc % 50 == 0 {
+                    // S's line: its closes, positions, and us in its applies,
+                    // root posts (the close's stream) and root waits
+                    put('X'); put('S'); put(' ');
+                    put_num(x4s_s_nc); put(' ');
+                    put_num(x4s_s_nh); put(' ');
+                    put_num(x4s_s_app); put(' ');
+                    put_num(x4s_s_post); put(' ');
+                    put_num(x4s_s_take); put(' ');
+                    put_num(pw_nw); put(':');
+                    put_num(pw_n_job); put(':');
+                    put_num(pw_n_us); put(':');
+                    put_num(pw_n_wus); put(':');
+                    put_num(pw_n_fb); put(':');
+                    put_num(pw_why); put(' ');
+                    put_num(x4s_s_cmt); put(' ');
+                    put_num(x4s_s_all); put(' ');
+                    put_num(x4s_s_gen); put(10);
+                    flush();
+                }
+            }
+            x4s_s_all = wadd(x4s_s_all, wsub(imp_now_us(), tw));
+            done = p;
+            store64(dn, p);
+            xo_wake(dn, 1);
+            it = 0;
+        }
+    }
     return 0;
 }
 
@@ -1176,6 +1986,32 @@ fn x4_print(t: u64) -> u64 {
     put_num(pw_n_stg);
     put(':');
     put_num(pw_why);
+    put(' '); put('x'); put('4'); put('s'); put('=');
+    put_num(x4s_why);
+    put(':');
+    put_num(x4s_n_post);
+    put(':');
+    put_num(x4s_n_wus);
+    put(':');
+    put_num(x4s_n_rd);
+    put(':');
+    put_num(x4s_n_rdt);
+    put(':');
+    put_num(x4s_n_nm);
+    put(':');
+    put_num(x4s_n_rk);
+    put(':');
+    put_num(x4s_n_rh);
+    put(':');
+    put_num(x4s_n_ship);
+    put(':');
+    put_num(st_dl_stat(0));
+    put(':');
+    put_num(st_dl_stat(1));
+    put(':');
+    put_num(st_dl_stat(2));
+    put(':');
+    put_num(x4s_n_fix);
     put(' '); put('x'); put('4'); put('_'); put('g'); put('e'); put('n'); put('=');
     put_num(x4_n_gen);
     put(' '); put('x'); put('4'); put('_'); put('e'); put('a'); put('r'); put('l'); put('y'); put('=');

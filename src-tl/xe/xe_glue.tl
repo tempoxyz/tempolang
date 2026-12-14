@@ -552,6 +552,23 @@ fn xpv_init() -> u64 {
     return 1;
 }
 
+// TL_XE_SP (xe_pipe.tl xsp_propose): 1 when the block after this
+// proposal's may be built with it: no epoch boundary in its reach (as
+// vgl_verify_want's for TL_PIPE_VERIFY's build).
+@span(parent, 32) fn xsp_glue_ok(parent: u64) -> u64 {
+    if ep_len == 0 {
+        return 1;
+    }
+    let ph = vg_height(parent);
+    if ph >= U64_ALL - 4 {
+        return 0;
+    }
+    if wadd(ph, 3) >= ep_last(sx_hook_epoch) || vg_can_log(sx_hook_epoch, wadd(ph, 2)) == 1 {
+        return 0;
+    }
+    return 1;
+}
+
 @budget(stage=xe_glue, us_tx=0.3, ratchet=5.0, field=P.wait_us-P.b*1000, per=P.t)
 @span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     // the blocks our journal may have voted for, held again after a restart
@@ -563,6 +580,7 @@ fn xpv_init() -> u64 {
     let nv = vd_n;
     xpp_nv = nv;                    // xpp_multi_on's count (xe_pipe.tl)
     if nv > 1 {
+        xsp_refuse(nv);              // TL_XE_SP: single proposer only (xe_pipe.tl)
         pr_cls_skip = 0;             // peers' blocks' verification takes the classified senders (node/voter.tl)
         if xpp_multi_on() == 0 {
             return xgg_keep(vt_node_propose(parent, view, ts_ms, out), out);
@@ -580,7 +598,12 @@ fn xpv_init() -> u64 {
     }
     let r = 1;
     if held == 0 {
-        r = xg_propose(parent, view, ts_ms, out);
+        if nv <= 1 && xsp_on() == 1 {
+            // TL_XE_SP: the next view's block built while S roots this one (xe_pipe.tl)
+            r = xsp_propose(parent, view, ts_ms, out, xsp_glue_ok(parent), sx_hook_epoch, sk_now_ms());
+        } else {
+            r = xg_propose(parent, view, ts_ms, out);
+        }
     }
     xgg_full_after(r);
     if r != 1 {

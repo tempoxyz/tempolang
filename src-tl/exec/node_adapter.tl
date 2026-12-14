@@ -221,7 +221,10 @@ fn na_bh_put(n: u64, h32: u64) -> u64 {
 }
 
 fn na_bh_get(n: u64, out32: u64) -> u64 {
-    return if_bh_get(n, out32);
+    if if_bh_get(n, out32) == 1 {
+        return 1;
+    }
+    return x4s_bh(n, out32);         // TL_XE_SP: the block built ahead reads its parent's (xe/xe_x4.tl)
 }
 
 fn tempo_blockhash(d: u64, n: u64) -> u64 {

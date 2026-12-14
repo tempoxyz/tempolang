@@ -161,6 +161,10 @@ fn xpv_st_defer(num: u64) -> u64 { return 1; }
 fn xpv_st_drop(num: u64) -> u64 { return 0; }
 fn x3v_late_refuse(e: u64) -> u64 { return 0; }
 fn tcx_bal() -> u64 { return 0; }
+// TL_XE_SP (xe_pipe.tl xsp_*): off here
+fn xsp_on() -> u64 { return 0; }
+fn xsp_refuse(nv: u64) -> u64 { return 0; }
+@span(parent, 32, out, 32) fn xsp_propose(parent: u64, view: View, ts_ms: Millis, out: u64, ok: u64, ep: u64, now: u64) -> u64 { return 0; }
 machine VgInRun {
     Off, On = 1;
     * -> On;

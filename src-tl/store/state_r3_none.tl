@@ -139,3 +139,16 @@ fn sr3_fy_wait(max_ns: u64) -> u64 {
 @total fn sr3_start_idle() -> u64 {
     return 0;
 }
+
+// No engine: nothing to detach or repin (xe/xe_x4.tl x4s_*).
+@total fn sr3_detach() -> u64 {
+    return 0;
+}
+@total fn sr3_repin() -> u64 {
+    return 0;
+}
+
+// No engine, no state process (store/state_r3.tl sr3_xrd): the tables answer.
+@total @span(addr20, 20, slot32, 32, out32, 32) fn sr3_xrd(addr20: u64, slot32: u64, out32: u64) -> u64 {
+    return 0;
+}

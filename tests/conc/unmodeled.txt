@@ -50,3 +50,6 @@ xe/xe_x4.tl:x4k_wait L's wait for a key worker's DONE word (a spin, then FUTEX_W
 xe/xe_pw.tl:pw_main a party helper's loop (TL_PW): sleeps on its REQ word, runs its party over the post's words, then DONE written last and FUTEX_WAKE; dies with its caller (PDEATHSIG); no harness yet
 xe/xe_pw.tl:pw_post the caller's post to the party helpers (TL_PW): the post's words, then each helper's REQ word written last, then FUTEX_WAKE; each record has one party (pw_part), and the caller reads a helper's answer only after pw_wait saw its DONE equal to the post; no harness yet
 xe/xe_pw.tl:pw_wait the caller's wait for a party helper's DONE word (a spin, then FUTEX_WAIT of at most 2 ms; a dead helper halts the caller: its writes are not known); no harness yet
+xe/xe_x4.tl:x4s_main the state process's loop (TL_XE_S, off by default): sleeps on L's post word, applies each post in order, then its done word written last and FUTEX_WAKE; dies with L (PDEATHSIG); no harness yet
+xe/xe_x4.tl:x4s_pub L's post to the state process (TL_XE_S): the post's slot words, then the post word written last, then FUTEX_WAKE; L reuses a slot or reads a root only after x4s_wait saw S's done word reach that post; no harness yet
+xe/xe_x4.tl:x4s_wait L's wait for the state process's done word (TL_XE_S: a spin, then FUTEX_WAIT of at most 2 ms; a dead S halts L: S keeps no undo); no harness yet

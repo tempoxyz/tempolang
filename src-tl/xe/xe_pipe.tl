@@ -1890,6 +1890,15 @@ fn xpp_keep_cp(len: Len) -> u64 {
     return 1;
 }
 
+// The build's deferred state root into xpp_sr: the state process's under
+// TL_XE_S (xe_x4.tl x4s_take), else the state's.
+fn xpp_root_take(tk: u64) -> u64 {
+    if x4s_on() == 1 {
+        return x4s_take(tk, bufaddr(xpp_sr));
+    }
+    return state_root_take(tk, bufaddr(xpp_sr));
+}
+
 @budget(stage=xe_seal, us_tx=1.5, ratchet=20, field=P.seal_us, per=P.t)
 @run @after(pr_fee_own) @grant(decode) @span(parent, 32, out, 32) fn xe_seal_block(b: XeExecuted, parent: u64, ts_ms: Millis, view: View, out: u64) -> XeSealed {
     let t0 = imp_now_us();
@@ -1916,9 +1925,17 @@ fn xpp_keep_cp(len: Len) -> u64 {
     let tk = imp_b_rtk;
     imp_b_rtk = 0;
     xpp_l_srw = 0;
+    // TL_XE_SP: sealed over a placeholder root (a provisional digest), the
+    // root's ticket left to xsp_propose, which writes the root later
+    // (xsp_fix)
+    if xsp_prov == XspProv.On && tk != 0 {
+        xsp_tk = tk;
+        tk = 0;
+        mem_copy(bufaddr(xpp_sr), bufaddr(xsp_ph), 32);
+    }
     if tk != 0 && zs == 1 {
         let ts0 = imp_now_us();
-        state_root_take(tk, bufaddr(xpp_sr));
+        xpp_root_take(tk);
         xpp_l_srw = wsub(imp_now_us(), ts0);
         tk = 0;
     }
@@ -1965,7 +1982,7 @@ fn xpp_keep_cp(len: Len) -> u64 {
         }
         if tk != 0 {
             let ts1 = imp_now_us();
-            state_root_take(tk, bufaddr(xpp_sr));
+            xpp_root_take(tk);
             xpp_l_srw = wsub(imp_now_us(), ts1);
             tk = 0;
         }
@@ -2027,7 +2044,7 @@ fn xpp_keep_cp(len: Len) -> u64 {
         if tk != 0 {
             mem_copy(bufaddr(xpp_sr_ph), bufaddr(xpp_sr), 32);
             let ts0 = imp_now_us();
-            state_root_take(tk, bufaddr(xpp_sr));
+            xpp_root_take(tk);
             xpp_l_srw = wsub(imp_now_us(), ts0);
             if xpp_sr_put() != 0 {
                 vt_rewind();
@@ -2476,4 +2493,534 @@ fn xpp_fail(code: u64) -> u64 {
     vt_n_propose_fail = wadd(vt_n_propose_fail, 1);
     pr_ms = wsub(imp_now_ms(), pr_t0);
     return 0;
+}
+
+// ---- TL_XE_SP=1: leader pipelining over the state process (bench only) ----
+// Under TL_XE_S (xe_x4.tl x4s_*) S roots each block while L waits for the
+// root (xe_seal_block's take). With TL_XE_SP=1 too, the leader's proposal
+// of N (xsp_propose, from the glue's vgl_vt_node_propose) seals N over a
+// placeholder root (xsp_prov: its digest provisional, filed as any seal's),
+// executes and seals N + 1 on it the same way while S roots N, then takes
+// N's root, writes it into N's header, files N under its real digest
+// wherever the provisional one was (xsp_fix, xsp_rekey), rewrites N + 1's
+// parent hash (xsp_child), and returns N. N + 1 waits for the next view,
+// whose proposal takes it instead of building. N + 1 runs on N's
+// post-state as L holds it (N's overlay, xe's cells), never on S's tables.
+// Single proposer only: with more than one validator TL_XE_SP is refused
+// (xsp_refuse: off for the run, one line says so). A proposal at a later
+// view than the held block's (the view it was built for passed with no
+// block) on the same parent, epoch and parent view takes it re-viewed
+// (xsp_review); a BLOCKHASH of the proposal's block in the block built
+// ahead waits for its root and reads its real digest (xsp_bh). What is left
+// cannot fall back: S applied the held block's writes (its hot post, then
+// its close) and xe's cells hold them (S keeps no undo, and under TL_XE_S
+// xe's cells are L's only copy of the hot keys: a cache drop halts, xe_x4.tl
+// x4s_hot), so a proposal on another parent or epoch, or with extra data,
+// halts with a line saying why (XSP_FORK), as do a block built ahead that
+// fails after posting to S (XSP_LOST) and a header not as sealed (XSP_FIX).
+const XSP_FORK = 111;
+const XSP_LOST = 112;
+const XSP_FIX = 113;
+var xsp_k: [u8; 16] = "TL_XE_SP=";
+machine XspEnv {
+    Unread, On, Off;
+    Unread -> On;
+    Unread -> Off;
+    On -> Off;
+}
+var xsp_e: XspEnv;
+machine XspProv {
+    Off, On = 1;
+    * -> Off;
+    * -> On;
+}
+var xsp_prov: XspProv;             // On: xe_seal_block seals over xsp_ph, its root's ticket into xsp_tk
+var xsp_tk: u64;
+var xsp_ph: [u8; 32] = "tl-xe-sp provisional state root.";
+machine XspHold {
+    None, Held = 1;
+    * -> None;
+    * -> Held;
+}
+var xsp_hold: XspHold;             // Held: the next block held (sealed provisionally)
+var xsp_hd: [u8; 32];              // its provisional digest
+var xsp_hpar: [u8; 32];            // its parent's real digest
+var xsp_hview: View;
+var xsp_hpv: u64;                  // its parent's view
+var xsp_hep: u64;                  // its epoch
+var xsp_htk: u64;                  // its root's ticket at S
+var xsp_cd: [u8; 32];              // the proposal's block: its provisional digest
+var xsp_rt: [u8; 32];              // its root
+var xsp_ho: u64;                   // xsp_hdr: the header's offset and length
+var xsp_hl: u64;
+var xsp_n_prop: u64;
+var xsp_n_used: u64;               // proposals that took the held block
+var xsp_n_spec: u64;               // blocks built ahead
+var xsp_n_skip: u64;               // proposals that built none ahead
+var xsp_n_ex: u64;                 // us in the builds ahead
+var xsp_n_wus: u64;                // us waited for S's roots
+var xsp_n_fix: u64;                // us from the root's take to the return
+var xsp_n_fv: u64;                 // history records xsp_child rewrote
+var xsp_n_rv: u64;                 // held blocks re-viewed (xsp_review)
+var xsp_n_bh: u64;                 // BLOCKHASH reads xsp_bh answered
+var xsp_pnum: u64;                 // while the next block is built ahead: the proposal's block's number
+var xsp_ptk: u64;                  // and its root's ticket at S (0: none)
+var xsp_hb: [u8; 4096];            // xsp_bh's copy of its header
+var xsp_eb: [u8; 16];              // xsp_enc's RLP
+var xsp_m1: [u8; 80] = "xe: TL_XE_SP=1 refused (single proposer only), off; validators: ";
+var xsp_m2: [u8; 80] = "xe: TL_XE_SP: the held block re-viewed to view ";
+var xsp_m3: [u8; 80] = "xe: TL_XE_SP: the held block's parent, epoch or extra moved; S applied it: halt ";
+
+// TL_XE_SP=1 with more than one validator (xe_glue.tl
+// vgl_vt_node_propose's count): refused, off for the rest of the run, one
+// line says so. A block held then (built ahead while the validators were
+// one) halts: S applied it.
+fn xsp_refuse(nv: u64) -> u64 {
+    if xsp_e == XspEnv.Off {
+        return 0;
+    }
+    if xsp_e == XspEnv.Unread && imp_env(bufaddr(xsp_k), 9, 0) != 1 {
+        xsp_e = XspEnv.Off;
+        return 0;
+    }
+    xsp_e = XspEnv.Off;
+    xpp_th_say(bufaddr(xsp_m1), 80);
+    put_num(nv);
+    put(10);
+    flush();
+    if xsp_hold == XspHold.Held {
+        xsp_halt(XSP_FORK);
+    }
+    return 0;
+}
+
+// Halt with code c (XSP_*): its line first.
+fn xsp_halt(c: u64) -> u64 {
+    xpp_th_say(bufaddr(xsp_m3), 80);
+    put_num(c);
+    put(10);
+    flush();
+    xpp_die(c);
+    return 0;
+}
+
+// v's RLP (xpp_u64's) into xsp_eb: its length.
+fn xsp_enc(v: u64) -> u64 {
+    let m = bufaddr(xsp_eb);
+    if v == 0 {
+        mem_st8(m, 16, 0, 0x80);
+        return 1;
+    }
+    if v < 0x80 {
+        mem_st8(m, 16, 0, v & 255);
+        return 1;
+    }
+    let k = 0;
+    let x = v;
+    while x != 0 && k < 8 fuel 9 {
+        k = k + 1;
+        x = x >> 8;
+    }
+    mem_st8(m, 16, 0, (0x80 + k) & 255);
+    let j = 1;
+    while j <= k && j < 9 fuel 8 {
+        mem_st8(m, 16, j, (v >> (8 * (k - j))) & 255);
+        j = j + 1;
+    }
+    return k + 1;
+}
+
+// The held block at view instead of the view it was built for (that view
+// passed with no block; same parent, epoch and parent view): its consensus
+// context (the last list in its TempoHeader: epoch, view, parent view,
+// leader; xpp_header) rewritten in place, when the new view's RLP is as
+// long as the old one's. Its digest is taken from its bytes at its fix
+// (xsp_fix), so it is the new one's. 1 done, else 0.
+fn xsp_review(view: View) -> u64 {
+    let s = vt_find(bufaddr(xsp_hd));
+    if s >= VT_N || hd_iszero(bufaddr(vt_ctx_leader), 32) == 1 {
+        return 0;
+    }
+    let n = vt_len[s];
+    let b = vt_rawb(s, n);
+    if xsp_hdr(b, n) == 0 || xsp_hl < 64 {
+        return 0;
+    }
+    let e = wadd(xsp_ho, xsp_hl);
+    if e > n {
+        return 0;
+    }
+    let lo = wsub(e, 33);
+    if lo >= n {
+        return 0;
+    }
+    if mem_ld8(b, n, lo) != 0xa0 || mem_eq(mem_sl(b, n, wadd(lo, 1), 32), bufaddr(vt_ctx_leader), 32) == 0 {
+        return 0;
+    }
+    let lp = xsp_enc(xsp_hpv);
+    if lp > 9 || lp > lo {
+        return 0;
+    }
+    let po = wsub(lo, lp);
+    if mem_eq(mem_sl(b, n, po, lp), bufaddr(xsp_eb), lp) == 0 {
+        return 0;
+    }
+    let lv = xsp_enc(xsp_hview);
+    if lv > 9 || lv > po {
+        return 0;
+    }
+    let vo = wsub(po, lv);
+    if mem_eq(mem_sl(b, n, vo, lv), bufaddr(xsp_eb), lv) == 0 {
+        return 0;
+    }
+    if xsp_enc(view) != lv {
+        return 0;
+    }
+    mem_copy(mem_sl(b, n, vo, lv), bufaddr(xsp_eb), lv);
+    xsp_hview = view;
+    xsp_n_rv = wadd(xsp_n_rv, 1);
+    xpp_th_say(bufaddr(xsp_m2), 80);
+    put_num(view);
+    put(10);
+    flush();
+    return 1;
+}
+
+// BLOCKHASH(n) in the block built ahead (node/import.tl imp_b_ppro: its
+// parent's provisional digest is in no ring) when n is its parent, the
+// proposal's block (xsp_pnum): S's root for it taken now (its ticket
+// xsp_ptk), written into a copy of its header over the placeholder, and
+// the copy's hash (its real digest, as xsp_fix makes it after) into out32
+// and the ring. 1 then, else 0 (the read stays a miss). From xe_x4.tl
+// x4s_bh (exec/node_adapter.tl na_bh_get).
+@span(out32, 32) fn xsp_bh(n: u64, out32: u64) -> u64 {
+    if imp_b_ppro != ImpPpro.On || xsp_ptk == 0 || n != xsp_pnum {
+        return 0;
+    }
+    let s = vt_find(bufaddr(xsp_cd));
+    if s >= VT_N {
+        return 0;
+    }
+    let ln = vt_len[s];
+    let b = vt_rawb(s, ln);
+    if xsp_hdr(b, ln) == 0 {
+        return 0;
+    }
+    let a = xsp_at(b, ln, bufaddr(xsp_ph));
+    let hl = xsp_hl;
+    if a == 0 || hl > 4096 || wadd(a, 32) > hl {
+        return 0;
+    }
+    x4s_take(xsp_ptk, bufaddr(xsp_rt));
+    mem_copy(mem_sl(bufaddr(xsp_hb), 4096, 0, hl), mem_sl(b, ln, xsp_ho, hl), hl);
+    mem_copy(mem_sl(bufaddr(xsp_hb), 4096, a, 32), bufaddr(xsp_rt), 32);
+    keccak256(mem_sl(bufaddr(xsp_hb), 4096, 0, hl), hl, out32);
+    if_bh_put(n, out32);
+    xsp_n_bh = wadd(xsp_n_bh, 1);
+    return 1;
+}
+
+// 1 with TL_XE_SP=1 while S runs (xe_x4.tl x4s_on).
+fn xsp_on() -> u64 {
+    if xsp_e == XspEnv.Unread {
+        if imp_env(bufaddr(xsp_k), 9, 0) == 1 {
+            xsp_e = XspEnv.On;
+        } else {
+            xsp_e = XspEnv.Off;
+        }
+    }
+    if xsp_e == XspEnv.On && x4s_on() == 1 {
+        x4s_sp = X4sSp.On;
+        return 1;
+    }
+    return 0;
+}
+
+// The header of the block at b (n bytes): 1 with its offset in xsp_ho and
+// its length in xsp_hl, else 0.
+@span(b, n) fn xsp_hdr(b: u64, n: u64) -> u64 {
+    if n < 64 || n > XPP_CAP {
+        return 0;
+    }
+    let b0 = mem_ld8(b, n, 0);
+    if b0 < 0xf8 || b0 > 0xfb {
+        return 0;
+    }
+    let o = wadd(1, wsub(b0, 0xf7));
+    if o >= n {
+        return 0;
+    }
+    // a header of 256 bytes or more, under 64 KiB: 0xf9 and two length bytes
+    let o1 = wadd(o, 1);
+    let o2 = wadd(o, 2);
+    if o2 >= n || mem_ld8(b, n, o) != 0xf9 {
+        return 0;
+    }
+    let nb = 2;
+    let pl = 0;
+    if o1 < n {
+        pl = wmul(mem_ld8(b, n, o1), 256);
+    }
+    if o2 < n {
+        pl = wadd(pl, mem_ld8(b, n, o2));
+    }
+    let hl = wadd(wadd(1, nb), pl);
+    if hl > 4096 || wadd(o, hl) > n {
+        return 0;
+    }
+    xsp_ho = o;
+    xsp_hl = hl;
+    return 1;
+}
+
+// The offset in the header xsp_hdr found in b (n bytes) of the 32-byte
+// string holding pat (0xa0 before it), else 0.
+@span(b, n, pat, 32) fn xsp_at(b: u64, n: u64, pat: u64) -> u64 {
+    let ho = xsp_ho;
+    let hl = xsp_hl;
+    if hl > 4096 || ho > n || hl > n - ho {
+        return 0;
+    }
+    let i = 1;
+    while i < hl fuel 4096 {
+        if wadd(i, 32) > hl {
+            return 0;
+        }
+        let j = wadd(ho, i);
+        let k = wsub(j, 1);
+        if k < n {
+            if mem_ld8(b, n, k) == 0xa0 {
+                if mem_eq(mem_sl(b, n, j, 32), pat, 32) == 1 {
+                    return i;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Every filing of the block sealed under the provisional digest old32
+// (number num) moved to new32, its state root rt: its slot and its
+// children's parent, its parent record (vt_ad), its overlay, finalization
+// entry (xfn), hashes (mp_hx) and receipts (vt_rx), the cache's tag and
+// the BLOCKHASH ring.
+@span(old32, 32, new32, 32, rt, 32) fn xsp_rekey(old32: u64, new32: u64, rt: u64, num: u64) -> u64 {
+    let i = 0;
+    while i < VT_N fuel VT_N {
+        if vt_st[i] != VtSt.Empty {
+            if mem_eq(bufaddr(vt_dig) + i * 32, old32, 32) == 1 {
+                mem_copy(bufaddr(vt_dig) + i * 32, new32, 32);
+            }
+            if mem_eq(bufaddr(vt_par) + i * 32, old32, 32) == 1 {
+                mem_copy(bufaddr(vt_par) + i * 32, new32, 32);
+            }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < VT_ADN fuel VT_ADN {
+        if vt_ad_ok[i] == 1 && mem_eq(bufaddr(vt_ad_d) + 32 * i, old32, 32) == 1 {
+            mem_copy(bufaddr(vt_ad_d) + 32 * i, new32, 32);
+            mem_copy(bufaddr(vt_ad_sr) + 32 * i, rt, 32);
+        }
+        i = i + 1;
+    }
+    ovl_rekey(old32, new32);
+    i = 0;
+    while i < XFN_N fuel XFN_N {
+        if xfn_on[i] == 1 {
+            if mem_eq(bufaddr(xfn_dig) + i * 32, old32, 32) == 1 {
+                mem_copy(bufaddr(xfn_dig) + i * 32, new32, 32);
+            }
+            if mem_eq(bufaddr(xfn_par) + i * 32, old32, 32) == 1 {
+                mem_copy(bufaddr(xfn_par) + i * 32, new32, 32);
+            }
+        }
+        i = i + 1;
+    }
+    let o = mp_hx_find(old32);
+    if o < MP_HXR {
+        mem_copy(mem_sl(bufaddr(mp_hx_d), 256, 32 * o, 32), new32, 32);
+    }
+    let e = vt_rx_find(old32);
+    if e < VT_RXN {
+        mem_copy(bufaddr(vt_rx_dig) + 32 * e, new32, 32);
+    }
+    if mem_eq(bufaddr(imp_hash), old32, 32) == 1 {
+        mem_copy(bufaddr(imp_hash), new32, 32);
+    }
+    if mem_eq(imp_p_hash_m(), old32, 32) == 1 {
+        mem_copy(imp_p_hash_m(), new32, 32);
+    }
+    if mem_eq(bufaddr(x3_tag), old32, 32) == 1 {
+        mem_copy(bufaddr(x3_tag), new32, 32);
+    }
+    if_bh_put(num, new32);
+    return 0;
+}
+
+// The block sealed under the provisional digest old32 (number num) given
+// its state root rt: the root written over its header's placeholder, its
+// real digest into out, its filings moved there (xsp_rekey).
+@span(old32, 32, rt, 32, out, 32) fn xsp_fix(old32: u64, rt: u64, num: u64, out: u64) -> u64 {
+    let s = vt_find(old32);
+    if s >= VT_N {
+        xpp_die(XSP_FIX);
+        return 0;
+    }
+    let n = vt_len[s];
+    let b = vt_rawb(s, n);
+    if xsp_hdr(b, n) == 0 {
+        xpp_die(XSP_FIX);
+        return 0;
+    }
+    let a = xsp_at(b, n, bufaddr(xsp_ph));
+    if a == 0 {
+        xpp_die(XSP_FIX);
+        return 0;
+    }
+    mem_copy(mem_sl(b, n, wadd(xsp_ho, a), 32), rt, 32);
+    keccak256(mem_sl(b, n, xsp_ho, xsp_hl), xsp_hl, out);
+    xsp_rekey(old32, out, rt, num);
+    return 1;
+}
+
+// The held block (provisional digest d32) on its parent's real digest
+// new32 instead of the provisional old32: its header's parent hash, and
+// the EIP-2935 history slot its system call wrote (its overlay's record).
+@span(d32, 32, old32, 32, new32, 32) fn xsp_child(d32: u64, old32: u64, new32: u64) -> u64 {
+    let s = vt_find(d32);
+    if s >= VT_N {
+        xpp_die(XSP_FIX);
+        return 0;
+    }
+    let n = vt_len[s];
+    let b = vt_rawb(s, n);
+    if xsp_hdr(b, n) == 0 {
+        xpp_die(XSP_FIX);
+        return 0;
+    }
+    let a = xsp_at(b, n, old32);
+    if a == 0 {
+        xpp_die(XSP_FIX);
+        return 0;
+    }
+    mem_copy(mem_sl(b, n, wadd(xsp_ho, a), 32), new32, 32);
+    xsp_n_fv = wadd(xsp_n_fv, ovl_fixval(d32, old32, new32));
+    return 1;
+}
+
+// The leader's proposal on parent at view under TL_XE_SP (xe_glue.tl
+// vgl_vt_node_propose): 1 with its block's digest at out, else 0. ok: 1
+// when the next view's block may be built ahead (the glue's: no epoch
+// boundary near), ep the epoch, now the wall clock (ms).
+@span(parent, 32, out, 32) fn xsp_propose(parent: u64, view: View, ts_ms: Millis, out: u64, ok: u64, ep: u64, now: u64) -> u64 {
+    xsp_n_prop = wadd(xsp_n_prop, 1);
+    let tk = 0;
+    if xsp_hold == XspHold.Held {
+        if mem_eq(parent, bufaddr(xsp_hpar), 32) == 0 || ep != xsp_hep || vt_ctx_pview != xsp_hpv || vt_extra_n != 0 {
+            xsp_halt(XSP_FORK);
+            return 0;
+        }
+        if view != xsp_hview && (view < xsp_hview || xsp_review(view) == 0) {
+            xsp_halt(XSP_FORK);
+            return 0;
+        }
+        xsp_hold = XspHold.None;
+        mem_copy(bufaddr(xsp_cd), bufaddr(xsp_hd), 32);
+        tk = xsp_htk;
+        xsp_n_used = wadd(xsp_n_used, 1);
+    } else {
+        xsp_tk = 0;
+        xsp_prov = XspProv.On;
+        let r = xg_propose(parent, view, ts_ms, bufaddr(xsp_cd));
+        xsp_prov = XspProv.Off;
+        if r != 1 {
+            return r;
+        }
+        tk = xsp_tk;
+    }
+    let s = vt_find(bufaddr(xsp_cd));
+    if s >= VT_N {
+        xpp_die(XSP_LOST);
+        return 0;
+    }
+    let num = vt_num[s];
+    let cms = vt_ms[s];
+    // N + 1 on N while S roots N
+    if tk != 0 && ok == 1 {
+        let t0 = imp_now_us();
+        let cp = vt_ctx_pview;
+        let xn = vt_extra_n;
+        vt_ctx_pview = view;
+        vt_extra_n = 0;
+        x4s_hot_sync();
+        let ts1 = now;
+        if ts1 <= cms {
+            ts1 = wadd(cms, 1);
+        }
+        let q0 = x4s_seq;
+        xsp_tk = 0;
+        xsp_prov = XspProv.On;
+        xsp_pnum = num;
+        xsp_ptk = tk;
+        imp_b_ppro = ImpPpro.On;
+        let rn = xg_propose(bufaddr(xsp_cd), wadd(view, 1), ts1, bufaddr(xsp_hd));
+        imp_b_ppro = ImpPpro.Off;
+        xsp_ptk = 0;
+        xsp_prov = XspProv.Off;
+        vt_ctx_pview = cp;
+        vt_extra_n = xn;
+        if rn == 1 {
+            xsp_hold = XspHold.Held;
+            xsp_htk = xsp_tk;
+            xsp_hview = wadd(view, 1);
+            xsp_hpv = view;
+            xsp_hep = ep;
+            xsp_n_spec = wadd(xsp_n_spec, 1);
+        } else if x4s_seq != q0 {
+            xsp_halt(XSP_LOST);     // S applied a block that was never sealed
+            return 0;
+        }
+        xsp_n_ex = wadd(xsp_n_ex, wsub(imp_now_us(), t0));
+    } else {
+        xsp_n_skip = wadd(xsp_n_skip, 1);
+    }
+    // N: its root, header and digest
+    let tw = imp_now_us();
+    if tk != 0 {
+        x4s_take(tk, bufaddr(xsp_rt));
+        xsp_n_wus = wadd(xsp_n_wus, wsub(imp_now_us(), tw));
+        xsp_fix(bufaddr(xsp_cd), bufaddr(xsp_rt), num, out);
+    } else {
+        mem_copy(out, bufaddr(xsp_cd), 32);
+    }
+    if xsp_hold == XspHold.Held {
+        if mem_eq(out, bufaddr(xsp_cd), 32) == 0 {
+            xsp_child(bufaddr(xsp_hd), bufaddr(xsp_cd), out);
+            x4s_fixval(bufaddr(xsp_cd), out);   // and in its writes S roots (xe_x4.tl)
+        }
+        mem_copy(bufaddr(xsp_hpar), out, 32);
+    }
+    x4s_pub_held();
+    let tz = wsub(imp_now_us(), tw);
+    xsp_n_fix = wadd(xsp_n_fix, tz);
+    xpp_l_seal = wadd(xpp_l_seal, tz);
+    if xsp_n_prop % 50 == 0 {
+        // the SP line: proposals, built ahead, taken held, none ahead, then
+        // us in the builds ahead, S's root waits, take to return, x4s_hot_sync
+        put('S'); put('P'); put(' ');
+        put_num(xsp_n_prop); put(' ');
+        put_num(xsp_n_spec); put(' ');
+        put_num(xsp_n_used); put(' ');
+        put_num(xsp_n_skip); put(' ');
+        put_num(xsp_n_ex); put(' ');
+        put_num(xsp_n_wus); put(' ');
+        put_num(xsp_n_fix); put(' ');
+        put_num(x4s_n_sync); put(' ');
+        put_num(xsp_n_fv); put(10);
+        flush();
+    }
+    return 1;
 }

@@ -197,6 +197,18 @@ var if_bh_miss: u64;
     return 1;
 }
 
+// Block n's hash out of the ring (TL_XE_SP: a provisional one).
+@total fn if_bh_forget(n: u64) -> u64 {
+    if n == 18446744073709551615 {
+        return 0;
+    }
+    let s = n % 256;
+    if if_bh_num[s] == n + 1 {
+        if_bh_num[s] = 0;
+    }
+    return 0;
+}
+
 @total fn if_bh_reset() -> u64 {
     let i = 0;
     while i < 256 fuel 256 {

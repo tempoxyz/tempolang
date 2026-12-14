@@ -156,6 +156,13 @@ machine Sr3Cfgd {
 }
 var sr3_cfgd: Sr3Cfgd;                 // 1: sr3_cfg ran
 var sr3_pid: u64;                  // the process that read the knobs (the only one that starts r3)
+// xe's state process (xe/xe_x4.tl x4s_*, TL_XE_S): L detached from r3
+// (no root, no stream, no start here), the child repinned as its owner
+machine Sr3Det {
+    Off, On;
+    Off -> On;
+}
+var sr3_det: Sr3Det;
 // R3 runs (its base: the tries).
 machine Sr3Up {
     Down, Up;
@@ -419,6 +426,9 @@ fn sr3_fail(e: u64) -> ! {
 // is r3's producer. 0 in a process forked after the start (its parent-root
 // checks are skipped: st_begin_one, node/state_full.tl).
 fn sr3_here() -> u64 {
+    if sr3_det == Sr3Det.On {
+        return 0;
+    }
     if st_r3 == StR3.Tries {
         return 1;
     }
@@ -867,6 +877,9 @@ fn sr3_stream1(early: u64) -> u64 {
 // in order, the last value stands), and the block's root streams the
 // rest. 1 when it streamed; 0 when r3 does not run in this process.
 fn sr3_early() -> u64 {
+    if sr3_det == Sr3Det.On {
+        return 0;
+    }
     if st_r3 == StR3.Tries || sr3_up == Sr3Up.Down || st_in_block == StBlock.Between || sr3_inl == 1 || r3_isprod() == 0 {
         return 0;
     }
@@ -923,6 +936,29 @@ fn sr3_pa_pend(n: u64) -> u64 {
 // After the staged writes: r3's tries moved (sr3_early's mark).
 fn sr3_pa_end() -> u64 {
     st_tgen = wadd(st_tgen, 1);
+    return 0;
+}
+
+// L, once xe's state process is forked (xe/xe_x4.tl x4s_start): r3 is
+// the child's; nothing here roots, streams or starts it.
+fn sr3_detach() -> u64 {
+    if sr3_det == Sr3Det.Off && sr3_up == Sr3Up.Down {
+        sr3_det = Sr3Det.On;
+    }
+    return 0;
+}
+
+// L under xe's state process (store/state.tl st_wall): slot slot32 of
+// addr20 from xe's cells when it is a key the hot segments write (xe/xe_x4.tl
+// x4s_rd): 1, else 0 (the tables answer).
+@span(addr20, 20, slot32, 32, out32, 32) fn sr3_xrd(addr20: u64, slot32: u64, out32: u64) -> u64 {
+    return x4s_rd(addr20, slot32, out32);
+}
+
+// The state process, first: it is r3's owner (sr3_root's start checks the
+// pid).
+fn sr3_repin() -> u64 {
+    sr3_pid = r3s_getpid();
     return 0;
 }
 
@@ -991,7 +1027,7 @@ fn sr3_wait() -> u64 {
 
 // The first half of state_root (the API above): N's root posted, a ticket.
 @run fn sr3_post() -> u64 {
-    if st_ready == StReady.Unset {
+    if st_ready == StReady.Unset || sr3_det == Sr3Det.On {
         return 0;
     }
     if sr3_wait() == 1 {
@@ -1035,6 +1071,9 @@ fn sr3_wait() -> u64 {
 // state_root with st_r3 1 and st_root_ok not 1: a posted root read first,
 // then the tables' root into st_rootb.
 fn sr3_root() -> u64 {
+    if sr3_det == Sr3Det.On {
+        return 0;
+    }
     if sr3_wait() == 1 {
         sr3_cap();
     }
