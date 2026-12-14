@@ -68,10 +68,10 @@
 // memory holds at SR3_WMIB MiB each, lib/layout.tl ly_r3, SR3_WMIB generated
 // by node/sources.sh: 6144 in an xe build, 12288 in a STATE_FILES=full one,
 // so 4 and 2 at 8 CPUs and 24G), TL_FULL_R3_FLUSH (writes per worker between
-// hash-ahead passes, default 256: at 4096 a block's last records left
-// the close up to 4096 writes a worker to hash, 2.5 of its ~9 ms
-// close-to-root at 512k tx/s; 1024 cut that to ~1.5 ms, 256 gains another
-// ~1.1% tps), TL_FULL_R3_STATS (r3's "r3:" timing
+// hash-ahead passes, default 256 with 8 workers or more, else 1024: at 4096
+// a block's last records left the close up to 4096 writes a worker to hash,
+// 2.5 of its ~9 ms close-to-root at 512k tx/s; 1024 cut that to ~1.5 ms, 256
+// gains another ~1.1% tps at 10 workers and loses ~4.5% at 4), TL_FULL_R3_STATS (r3's "r3:" timing
 // line every that many roots, 0 none), TL_FULL_R3_MAXMB (the workers'
 // resident nodes, MiB in all, that restart them: sr3_cap; default 8192, 0
 // never), TL_FULL_R3_DROP (default 0; 1: at each start with forked workers
@@ -334,7 +334,13 @@ var sr3_prepd: Sr3Prepd;
         sr3_nw = R3_WMAX;
     }
     ly_use(LY_R3, sr3_nw);
-    sr3_flush = sr3_getenv(bufaddr(sr3_k_fl), 17, 256);
+    // 256 with 8 workers or more (bench box, 10: +1.1% tps over 1024), 1024
+    // below (8 CPUs, 4 workers: 256 cost ~4.5% tps, the passes' CPU)
+    let fl0 = 1024;
+    if sr3_nw >= 8 {
+        fl0 = 256;
+    }
+    sr3_flush = sr3_getenv(bufaddr(sr3_k_fl), 17, fl0);
     r3_stat_every = sr3_getenv(bufaddr(sr3_k_st), 17, 0);
     sr3_maxu = wmul(sr3_getenv(bufaddr(sr3_k_mx), 17, sr3_maxmb_def(ly_mib())), 8192);
     // the workers on the pool's CPUs and the leader's core (lib/layout.tl):
