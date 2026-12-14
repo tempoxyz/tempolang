@@ -16,4 +16,5 @@ net/conn.tl
 net/p2p.tl
 net/args.tl
 net/peers.tl
+net/nrhx0.tl
 tests/net_peers.tl

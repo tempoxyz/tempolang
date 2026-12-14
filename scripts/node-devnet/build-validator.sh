@@ -97,7 +97,7 @@ NODE="$CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $
 # the validator's list, minus what the node already links and the stub hooks
 SX=""
 for x in $(cat "$S/tests/sx_validator.files"); do
-  case "$x" in rt.tl|lib/os.tl|sys.tl|rlp.tl|consensus/hooks_stub.tl) continue;; esac
+  case "$x" in rt.tl|lib/os.tl|sys.tl|rlp.tl|consensus/hooks_stub.tl|net/nrhx0.tl) continue;; esac
   case " $NODE " in *" $S/$x "*) continue;; esac
   # crypto files exec (or CRYPTO_DIR) already links under another path
   case "$x" in crypto/*) case " $NODE " in *"/$(basename "$x") "*) continue;; esac;; esac

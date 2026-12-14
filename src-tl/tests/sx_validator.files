@@ -33,6 +33,7 @@ net/conn.tl
 net/args.tl
 net/p2p.tl
 net/peers.tl
+net/nrhx0.tl
 crypto/x86_jit.tl
 net/bstore.tl
 net/resolver.tl

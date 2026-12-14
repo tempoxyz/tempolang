@@ -784,6 +784,9 @@ var rs_hx_slot: u64;                // mp_hx's slot rs_hx_has found
         // store; its filer process files it (src-tl/xe/xe_fin.tl,
         // TL_XE_FIN_W=1)
         xfh_load(mem_sl(bufaddr(vt_dig), VT_N * 32, s * 32, 32), vt_num[s]);
+        // the block's bytes as the block store filed them (vg_commit's
+        // puts, durable by now): the filer preads them there
+        xfw_bsoff = bs_body_at1(mem_sl(bufaddr(vt_dig), VT_N * 32, s * 32, 32), n);
         if xfw_post(raw, n, 1) == 1 {
             return 0;
         }

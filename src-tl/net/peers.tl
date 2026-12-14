@@ -1461,6 +1461,7 @@ fn np_total(fl: u64) -> u64 {
 
 @blocks(ms) fn np_poll(ms: Millis) -> u64 {
     let now = sk_now_ms();
+    np_hxn = 0;
     if np_nq == 1 {
         nq_reap();
     }
@@ -2951,6 +2952,22 @@ const NR_NK = 12;
 const NR_K_DATA = 1;
 const NR_K_WRAP = 2;
 const NR_BURST = 32;      // ring messages np_poll returns in a row before it polls the sockets
+// TL_RXHX (default 1, the validator sets np_rxhx before np_nr_start): a
+// receiver hands a channel-6 message's transaction hashes to np_poll's side
+// with it, computed by np_rx_hx (node/val_glue.tl: a block part's records,
+// keccak256 each), so the consensus thread does not hash them
+// (node/val_glue.tl vg_sv_prep). The entry then has NR_F_HX in its word 0,
+// the hashes 32 bytes apiece at plaintext offset word 6 (past the message,
+// the plaintext length word 1 counting them), word 7 their count | the
+// records' plaintext offset << 32. All or none: a part whose hashes do not
+// fit the room the receiver kept (NR_HXR) goes without them.
+const NR_F_HX = 65536;
+const NR_HXMIN = 4096;    // records below this many bytes keep no room for hashes
+var np_rxhx: u64;             // 1: receivers attach channel 6's hashes (TL_RXHX)
+var np_hxn: u64;              // np_poll's side: the current message's attached hashes (0: none)
+var np_hxo: u64;              // the entry's ring offset (np_rcur's ring, np_rcsz bytes)
+var np_hxb: u64;              // the hashes' byte offset in the entry (32 bytes apiece)
+var np_hxr: u64;              // the address of the records they are of
 
 var np_nr: u64;               // 0 off, 1 receivers run (this process reads their rings), 2 in a receiver
 var np_rcn: u64;              // receivers
@@ -3154,6 +3171,19 @@ fn nr_any() -> u64 {
     np_epoch = mem_ld64(e, 8, 3);
     np_msg = mem_add(mem_add(p, NR_EH), mo);
     np_len = ml;
+    np_hxn = 0;
+    if np_ch == 6 && (w0 & NR_F_HX) != 0 {
+        let ho = mem_ld64(e, 8, 6);
+        let hw = mem_ld64(e, 8, 7);
+        let hk = hw & 4294967295;
+        let ro = hw >> 32;
+        if hk > 0 && hk <= 65536 && ho <= n && wmul(hk, 32) <= n - ho && ro >= mo && ro <= mo + ml {
+            np_hxo = o;
+            np_hxb = wadd(NR_EH, ho);
+            np_hxr = mem_add(mem_add(p, NR_EH), ro);
+            np_hxn = hk;
+        }
+    }
     if np_ch == 3 {
         np_rx3_first = mem_ld64(e, 8, 6);
         np_rx3_done = mem_ld64(e, 8, 7);
@@ -3654,6 +3684,23 @@ fn nr_ctl() -> u64 {
     return 0;
 }
 
+// np_poll's side: the current message's attached hash j (TL_RXHX) into
+// d (32 bytes), read in its entry (the receiver nr_one took it from): 1,
+// else 0 (no such hash).
+@span(d, 32) fn np_hx_get(j: u64, d: u64) -> u64 {
+    let r1 = np_rcur;
+    let sz = np_rcsz;
+    if j >= np_hxn || r1 == 0 || r1 > NR_MAX || sz > NR_RING || np_hxo > NR_RING - sz {
+        return 0;
+    }
+    let s = mem_sl(nr_ent(r1 - 1, np_hxo, sz), sz, wadd(np_hxb, wmul(32, j)), 32);
+    mem_st64(d, 4, 0, mem_ld64(s, 4, 0));
+    mem_st64(d, 4, 1, mem_ld64(s, 4, 1));
+    mem_st64(d, 4, 2, mem_ld64(s, 4, 2));
+    mem_st64(d, 4, 3, mem_ld64(s, 4, 3));
+    return 1;
+}
+
 // A receiver: the ring offset where an entry of sz bytes goes (a WRAP
 // written first when it does not fit before the ring's end); U64_ALL when
 // the ring has no such room yet.
@@ -3749,7 +3796,13 @@ fn nr_room(sz: u64) -> u64 {
     }
     let fz = fl;
     let sz = nr_size(fz);
-    let o = nr_room(sz);
+    let sx = sz;
+    if np_rxhx == 1 && fz >= NR_HXMIN && fz <= NP_RCAP - fz / 4 {
+        // room for the hashes of a block part's records (one per 128
+        // bytes: n4's transfers take ~160 apiece)
+        sx = nr_size(fz + fz / 4);
+    }
+    let o = nr_room(sx);
     if o == U64_ALL {
         if np_rblk[i] == 0 {
             np_rfull = mem_inc(np_rfull);
@@ -3802,15 +3855,35 @@ fn nr_room(sz: u64) -> u64 {
         ml = pp_len;
     }
     let e = mem_sl(p, sz, 0, NR_EH);
-    mem_st64(e, 8, 0, NR_K_DATA | (i << 8));
-    mem_st64(e, 8, 1, n);
+    let n2 = n;
+    let w6 = np_rfirst[i];
+    let w7 = sk_now_us();
+    let fx = 0;
+    let ho = wadd(n, 31) / 32 * 32;
+    if ch == 6 && sx > sz && ml >= 2 && mo <= n && ml <= n - mo {
+        let hl = ml;
+        let hs = sx;
+        let hm = mem_sl(ps, n, mo, hl);
+        let hq = nr_ent(np_rme, o, hs);
+        let r = np_rx_hx(hm, hl, hq, hs, wadd(NR_EH, ho));
+        let hk = r & 65535;
+        let to = r >> 16;
+        if hk > 0 && wadd(wadd(NR_EH, ho), wmul(32, hk)) <= sx && to <= ml {
+            n2 = wadd(ho, wmul(32, hk));
+            w6 = ho;
+            w7 = hk | (wadd(mo, to) << 32);
+            fx = NR_F_HX;
+        }
+    }
+    mem_st64(e, 8, 0, NR_K_DATA | (i << 8) | fx);
+    mem_st64(e, 8, 1, n2);
     mem_st64(e, 8, 2, ch);
     mem_st64(e, 8, 3, ep);
     mem_st64(e, 8, 4, mo);
     mem_st64(e, 8, 5, ml);
-    mem_st64(e, 8, 6, np_rfirst[i]);
-    mem_st64(e, 8, 7, sk_now_us());
-    np_rhd = wadd(np_rhd, nr_size(n));
+    mem_st64(e, 8, 6, w6);
+    mem_st64(e, 8, 7, w7);
+    np_rhd = wadd(np_rhd, nr_size(n2));
     nr_w(nr_hw(np_rme, NR_HEAD), np_rhd);
     np_msgs = mem_inc(np_msgs);
     mfence();

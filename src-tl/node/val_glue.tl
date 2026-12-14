@@ -1663,6 +1663,7 @@ var vg_k_nsn: [u8; 16] = "TL_NSEND_N=";
 // of them (default: as many as senders, at most NR_MAX)
 var vg_k_nr: [u8; 16] = "TL_NRECV=";
 var vg_k_nrn: [u8; 16] = "TL_NRECV_N=";
+var vg_k_rxhx: [u8; 16] = "TL_RXHX=";     // net/peers.tl np_rxhx: the receivers hash block parts' records (default 1)
 var vg_m_nr: [u8; 16] = "node: nrecv ";
 var vg_m_ns: [u8; 16] = "node: nsend ";
 var vg_m_ns1: [u8; 8] = " cpus ";
@@ -1813,6 +1814,7 @@ fn vg_nsend() -> u64 {
         if rn > NR_MAX {
             rn = NR_MAX;
         }
+        np_rxhx = imp_env(bufaddr(vg_k_rxhx), 8, 1);
         rq = np_nr_start(rn);
     }
     if q == 0 && m > 0 {
@@ -5594,6 +5596,62 @@ fn vg_sv_hf1(s: u64) -> u64 {
     return wadd(imp_hf_at(ts), 1);
 }
 
+// net/peers.tl's receiver hook (TL_RXHX): the keccak256 of each
+// transaction record of channel-6 message m (ml bytes) when it is a version
+// 1 block part with records, into out from byte at (on bytes, 32 apiece
+// in record order), as node/val_glue.tl vg_sv_prep hashes them: their count | the
+// records' offset in m << 16, or 0 (not a part, no records, or no room).
+// Runs in a receiver, on its own copy of bpd_* (net/bparts.tl bp_dec).
+const BP_HXK = 256;                // records a keccak256_many call
+const BP_HXW = 2048;               // BP_HXK words
+const BP_HXB = 9;                  // batches at most (BP_TXS / BP_HXK + 1)
+var bp_hx_src: [u8; BP_HXW];
+var bp_hx_len: [u8; BP_HXW];
+var bp_hx_dst: [u8; BP_HXW];
+@span(m, ml, out, on) fn np_rx_hx(m: u64, ml: u64, out: u64, on: u64, at: u64) -> u64 {
+    if ml < BP_HDR || load8(m) != BP_TAG || load8(m + 1) != BP_VER {
+        return 0;
+    }
+    if bp_dec(m, ml) != BpErr.None {
+        return 0;
+    }
+    let k = bpd_k;
+    let to = bpd_tx;
+    if k == 0 || k > BP_TXS || to > ml || to >= 16777216 || at > on || (on - at) / 32 < k {
+        return 0;
+    }
+    let o = to;
+    let i = 0;
+    let b = 0;
+    while b < BP_HXB && i < k fuel BP_HXB {
+        b = b + 1;
+        let c = 0;
+        while c < BP_HXK && wadd(i, c) < k fuel BP_HXK {
+            if o > ml || ml - o < 8 {
+                return 0;
+            }
+            let rl = load64(mem_sl(m, ml, o, 8));
+            if rl > wsub(ml - o, 8) {
+                return 0;
+            }
+            store64(mem_sl(bufaddr(bp_hx_src), BP_HXW, wmul(8, c), 8), mem_sl(m, ml, o + 8, rl));
+            store64(mem_sl(bufaddr(bp_hx_len), BP_HXW, wmul(8, c), 8), rl);
+            store64(mem_sl(bufaddr(bp_hx_dst), BP_HXW, wmul(8, c), 8), mem_sl(out, on, wadd(at, wmul(32, wadd(i, c))), 32));
+            o = wadd(o + 8, rl);
+            c = c + 1;
+        }
+        if c == 0 {
+            return 0;
+        }
+        keccak256_many(c, bufaddr(bp_hx_src), bufaddr(bp_hx_len), bufaddr(bp_hx_dst));
+        i = wadd(i, c);
+    }
+    if i < k {
+        return 0;
+    }
+    return k | (to << 16);
+}
+
 // The next k records (n bytes at recs) of slot s's stream, as they came:
 // up to VG_SVK at a time, their hashes in one keccak256_many (8 lanes at a
 // time on AVX-512) before the pool is asked for their senders. 1, else 0
@@ -5607,11 +5665,19 @@ var vg_svk_src: [u8; VG_SVKW];     // keccak256_many's arrays (u64 words)
 var vg_svk_len: [u8; VG_SVKW];
 var vg_svk_dst: [u8; VG_SVKW];
 var vg_svk_off: [u8; VG_SVKW];     // each record's bytes' offset in recs
+var vg_n_svp_rxhx: u64;            // records whose hashes a receiver made (TL_RXHX)
 @span(recs, n) fn vg_sv_prep(s: u64, recs: u64, n: u64, k: u64) -> u64 {
     if vg_sv != VgSvOn.On || s >= BP_NS {
         return 0;
     }
     let hf1 = vg_sv_hf1(s);
+    // the receiver hashed this part's records already (net/peers.tl
+    // TL_RXHX): its hashes, in record order, are copied instead
+    let hx = 0;
+    if np_hxn == k && np_hxr == recs && k > 0 && k <= BP_TXS {
+        hx = 1;
+        vg_n_svp_rxhx = wadd(vg_n_svp_rxhx, k);
+    }
     let o = 0;
     let i = 0;
     let posted = 0;
@@ -5642,10 +5708,13 @@ var vg_svk_off: [u8; VG_SVKW];     // each record's bytes' offset in recs
             store64(mem_sl(bufaddr(vg_svk_len), VG_SVKW, wmul(8, c), 8), m);
             store64(mem_sl(bufaddr(vg_svk_dst), VG_SVKW, wmul(8, c), 8), mem_sl(bufaddr(vga_svp_h), VG_SVPH, wmul(x, 32), 32));
             store64(mem_sl(bufaddr(vg_svk_off), VG_SVKW, wmul(8, c), 8), o + 8);
+            if hx == 1 {
+                np_hx_get(wadd(i, c), mem_sl(bufaddr(vga_svp_h), VG_SVPH, wmul(x, 32), 32));
+            }
             o = o + 8 + m;
             c = c + 1;
         }
-        if c > 0 {
+        if c > 0 && hx == 0 {
             keccak256_many(c, bufaddr(vg_svk_src), bufaddr(vg_svk_len), bufaddr(vg_svk_dst));
         }
         // the sender cache's entries (vg_sv_pool's sc_get, a miss apiece)

@@ -450,6 +450,27 @@ fn bs_by_height(h: BlockNum) -> u64 {
     return v - 1;
 }
 
+// The file offset of the block bytes the newest entry for digest d holds,
+// + 1, when they are bl bytes (0: no such entry): a forked reader that
+// shares bs_fd preads them (xe/xe_fin.tl xfw_post) instead of being handed
+// a copy.
+@span(d, 32) fn bs_body_at1(d: u64, bl: u64) -> u64 {
+    let e = bs_by_dig(d);
+    if e == U64_ALL || e >= bs_cap || bs_fd == 0 {
+        return 0;
+    }
+    let w = bs_elw(e);
+    if (w & 4294967295) != bl || (w >> 32) > BS_CMAX {
+        return 0;
+    }
+    return wadd(wadd(bs_tld(1, e), BS_HDR + (w >> 32)), 1);
+}
+
+// The block store's file descriptor (0: not open).
+@total fn bs_fdesc() -> u64 {
+    return bs_fd;
+}
+
 // Point the height and digest slots of entry e at it (a later entry for the
 // same key replaces the earlier one).
 fn bs_link(e: u64) -> u64 {

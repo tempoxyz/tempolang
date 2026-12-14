@@ -160,6 +160,9 @@ var xfw_n_jdrop: u64;            // blocks past a largest job (not stored)
 var xfw_n_wait: u64;             // naps for room in the job ring
 var xfw_rx_pid: u64;              // node/voter.tl vt_rx_pid at the fork: the receipts entries both processes share (0 none)
 var xfw_n_inpl: u64;             // jobs whose receipts the filer read in their shared entry (node/voter.tl vt_init)
+var xfw_bsoff: u64;              // node/val_rpc.tl vt_committed: the next job's block bytes' offset in the block store's file + 1 (0 none)
+var xfw_bsfd: u64;               // the block store's file descriptor at the filer's fork (0: none)
+var xfw_n_bsf: u64;              // jobs whose block bytes the filer read from the block store's file
 var xfw_post_us: u64;
 var xfw_put_us: u64;
 var xfw_post_max: u64;           // the largest post's and rs_put's us
@@ -380,6 +383,9 @@ fn xfw_start() -> u64 {
     // the receipts entries mapped shared before this fork (node/voter.tl
     // vt_init): a committed block's job names its entry (xfw_post)
     xfw_rx_pid = vt_rx_pid;
+    // the block store's file, open before this fork in both processes:
+    // a committed block's job may name its bytes there (xfw_post)
+    xfw_bsfd = bs_fdesc();
     // a record stored before the fork whose lists still wait to be encoded
     // (a restart's replay marks its newest one, node/rpc.tl): encoded now,
     // in this process, so both start from the same store. Left pending,
@@ -564,6 +570,18 @@ fn xfw_loop() -> u64 {
         }
     }
     let raw = mem_sl(q, nb, XFW_JH, n);
+    if ((fl >> 16) & 1) == 1 {
+        // bit 16: the block's bytes are in the block store's file, at the
+        // offset the job's first word holds (xfw_post)
+        if n < 8 || xfw_bsfd == 0 || bs_fdesc() != xfw_bsfd {
+            return xfw_rnone();      // never: xfw_post checked them
+        }
+        let bo = load64(raw);
+        bs_wsee(wadd(bo, n));        // the block store's writer past them (durable by the commit already)
+        if bs_pread(raw, n, bo) == 0 {
+            return xfw_rnone();
+        }
+    }
     let total = rs_prep(raw, n, 0, 0);
     let rc = rs_p_rc;
     let logs = rs_p_logs;
@@ -683,6 +701,14 @@ fn xfw_rnone() -> u64 {
         kb = 0;
         ub = 0;
     }
+    // the block's bytes in the block store's file (vt_committed's
+    // xfw_bsoff): the filer preads them into the job, not copied here
+    let bo = xfw_bsoff;
+    xfw_bsoff = 0;
+    let fb = 0;
+    if bo != 0 && n >= 8 && xfw_bsfd != 0 && bs_fdesc() == xfw_bsfd {
+        fb = 1;
+    }
     let o = XFW_JH + pad;
     let ko = o + kb;
     let fo = ko + kb;
@@ -713,10 +739,16 @@ fn xfw_rnone() -> u64 {
     store64(q + 16, kn);
     store64(q + 24, used);
     store64(q + 32, imp_reach_word());
-    store64(q + 40, fl | (sh << 1) | ((ie & 255) << 8));
+    store64(q + 40, fl | (sh << 1) | ((ie & 255) << 8) | (fb << 16));
     store64(q + 48, hn);
     store64(q + 56, xfh_num);
-    vt_copy(mem_sl(q, tot, XFW_JH, n), raw, n, n);
+    if fb == 1 {
+        // its file offset where the bytes go (the filer reads it first)
+        store64(mem_sl(q, tot, XFW_JH, 8), wsub(bo, 1));
+        xfw_n_bsf = wadd(xfw_n_bsf, 1);
+    } else {
+        vt_copy(mem_sl(q, tot, XFW_JH, n), raw, n, n);
+    }
     if k > 0 && sh == 0 {
         vt_copy(mem_sl(q, tot, o, k), imp_senders_m(), IMP_KEPT_REC, k);
         vt_copy(mem_sl(q, tot, ko, k), imp_kept_m(), IMP_KEPT_REC, k);
