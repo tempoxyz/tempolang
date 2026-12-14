@@ -3825,9 +3825,6 @@ fn x3_r3_tick(n: u64) -> u64 {
                 if ia < XE_MAXA {
                     prefetch(xe_cell(ta, ia));
                 }
-                if ta == sbt && ia < XE_MAXA {
-                    prefetch(xsb_cell(wadd(xsb_seq, 1), ia));
-                }
             }
         }
         let e = load64(mem_sl(x3_dlm(), X3_DLB, 8 * q, 8));
@@ -3843,19 +3840,39 @@ fn x3_r3_tick(n: u64) -> u64 {
                 return 0;
             }
             store64(r + XA_HB + 8 * t, h);
-            if t == sbt && i < XE_MAXA {
-                let sr = wadd(xsb_seq, 1);
-                if load64(r + XA_SBR) == 0 {
-                    store64(r + XA_SBR, sr);
-                }
-                let sc = xsb_cell(sr, i);
-                store64(sc, load64(c));
-                store64(sc + 8, load64(c + 8));
-                store64(sc + 16, sr);
-            }
             x3_r3_tick(1);
         }
         q = q + 1;
+    }
+    // the stamps (xe_pipe.tl xsb_cell) in their own pass, off the writes' loop
+    if sbt < XE_NTOK {
+        let sr = wadd(xsb_seq, 1);
+        let q3 = 0;
+        while q3 < n fuel X3_DLN {
+            let qs = wadd(q3, 8);
+            if qs < n {
+                let es = load64(mem_sl(x3_dlm(), X3_DLB, 8 * qs, 8));
+                let is = es >> 8;
+                if (es & 255) == sbt && is < XE_MAXA {
+                    prefetch(xsb_cell(sr, is));
+                    prefetch(xi_rec(is) + XA_SBR);
+                }
+            }
+            let e3 = load64(mem_sl(x3_dlm(), X3_DLB, 8 * q3, 8));
+            let i3 = e3 >> 8;
+            if (e3 & 255) == sbt && i3 < XE_MAXA {
+                let r3 = xi_rec(i3);
+                let c3 = xe_cell(sbt, i3);
+                if load64(r3 + XA_SBR) == 0 {
+                    store64(r3 + XA_SBR, sr);
+                }
+                let sc = xsb_cell(sr, i3);
+                store64(sc, load64(c3));
+                store64(sc + 8, load64(c3 + 8));
+                store64(sc + 16, sr);
+            }
+            q3 = q3 + 1;
+        }
     }
     let fm = xi_fm;
     let fma = xi_fixa(XFA_FM) + 12;
