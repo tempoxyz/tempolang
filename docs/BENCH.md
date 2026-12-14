@@ -177,10 +177,54 @@ later ones do.
   the same CV (0.32% at turbo, 21 s window), and a 60 s run halted the
   in-memory node at ~18.9M transfers (fatal 99 in x3_put_nonce_at: the
   nonce store records ran out), so keep a run under ~18M transfers.
+  Offered rates above ~520k need more senders than bloat1gf's 10,000:
+  bloat1gf40k (below).
 - Each run leaves a ~3.5 GB store in `$SD/results`; `ab` deletes it after
   the round (`KEEP_STORE=1` keeps it), since ~50 runs filled the 200G tmpfs.
 - Compare arms only within one run of `ab` on one box. Numbers from
   different boxes or days differ by up to ~1%.
+
+## Above 520k: bloat1gf40k
+
+bloat1gf has 10,000 funded senders, and load.sh refuses a run whose
+2 * TXGEN_PIPES * LOAD_ACCOUNTS passes them (the recipe's 16 x 300 x 2 =
+9,600); their funds last ~23 s at 650k, so DURATION=27 cannot be offered
+more than ~520k. bloat1gf40k is bloat1gf's 1 GiB dump with 40,000 signable
+senders and `BLOAT_BALANCE=1099511627775` (2^40 - 1, ~210M transfers'
+fees each), fixed by its name in scripts/storage/setup.sh (the env's
+SIZE_MIB, BLOAT_BALANCE and SIGNABLE are ignored for it). bloat1gf is
+unchanged. Stage it once a box (7 s, after `xe_box.sh setup`; the run
+imports it on first use):
+
+    sudo -E env DS=bloat1gf40k sh scripts/storage/stage100.sh data
+
+and run `ab` with
+
+    BENCH_ENV="DS=bloat1gf40k TXGEN_PIPES=32 LOAD_ACCOUNTS=600 TXGEN_VALID_SECS=3 TPS=800000"
+
+(19,200 senders a phase, 38,400 of the 40,000 for load.sh's two-phase
+check: funds for millions of seconds at any rate; at 1M tps for 60 s each
+sender signs ~3,100). TXGEN_VALID_SECS=3 keeps the expiring-nonce ring's
+cap (below) at 1M; at 4 s it is 750k. The node's nonce store, not the
+funds, still bounds a run at ~18M transfers (Limits).
+
+Measured Dec 14 2026, main cb9548411, c7i.metal-48xl, one arm, N=2,
+DURATION=27, the rest the recipe. Offered: txgen's prepared transactions
+from 10 s to 25 s into the phase, summed over its pipelines.
+
+| TPS | offered (10-25 s) | tps | p50 / p90 / p99 ms | stalls | run_mhz | valid |
+|---|---|---|---|---|---|---|
+| 650000, VALID_SECS=4 | 650.1k | 455.6k, 449.9k | 70 / 74-77 / 90-91 | 0 | 3235-3237 | 1, 1 |
+| 800000, VALID_SECS=3 | 759.7k, 758.9k | 436.4k, 432.8k | 72 / 86 / 95-99 | 0 | 3098-3174 | 1, 1 |
+
+(The first 800k run had a pinned Rust replay on CPUs 40-47 beside it.)
+At 800k txgen offers ~760k (32 pipelines of 3 signers on socket 1's 96
+CPUs; 48 pipelines x 400 senders offered 745.6k, the node 436.9k), so
+socket 1 alone cannot offer 1M; the node does less than at 650k, at a
+lower clock. Some of
+txgen's 32 pipelines exit 1 after their phase ("failed to fetch block N
+... operation timed out" in their metrics scrape): the load and its
+window are complete, so the run stays valid.
 
 ## What the chain allows: the expiring-nonce cap
 

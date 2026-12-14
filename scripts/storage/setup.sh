@@ -117,6 +117,17 @@ print(n)' "$1"
 }
 
 bloat() {
+  # a named dataset whose name fixes its generator settings (the env's
+  # SIZE_MIB, BLOAT_BALANCE and SIGNABLE are ignored for it, so every box
+  # builds the same dump under that name):
+  #   bloat1gf40k  bloat1gf's 1 GiB with 40,000 signable senders (SIGNABLE)
+  #                at BLOAT_BALANCE=1099511627775 (2^40 - 1, ~210M transfers'
+  #                fees each): the bench's capacity runs (docs/BENCH.md,
+  #                "Above 520k"), whose 2 * TXGEN_PIPES * LOAD_ACCOUNTS
+  #                senders (32 x 600: 38,400) bloat1gf's 10,000 cannot fund
+  case $1 in
+  bloat1gf40k) SIZE_MIB=1024 BLOAT_BALANCE=1099511627775 SIGNABLE=40000 ;;
+  esac
   out=$SD/$1; mib=${SIZE_MIB:-1024}; mkdir -p "$out"
   xtask
   if [ ! -f "$out/genesis.json" ]; then
