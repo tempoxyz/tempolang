@@ -8911,6 +8911,7 @@ var r3_ahcfg: u64;         // r3_config_ahead's k + 1 (0: R3_AHK)
 // publishes what is left, so every reader of r3_head after the batch sees
 // all of it and the rings' order is the writes' order.
 const R3_BQN = 32;
+const R3_BQPF = 8;
 var r3_bpend: [u64; 16];             // ring w's records written, not yet published
 enum R3Batch {
     Off,
@@ -8967,6 +8968,11 @@ fn r3_batch_off() -> u64 {
     }
     let at = R3_ROFF + R3_RB * w + ((wadd(r3_head[w], k) & (R3_RCAP - 1)) << 7);
     let sh = r3_sh();
+    // the record R3_BQPF ahead on its way: the ring's lines come back
+    // cold (a lap is 8 MiB a worker), each first store a miss
+    let ap = R3_ROFF + R3_RB * w + ((wadd(r3_head[w], k + R3_BQPF) & (R3_RCAP - 1)) << 7);
+    prefetch(wadd(sh, ap));
+    prefetch(wadd(sh, ap + 64));
     pf_w64(sh, R3_SHB, at, R3Rec.Slot);
     std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 16, 32), owner);
     std_bytes_cp32(mpt_sl(sh, R3_SHB, at + 48, 32), slot);

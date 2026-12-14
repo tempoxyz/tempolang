@@ -1586,6 +1586,7 @@ fn st_x_flush() -> u64 {
     return wadd(c, 1);
 }
 const ST_AHEAD = 2097152;
+const ST_SPF = 6;
 var st_apc: u64;           // st_ahead's chunks: account slab, slot slab
 var st_spc: u64;
 
@@ -1632,6 +1633,14 @@ fn st_q_flush() -> u64 {
     let e = st_srec(st_sn);
     if wadd(e, ST_S_SIZE) > st_spopd {
         st_spopd = st_pop_ahead(e, st_spopd, wadd(st_sslab, cap));
+    }
+    // the record ST_SPF ahead on its way: the slab's next lines are cold,
+    // each first store of st_zero a miss
+    if wadd(st_sn, ST_SPF) < st_cfg_slots {
+        let ep = wadd(e, wmul(ST_S_SIZE, ST_SPF));
+        prefetch(ep);
+        prefetch(wadd(ep, 64));
+        prefetch(wadd(ep, ST_S_SIZE - 8));
     }
     st_zero(e, ST_S_SIZE);
     store64(e + ST_S_ACCT, a);
