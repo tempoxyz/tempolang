@@ -61,8 +61,19 @@ N=${N:-6}; REST=${REST:-15}
 # with BENCH_MAX_KHZ=0 on the 8488C's 3.8)
 _cap=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 2> /dev/null || echo 3800000)
 GATE_MIN=${GATE_MIN:-$((_cap / 1000 - 100))}
-STD=(DS=bloat1gf TPS=520000 DURATION=27 PHASES=cold COLD=1 CPUS=0-23 MEM_CAP=64G
-  TXGEN_CPUS=48-95,144-191 TXGEN_PIPES=16 LOAD_ACCOUNTS=300 TXGEN_VALID_SECS=4
+# PRESET (default 40k, Dec 14 2026): bloat1gf40k's 40,000 senders, 32
+# pipes x 600, offered 650k, so no arm reaches the offered rate (main
+# 2bf936ba9: 450.7k, sd 1.4k over 6 runs; at 800k offered 438.0k at a
+# ~60 MHz lower run clock;
+# docs/BENCH.md). PRESET=520k runs the old recipe on bloat1gf, where nodes
+# at or past ~520k measure the offered rate.
+case ${PRESET:-40k} in
+40k) STD=(DS=bloat1gf40k TPS=650000 TXGEN_PIPES=32 LOAD_ACCOUNTS=600) ;;
+520k) STD=(DS=bloat1gf TPS=520000 TXGEN_PIPES=16 LOAD_ACCOUNTS=300) ;;
+*) echo "ab.sh: PRESET=$PRESET: 40k or 520k" >&2; exit 2 ;;
+esac
+STD+=(DURATION=27 PHASES=cold COLD=1 CPUS=0-23 MEM_CAP=64G
+  TXGEN_CPUS=48-95,144-191 TXGEN_VALID_SECS=4
   BENCH_RPC_BATCH=16 BENCH_MAX_CONCURRENT=400
   TL_XE=4 TL_XE_SRC=1 TL_FULL_R3=1 GATE_MIN=$GATE_MIN VERIFY=0)
 NODE_CPUS=0-23

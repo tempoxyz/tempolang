@@ -51,10 +51,26 @@ tps, eq_block_ms, p50, p90, gate MHz, valid, run MHz), `sum.txt`, `host.txt`
 
 ## The recipe, and why
 
-`DS=bloat1gf TPS=520000 DURATION=27 CPUS=0-23 TXGEN_CPUS=48-95,144-191
-TXGEN_PIPES=16 LOAD_ACCOUNTS=300 TXGEN_VALID_SECS=4 TL_XE=4 TL_XE_SRC=1
+`DS=bloat1gf40k TPS=650000 TXGEN_PIPES=32 LOAD_ACCOUNTS=600 DURATION=27
+CPUS=0-23 TXGEN_CPUS=48-95,144-191 TXGEN_VALID_SECS=4 TL_XE=4 TL_XE_SRC=1
 TL_FULL_R3=1 MEM_CAP=64G GATE_MIN=3200 VERIFY=0`, on a tmpfs `$SD`, every
-CPU's clock capped at 3.3 GHz by `host`.
+CPU's clock capped at 3.3 GHz by `host`. Stage bloat1gf40k once a box
+(`sudo -E env DS=bloat1gf40k sh scripts/storage/stage100.sh data`, below).
+
+The default (`PRESET=40k`, Dec 14 2026) offers more than any node takes.
+On bloat1gf at 520k offered every arm measured the offered rate: 520-528k
+for a whole sealing sweep whose seal times differed by up to 6 ms a block.
+Main 2bf936ba9 on bloat1gf40k, c7i.metal-48xl, three rounds of two A/A arms
+at each offered rate, interleaved:
+
+| Offered | tps (6 runs) | sd | run_mhz | p50 / p90 ms | stalls |
+|---|---|---|---|---|---|
+| 650k, VALID_SECS=4 | 450.7k (448.2-452.1) | 1.4k (0.30%) | 3230-3238 | 70 / 75-83 | 0 |
+| 800k, VALID_SECS=3 | 438.0k (436.3-439.7) | 1.2k (0.27%) | 3148-3185 | 71-72 / 84-86 | 0 |
+
+650k keeps the node's clock (800k's txgen load costs it ~60 MHz) at the
+same spread, so it is the default. `PRESET=520k` runs the recipe below on
+bloat1gf (`DS=bloat1gf TPS=520000 TXGEN_PIPES=16 LOAD_ACCOUNTS=300`).
 
 Each choice comes from a measurement on three boxes running the same
 bundle (main 86da0b1, Dec 10 2026); Dec 12 2026 the offered rate went to
