@@ -337,6 +337,163 @@ fn cct_entry(v: u64, near: u64) -> u64 {
     return 1;
 }
 
+// ---- vote checks on a forked checker ----
+//
+// With a checker (the driver forks it and sets cct_aq, a shared ring of
+// CT_AQN slots), the driver's queued-vote checks (drivers/sx_validator.tl
+// vq_check: up to CT_AVN votes a batch, each with its signer's share key)
+// go there instead of running their pairing checks on this thread: the
+// checker checks the batch as vq_check would (one batch check, then one by
+// one when it fails, cct_awork) and writes a mask of the votes that
+// verified; cct_apoll (between handlers) counts them and drops the signer
+// of each one that did not (cct_drop), as vq_one does, and leaves its
+// sender in cct_abad for the driver. A full ring checks on this thread. A
+// slot: its sequence + 1 (posted last), the checker's done sequence + 1
+// (written last), the mask, the votes' count, then per vote at 64 + 320 k
+// its length, sender, signer, share key (96 bytes at + 32) and bytes (at
+// + 128). The wake word follows the slots.
+const CT_AQN = 16;
+const CT_AQS = 2048;
+const CT_AQB = 32832;             // CT_AQN * CT_AQS + 64
+const CT_AVN = 4;
+const CT_AVS = 320;
+@span(CT_AQB) var cct_aq: u64;
+var cct_ah: u64;                  // batches posted
+var cct_at: u64;                  // masks taken back
+var cct_akick: u64;               // 1: posted since the checker was last woken
+var cct_av_ok: u64;               // votes the checker verified, not yet counted by the driver
+var cct_av_bad: u64;              // votes it failed, not yet counted
+var cct_abad: u64;                // senders of failed votes (bit per sender), not yet taken
+
+@span(return, CT_AQS) fn cct_aslot(t: u64) -> u64 {
+    if cct_aq == 0 {
+        rt_fatal(70);
+        exit(70);
+    }
+    return mem_sl(cct_aq, CT_AQB, (t % CT_AQN) * CT_AQS, CT_AQS);
+}
+
+@span(return, 8) fn cct_awake() -> u64 {
+    if cct_aq == 0 {
+        rt_fatal(70);
+        exit(70);
+    }
+    return mem_sl(cct_aq, CT_AQB, CT_AQN * CT_AQS, 8);
+}
+
+// Vote k of the next batch: 1 when there is room for the batch (a checker
+// and a free slot).
+fn cct_avroom() -> u64 {
+    if cct_aq == 0 || wsub(cct_ah, cct_at) >= CT_AQN {
+        return 0;
+    }
+    return 1;
+}
+
+// Vote k (len bytes at m, from sender from, signer sg, share key pk) into
+// the next batch's slot.
+@span(m, len, pk, 96) @pre(k < CT_AVN && len <= 192) fn cct_avadd(k: u64, m: u64, len: Len, from: u64, sg: u64, pk: u64) -> u64 {
+    let s = cct_aslot(cct_ah);
+    let v = mem_sl(s, CT_AQS, 64 + CT_AVS * k, CT_AVS);
+    store64(v, len);
+    store64(mem_sl(v, CT_AVS, 8, 8), from);
+    store64(mem_sl(v, CT_AVS, 16, 8), sg);
+    cct_cpy(mem_sl(v, CT_AVS, 32, 96), pk, 96);
+    cct_cpy(mem_sl(v, CT_AVS, 128, len), m, len);
+    return 1;
+}
+
+// The batch of n votes (cct_avadd's) posted to the checker.
+@pre(n >= 1 && n <= CT_AVN) fn cct_avpost(n: u64) -> u64 {
+    let t = cct_ah;
+    let s = cct_aslot(t);
+    store64(mem_sl(s, CT_AQS, 24, 8), n);
+    store64(mem_sl(s, CT_AQS, 16, 8), 0);
+    store64(s, wadd(t, 1));           // posted last
+    cct_ah = wadd(t, 1);
+    cct_akick = 1;
+    return 1;
+}
+
+// The checker's masks back, in order: each vote that did not verify
+// drops its signer. How many batches.
+fn cct_apoll() -> u64 {
+    if cct_aq == 0 {
+        return 0;
+    }
+    let b = 0;
+    while cct_at != cct_ah && b < CT_AQN fuel CT_AQN {
+        let t = cct_at;
+        let s = cct_aslot(t);
+        if load64(mem_sl(s, CT_AQS, 8, 8)) != wadd(t, 1) {
+            return b;
+        }
+        cct_at = wadd(t, 1);
+        b = b + 1;
+        let n = load64(mem_sl(s, CT_AQS, 24, 8));
+        let mk = load64(mem_sl(s, CT_AQS, 16, 8));
+        let k = 0;
+        while k < n && k < CT_AVN fuel CT_AVN {
+            if ((mk >> k) & 1) == 1 {
+                cct_av_ok = wadd(cct_av_ok, 1);
+            } else {
+                let v = mem_sl(s, CT_AQS, 64 + CT_AVS * k, CT_AVS);
+                cct_av_bad = wadd(cct_av_bad, 1);
+                let fr = load64(mem_sl(v, CT_AVS, 8, 8));
+                if fr < 64 {
+                    cct_abad = cct_abad | (1 << fr);
+                }
+                cct_drop(load64(mem_sl(v, CT_AVS, 16, 8)));
+            }
+            k = k + 1;
+        }
+    }
+    return b;
+}
+
+// The checker: slot t's batch checked if it was posted. 1 when it was.
+fn cct_awork(t: u64) -> u64 {
+    let s = cct_aslot(t);
+    if load64(s) != wadd(t, 1) {
+        return 0;
+    }
+    let n = load64(mem_sl(s, CT_AQS, 24, 8));
+    if n > CT_AVN {
+        n = 0;
+    }
+    let mk = 0;
+    let ok = 1;
+    if n >= 2 {
+        cwv_vb_reset();
+        let k = 0;
+        while k < n && k < CT_AVN && ok == 1 fuel CT_AVN {
+            let v = mem_sl(s, CT_AQS, 64 + CT_AVS * k, CT_AVS);
+            let len = load64(v);
+            if len > 192 || cw_decode_vote(mem_sl(v, CT_AVS, 128, len), len) == 0 || cwv_vb_add(mem_sl(v, CT_AVS, 32, 96)) != 1 {
+                ok = 0;
+            }
+            k = k + 1;
+        }
+        if ok == 1 && cwv_vb_check() == 1 {
+            mk = (1 << n) - 1;
+        }
+    }
+    if mk == 0 {
+        let k = 0;
+        while k < n && k < CT_AVN fuel CT_AVN {
+            let v = mem_sl(s, CT_AQS, 64 + CT_AVS * k, CT_AVS);
+            let len = load64(v);
+            if len <= 192 && cw_decode_vote(mem_sl(v, CT_AVS, 128, len), len) == 1 && cwv_vote(mem_sl(v, CT_AVS, 32, 96)) == 1 {
+                mk = mk | (1 << k);
+            }
+            k = k + 1;
+        }
+    }
+    store64(mem_sl(s, CT_AQS, 16, 8), mk);
+    store64(mem_sl(s, CT_AQS, 8, 8), wadd(t, 1));   // written last
+    return 1;
+}
+
 @span(msg, len) fn cct_vote(msg: u64, len: Len) -> u64 {
     if cct_t == 0 || cw_decode_vote(msg, len) == 0 {
         return 0;

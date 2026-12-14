@@ -250,3 +250,6 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
 @total fn pr_init() -> u64 {
     return 0;
 }
+// drivers/sx_validator.tl's certificate checker: none without the node.
+fn node_cw_start() -> u64 { return 0; }
+fn node_cw_kick() -> u64 { return 0; }

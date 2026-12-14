@@ -5652,6 +5652,70 @@ var bp_hx_dst: [u8; BP_HXW];
     return k | (to << 16);
 }
 
+// drivers/sx_validator.tl's vote checker (consensus/certs.tl cct_avpost,
+// cct_awork): a process forked from this one that runs the pairing checks
+// of the queued votes (vq_check), so they overlap this process's work.
+var vg_cw_k: [u8; 16] = "TL_CCT_W=";
+var vg_cw_ppid: u64;
+fn node_cw_start() -> u64 {
+    let md = imp_env(bufaddr(vg_cw_k), 9, 1);
+    if md == 0 {
+        return 0;
+    }
+    cct_aq = nd_mmap_shared(CT_AQB);
+    vg_cw_ppid = nd_getpid();
+    // it reads no state: forked without it
+    if md != 4 {
+        vh_fork_idle(1);
+    }
+    let pid = nd_fork();
+    if pid == 0 {
+        ly_child();
+        vg_cw_worker(imp_pdeath_lfd(vg_cw_ppid));
+    }
+    if md != 4 {
+        vh_fork_idle(0);
+    }
+    if pid > 18446744073709547520 || md == 2 {
+        cct_aq = 0;
+        return 0;
+    }
+    return 1;
+}
+
+@run(report) fn vg_cw_worker(armed: PdArmed) -> ! {
+    let t = 0;
+    let idle = 0;
+    let live = 1;
+    while live == 1 fuel 18446744073709551615 {
+        let g = load64(cct_awake());
+        if cct_awork(t) == 1 {
+            t = wadd(t, 1);
+            idle = 0;
+        } else {
+            imp_px_futex(cct_awake(), 0, g, 50000000);   // 50 ms, then the parent check
+            idle = wadd(idle, 1);
+            if idle % 64 == 0 && nd_getppid() != vg_cw_ppid {
+                live = 0;
+            }
+        }
+    }
+    syscall6(60, 0, 0, 0, 0, 0, 0);
+    exit(0);
+}
+
+// The checker woken when certificates were posted since.
+fn node_cw_kick() -> u64 {
+    if cct_akick == 0 || cct_aq == 0 {
+        return 0;
+    }
+    cct_akick = 0;
+    let w = cct_awake();
+    store64(w, wadd(load64(w), 1));
+    imp_px_futex(w, 1, 2147483647, 0);
+    return 1;
+}
+
 // The next k records (n bytes at recs) of slot s's stream, as they came:
 // up to VG_SVK at a time, their hashes in one keccak256_many (8 lanes at a
 // time on AVX-512) before the pool is asked for their senders. 1, else 0

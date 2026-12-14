@@ -561,6 +561,8 @@ fn vd_node_sync(tip: u64, now: u64) -> u64 { return node_sync(tip, now); }
 @span(d, 32, c, cl) fn vd_node_commit(d: u64, h: u64, e: u64, v: u64, c: u64, cl: u64) -> u64 { return node_sync_commit(d, h, e, v, c, cl); }
 fn vd_node_boundary(e: u64, d: u64, x: u64, cap: u64) -> u64 { return node_boundary(e, d, x, cap); }
 @span(path, pn) fn vd_node_stop(path: u64, pn: u64) -> u64 { return node_stop(path, pn); }
+fn vd_node_cw_start() -> u64 { return node_cw_start(); }
+fn vd_node_cw_kick() -> u64 { return node_cw_kick(); }
 fn vd_node_start(gen: u64) -> u64 { return node_start(gen); }
 fn vd_node_intake(now: u64) -> u64 { return node_intake(now); }
 fn vd_node_idle(now: u64) -> u64 { return node_idle(now); }
@@ -1037,6 +1039,9 @@ fn vq_check() -> u64 {
             n = n + 1;
         }
     }
+    if n >= 1 && vq_post(n) == 1 {
+        return 1;                    // to the checker (vq_post)
+    }
     if n >= 2 {
         cwv_vb_reset();
         let ok = 1;
@@ -1083,6 +1088,47 @@ fn vq_need(e: u64) -> u64 {
         vd_bls_late = wadd(vd_bls_late, 1);
         return 0;
     }
+    return 1;
+}
+
+// vq_check's batch (vq_be's n votes) to the certificate checker
+// (consensus/certs.tl cct_avpost) when it runs and has room: 1 posted.
+fn vq_post(n: u64) -> u64 {
+    if n > CT_AVN || cct_avroom() == 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < n fuel 4 {
+        let e = vq_be[i];
+        let len = vq_len[e];
+        if len > 192 || cw_decode_vote(bufaddr(vq_buf) + VD_VREC * e, len) == 0 {
+            return 0;
+        }
+        cct_avadd(i, mem_sl(bufaddr(vq_buf), 49152, VD_VREC * e, len), len, vq_from[e], cw_signer, vd_spk_get(cw_signer));
+        i = i + 1;
+    }
+    cct_avpost(n);
+    return 1;
+}
+
+// The checker's verdicts taken (consensus/certs.tl cct_apoll): counted,
+// and each failed vote's sender marked faulty, as vq_one does.
+fn vq_taken() -> u64 {
+    if cct_apoll() == 0 {
+        return 0;
+    }
+    vd_bls_ok = wadd(vd_bls_ok, cct_av_ok);
+    vd_bls_bad = wadd(vd_bls_bad, cct_av_bad);
+    cct_av_ok = 0;
+    cct_av_bad = 0;
+    let f = 0;
+    while f < 16 fuel 16 {
+        if ((cct_abad >> f) & 1) == 1 {
+            vd_faulty[f] = 1;
+        }
+        f = f + 1;
+    }
+    cct_abad = 0;
     return 1;
 }
 
@@ -3514,6 +3560,9 @@ fn main() -> u64 {
         }
     }
     vd_node_start(gen);
+    // the vote checker (TL_CCT_W, default 1: consensus/certs.tl
+    // cct_avpost), forked after the node's workers
+    vd_node_cw_start();
     // TL_XE=4's sealer Z forked now, after the node's other workers and
     // before the run phase, not at the first hot segment (src-tl/xe/xe_x4.tl
     // x4_warm; a no-op otherwise)
@@ -3679,6 +3728,7 @@ fn main() -> u64 {
                 vd_choth = wadd(vd_choth, 1);
             }
             vd_flush();
+            vd_node_cw_kick();
             vd_seed_drain(now);
             // BLS checks also run under steady traffic (one per four
             // messages), or a member flooding votes would starve them and
@@ -3696,6 +3746,8 @@ fn main() -> u64 {
             vd_tr_lv = sx_view[0];
             vd_tr_ev('e', vd_tr_lv, 0);  // the view entered, as the loop saw it (after the turn's message and node_idle)
         }
+        vd_node_cw_kick();
+        vq_taken();
         if cct_drain(now) > 0 {
             vd_flush();
         }
