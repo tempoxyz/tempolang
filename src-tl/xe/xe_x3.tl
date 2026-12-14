@@ -733,6 +733,10 @@ fn x3_init() -> u64 {
         return 0;
     }
     x3_ready = X3Ready.Ready;
+    xq_wpfd = imp_env(bufaddr(xq_wpf_k), 10, 4);
+    if xq_wpfd > 16 {
+        xq_wpfd = 16;
+    }
     x3_arr = 0;
     if xe_getenv(bufaddr(x3_k2), 15) == 1 {
         x3_arr = 1;
@@ -4899,6 +4903,8 @@ var xq_brp: [u64; 2];               // bank b's first ring position + 1 its lane
 var xq_bc: [u64; 2];                // its slots
 var xq_bne: [u64; 2];                // its entries
 var xq_prd: u64;                    // the round posted and not yet joined (0: none)
+var xq_wpfd: u64;                   // xq_flush0's write-back prefetch distance in entries (TL_XQ_WPF, default 4; 0 none)
+var xq_wpf_k: [u8; 16] = "TL_XQ_WPF=";
 var xq_phf: u64;                    // its hardfork
 // Slot j's n staged payload bytes into bank b's data at off (staged as
 // xq_stage's), when they fit below the results.
@@ -5052,6 +5058,34 @@ fn xq_flush() -> u64 {
     return xq_flush0(rd, xq_phf);
 }
 
+// xq_flush0's write-back lines of bank b's entry e on their way: its
+// record's replay, seen and sender lines, the lanes' results (xrl_out) and,
+// for a lane's walk, the walk lines and the record's head. Hints only.
+@span(sh, XRL_SH) @pre(b < 2) fn xq_wpf(sh: u64, b: u64, e: u64) -> u64 {
+    if e >= EB_MAX {
+        return 0;
+    }
+    let j = xq_bix[256 * b + e];
+    if j >= XE_KB {
+        return 0;
+    }
+    let x = x3_srec(xq_bref[256 * b + j]);
+    prefetch(mem_sl(x, XR_SZ, 128, 64));
+    prefetch(mem_sl(x, XR_SZ, 192, 64));
+    let o = xrl_out(sh, b, e);
+    prefetch(o);
+    prefetch(mem_sl(o, 128, 64, 64));
+    if xq_bwk[256 * b + j] == 1 {
+        let w = xrl_wout(sh, b, e);
+        prefetch(w);
+        prefetch(mem_sl(w, 160, 64, 64));
+        prefetch(mem_sl(w, 160, 128, 32));
+        prefetch(x);
+        prefetch(mem_sl(x, XR_SZ, 64, 64));
+    }
+    return 0;
+}
+
 // Round rd's join, write-back and pass 5 (hf its hardfork); nothing for 0.
 fn xq_flush0(rd: u64, hf: u64) -> u64 {
     if rd == 0 {
@@ -5070,7 +5104,17 @@ fn xq_flush0(rd: u64, hf: u64) -> u64 {
     let k0 = xq_bk0[b];
     if xrl_join(rd, n) == 1 {
         let e = 0;
+        if xq_wpfd > 0 {
+            let e0 = 0;
+            while e0 < xq_wpfd && e0 < n && e0 < 16 fuel 16 {
+                xq_wpf(sh, b, e0);
+                e0 = e0 + 1;
+            }
+        }
         while e < n && e < EB_MAX fuel EB_MAX {
+            if xq_wpfd > 0 && wadd(e, xq_wpfd) < n {
+                xq_wpf(sh, b, wadd(e, xq_wpfd));
+            }
             let j = xq_bix[256 * b + e];
             if j < XE_KB {
                 let x = x3_srec(xq_bref[256 * b + j]);
