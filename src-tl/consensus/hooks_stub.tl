@@ -18,6 +18,7 @@ fn node_start(gen: u64) -> u64 {
 @total fn pw_live() -> u64 { return 0; }
 @total fn x4s_on() -> u64 { return 0; }
 @total fn x4s_post() -> u64 { return 0; }
+@total @span(a20, 20, k32, 32, out32, 32) fn x4s_rd(a20: u64, k32: u64, out32: u64) -> u64 { return 0; }
 
 // Nothing refuses the start (val_glue.tl's: an xe build's TL_XE).
 fn node_refuse() -> u64 {

@@ -2102,10 +2102,16 @@ fn st_fc_run(lim: u64) -> u64 {
     if load64(s + ST_S_JEP) == st_jep || st_nojr == 1 {
         return 0;
     }
+    let oj = load64(s + ST_S_JEP);
+    if st_wall == StWall.On {
+        let h = (load64(s + ST_S_RAW) ^ load64(s + ST_S_RAW + 8)) & 65535;
+        st_wbits[h >> 6] = st_wbits[h >> 6] | (1 << (h & 63));
+    }
     store64(s + ST_S_JEP, st_jep);
     let r = st_jrec();
     store64(r, 2);
     store64(r + 8, s);
+    store64(r + 16, oj);             // its epoch before (st_undo puts it back: xe/xe_x4.tl x4s_rd reads it)
     st_cp32(r + 32, s + ST_S_VAL);
     return 0;
 }
@@ -2126,6 +2132,7 @@ fn st_fc_run(lim: u64) -> u64 {
         }
         let s = st_sr(load64(r + 8));
         st_cp32(s + ST_S_VAL, r + 32);
+        store64(s + ST_S_JEP, load64(r + 16));
         st_dirty_s(s);
     }
     return 0;
@@ -2243,6 +2250,10 @@ fn st_begin_any(number: BlockNum) -> u64 {
     if st_ready == StReady.Unset {
         return IfRes.Unavailable;
     }
+    if st_wall == StWall.On && sr3_xrd(addr20, slot32, out32) == 1 {
+        st_want = 0;
+        return IfRes.Ok;             // xe's state process: a hot key from xe's cells (store/state_r3.tl)
+    }
     let s = 0;
     if st_want != 0 && st_hint_slot(st_want, addr20, slot32) == 1 {
         s = st_want;
@@ -2295,7 +2306,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
     }
     let a = st_ar(a0);
     let s = st_sr(if_rec);
-    if load64(a + ST_A_EXISTS) == 1 && st_eq(s + ST_S_VAL, val32, 32) == 1 {
+    if load64(a + ST_A_EXISTS) == 1 && st_eq(s + ST_S_VAL, val32, 32) == 1 && st_wall == StWall.Off {
         return IfRes.Ok;
     }
     st_touch(a);
@@ -2336,7 +2347,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
     }
     let a = st_ar(a0);
     let s = st_sr(if_rec);
-    if load64(a + ST_A_EXISTS) == 1 && st_eq(s + ST_S_VAL, val32, 32) == 1 {
+    if load64(a + ST_A_EXISTS) == 1 && st_eq(s + ST_S_VAL, val32, 32) == 1 && st_wall == StWall.Off {
         return IfRes.Ok;
     }
     st_touch(a);
@@ -4396,6 +4407,244 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
     st_dirty_a(ar);
     return s0;
 }
+
+// --- xe's state process (xe/xe_x4.tl x4s_*, TL_XE_S) --------------------------
+// L roots nothing: the state process S writes the hot segments into its
+// own tables and roots each block. At the block's close L ships every
+// record its journal holds, at its value now, to S (st_dl_ship: the
+// block's writes besides the hot segment, which L's tables never take),
+// S writes them over its own tables (st_dl_apply) before its root, and L
+// drops its dirty marks (st_dl_drop).
+const ST_DLA = 136;       // a shipped account: address (24 bytes, the key's), exists, nonce, balance, code hash, commitment
+const ST_DLS = 88;        // a shipped slot: its account's address (24), slot, value
+var st_dl_na: u64;        // stats: accounts, slots shipped (st_dl_ship); dirty records dropped (st_dl_drop)
+var st_dl_ns: u64;
+var st_dl_nc: u64;
+@total fn st_dl_stat(k: u64) -> u64 {
+    if k == 0 {
+        return st_dl_na;
+    }
+    if k == 1 {
+        return st_dl_ns;
+    }
+    return st_dl_nc;
+}
+@total fn st_dl_jn() -> u64 { return st_jn; }
+
+// Every dirty mark dropped, the lists emptied.
+fn st_dl_drop() -> u64 {
+    let an = st_dan;
+    let i = 0;
+    if an > 0 {
+        let dl = st_da_s();
+        while i < an && i < ST_D_CAP fuel ST_D_CAP {
+            store64(st_ar(load64(dl + 8 * i)) + ST_A_DIRTY, 0);
+            i = i + 1;
+        }
+    }
+    st_dan = 0;
+    let dn = st_dsn;
+    i = 0;
+    if dn > 0 {
+        let ds = st_ds_s();
+        while i < dn && i < ST_D_CAP fuel ST_D_CAP {
+            store64(st_sr(load64(ds + 8 * i)) + ST_S_DIRTY, 0);
+            i = i + 1;
+        }
+    }
+    st_dl_nc = wadd(st_dl_nc, wadd(an, dn));
+    st_dsn = 0;
+    return 0;
+}
+
+// The block's journaled records at buf (cap bytes), each at its value
+// now: the two counts, the accounts (ST_DLA bytes each), then the slots
+// (ST_DLS); a record journaled twice goes twice (the same value). The
+// bytes written, 0 when they do not fit.
+@span(buf, cap) fn st_dl_ship(buf: u64, cap: u64) -> u64 {
+    let jn = st_jn;
+    if jn > ST_J_CAP {
+        return 0;
+    }
+    let an = 0;
+    let dn = 0;
+    let j = 0;
+    while j < jn fuel ST_J_CAP {
+        if load64(st_jent(j)) == 1 {
+            an = an + 1;
+        } else {
+            dn = dn + 1;
+        }
+        j = j + 1;
+    }
+    let need = wadd(wadd(16, wmul(an, ST_DLA)), wmul(dn, ST_DLS));
+    if need > cap || cap < 16 {
+        return 0;
+    }
+    store64(st_sl(buf, cap, 0, 8), an);
+    store64(st_sl(buf, cap, 8, 8), dn);
+    st_dl_na = wadd(st_dl_na, an);
+    st_dl_ns = wadd(st_dl_ns, dn);
+    let o = 16;
+    let o2 = wadd(16, wmul(an, ST_DLA));
+    j = 0;
+    while j < jn fuel ST_J_CAP {
+        let r = st_jent(j);
+        if load64(r) == 1 {
+            let a = st_ar(load64(r + 8));
+            let p = st_sl(buf, cap, o, ST_DLA);
+            store64(p, load64(a));
+            store64(p + 8, load64(a + 8));
+            store64(p + 16, load64(a + 16));
+            store64(p + 24, load64(a + ST_A_EXISTS));
+            store64(p + 32, load64(a + ST_A_NONCE));
+            st_cp32(p + 40, a + ST_A_BAL);
+            st_cp32(p + 72, a + ST_A_CH);
+            st_cp32(p + 104, a + ST_A_CC);
+            o = wadd(o, ST_DLA);
+        } else {
+            let sr = st_sr(load64(r + 8));
+            let w = st_ar(load64(sr + ST_S_ACCT));
+            let p2 = st_sl(buf, cap, o2, ST_DLS);
+            store64(p2, load64(w));
+            store64(p2 + 8, load64(w + 8));
+            store64(p2 + 16, load64(w + 16));
+            st_cp32(p2 + 24, sr + ST_S_RAW);
+            st_cp32(p2 + 56, sr + ST_S_VAL);
+            o2 = wadd(o2, ST_DLS);
+        }
+        j = j + 1;
+    }
+    return need;
+}
+
+// L: the journal epoch now, then a new one (xe/xe_x4.tl x4s_hot: a record
+// journaled after a hot post has a later epoch than the post's).
+fn st_jep_mark() -> u64 {
+    let e = st_jep;
+    st_jep = wadd(st_jep, 1);
+    return e;
+}
+
+// The journal epoch of slot slot32 of addr20's record (its last journal
+// entry), 0 when there is none; slot32's value at out32 (zero when none).
+@span(addr20, 20, slot32, 32, out32, 32) fn st_slot_jep(addr20: u64, slot32: u64, out32: u64) -> u64 {
+    st_zero32(out32);
+    if st_ready == StReady.Unset {
+        return 0;
+    }
+    let a = st_aget(addr20);
+    if a == 0 {
+        return 0;
+    }
+    let s = st_sget(st_ar(a), slot32);
+    if s == 0 {
+        return 0;
+    }
+    let r = st_sr(s);
+    st_cp32(out32, r + ST_S_VAL);
+    return load64(r + ST_S_JEP);
+}
+
+// L (xe/xe_x4.tl x4s_*): 1 while every slot write is journaled and marked,
+// a write of the value the table holds too (the table's value may be
+// stale: the reads come from xe's cells).
+machine StWall {
+    Off, On;
+    Off -> On;
+    On -> On;
+}
+var st_wall: StWall;
+@total fn st_wall_on() -> u64 {
+    st_wall = StWall.On;
+    return 0;
+}
+
+// With st_wall: a bit per slot key word (its first and second words'
+// xor, 2^16 bits) for each slot journaled since st_wbits_clear, so a
+// reader (xe/xe_x4.tl x4s_rd) skips the table's probe of a key L did not
+// write since (a set bit may be another key's: the probe decides).
+var st_wbits: [u64; 1024];
+@total fn st_wbits_clear() -> u64 {
+    let i = 0;
+    while i < 1024 fuel 1024 {
+        st_wbits[i] = 0;
+        i = i + 1;
+    }
+    return 0;
+}
+@total @span(k32, 32) fn st_wbit(k32: u64) -> u64 {
+    let h = (load64(k32) ^ load64(k32 + 8)) & 65535;
+    return (st_wbits[h >> 6] >> (h & 63)) & 1;
+}
+
+// L: in st_dl_ship's n bytes at buf, every slot whose value is old32 set
+// to new32 (xe/xe_x4.tl x4s_fixval: a block built on a provisional parent
+// digest wrote it into the EIP-2935 history slot); how many.
+@span(buf, n, old32, 32, new32, 32) fn st_dl_fixval(buf: u64, n: u64, old32: u64, new32: u64) -> u64 {
+    if n < 16 {
+        return 0;
+    }
+    let an = load64(st_sl(buf, n, 0, 8));
+    let dn = load64(st_sl(buf, n, 8, 8));
+    if an > ST_D_CAP || dn > ST_D_CAP || wadd(wadd(16, wmul(an, ST_DLA)), wmul(dn, ST_DLS)) > n {
+        return 0;
+    }
+    let o = wadd(16, wmul(an, ST_DLA));
+    let k = 0;
+    let i = 0;
+    while i < dn fuel ST_D_CAP {
+        let p = st_sl(buf, n, o, ST_DLS);
+        if st_eq(p + 56, old32, 32) == 1 {
+            st_cp32(p + 56, new32);
+            k = k + 1;
+        }
+        o = wadd(o, ST_DLS);
+        i = i + 1;
+    }
+    return k;
+}
+
+// S: st_dl_ship's n bytes at buf written over the tables (marked dirty:
+// the root streams them); halts (83) on a shipment it cannot write.
+@span(buf, n) fn st_dl_apply(buf: u64, n: u64) -> u64 {
+    if n < 16 {
+        return 0;
+    }
+    let an = load64(st_sl(buf, n, 0, 8));
+    let dn = load64(st_sl(buf, n, 8, 8));
+    let bad = 0;
+    if an > ST_D_CAP || dn > ST_D_CAP || wadd(wadd(16, wmul(an, ST_DLA)), wmul(dn, ST_DLS)) > n {
+        bad = 1;
+        an = 0;
+        dn = 0;
+    }
+    let o = 16;
+    let i = 0;
+    while i < an && bad == 0 fuel ST_D_CAP {
+        let p = st_sl(buf, n, o, ST_DLA);
+        if st_delta_acct(p, load64(p + 24), load64(p + 32), p + 40, p + 72, p + 104) == 0 {
+            bad = 1;
+        }
+        o = wadd(o, ST_DLA);
+        i = i + 1;
+    }
+    i = 0;
+    while i < dn && bad == 0 fuel ST_D_CAP {
+        let p2 = st_sl(buf, n, o, ST_DLS);
+        let a0 = st_amk(p2);
+        if a0 == ST_FULL || st_delta_slot(a0, p2 + 24, p2 + 56) == 0 {
+            bad = 1;
+        }
+        o = wadd(o, ST_DLS);
+        i = i + 1;
+    }
+    if bad == 1 {
+        exit(83);
+    }
+    return 0;
+}
+
 
 unitless st_need_hash "a flag: the loaded slots' trie keys are still to hash";
 unitless st_sl.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";

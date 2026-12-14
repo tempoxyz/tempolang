@@ -2762,9 +2762,11 @@ fn xsp_on() -> u64 {
     if xsp_hold == XspHold.Held {
         if mem_eq(out, bufaddr(xsp_cd), 32) == 0 {
             xsp_child(bufaddr(xsp_hd), bufaddr(xsp_cd), out);
+            x4s_fixval(bufaddr(xsp_cd), out);   // and in its writes S roots (xe_x4.tl)
         }
         mem_copy(bufaddr(xsp_hpar), out, 32);
     }
+    x4s_pub_held();
     let tz = wsub(imp_now_us(), tw);
     xsp_n_fix = wadd(xsp_n_fix, tz);
     xpp_l_seal = wadd(xpp_l_seal, tz);

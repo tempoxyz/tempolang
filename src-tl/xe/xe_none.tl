@@ -55,6 +55,7 @@ const XRC_E = 160;
 @total fn pw_live() -> u64 { return 0; }
 @total fn x4s_on() -> u64 { return 0; }
 @total fn x4s_post() -> u64 { return 0; }
+@total @span(a20, 20, k32, 32, out32, 32) fn x4s_rd(a20: u64, k32: u64, out32: u64) -> u64 { return 0; }
 // node/voter.tl and node/val_glue.tl's streamed verify (TL_SVER): the
 // chunks run on xe's kernel (xe_x3v.tl xe_sv_*); without xe no stream runs
 @total @span(par, 32, cb, 20) fn xe_sv_begin(par: u64, ts_ms: Millis, bf: u64, gl: u64, cb: u64) -> u64 { return 0; }

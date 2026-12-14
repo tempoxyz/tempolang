@@ -556,6 +556,14 @@ var x3_sadm: [u64; 256];           // 1: admission completed the record (x3_adm)
 }
 
 // Hot position i's scratch and result cell.
+// x3_ring_sync's scratch lines (X3_RCH, private): not x3_tsp's, which
+// TL_XE_S's state process may still read for the last hot post
+// (xe_x4.tl x4s_*) when the general segment's ring slots are caught up.
+var x3_ysm: [u8; 1048576];         // X3_TS * X3_RCH
+@span(return, X3_TS) @pre(i < X3_RCH) fn x3_ysp(i: u64) -> u64 {
+    return mem_sl(bufaddr(x3_ysm), X3_TS * X3_RCH, X3_TS * i, X3_TS);
+}
+
 @insns(40) @span(return, X3_TS) @pre(i < PR_MAXTX) fn x3_tsp(i: u64) -> u64 {
     return mem_sl(x3_tsm(), X3_TSB, X3_TS * i, X3_TS);
 }
@@ -1753,7 +1761,7 @@ fn x3_ring_sync(p0: u64, cnt: u64) -> u64 {
         let q = p;
         let kb = 0;
         while j < k fuel X3_RCH {
-            let x = x3_tsp(j);
+            let x = x3_ysp(j);
             store64(x + X3_TPOS, q);
             hd_u64_32(x + X3_TPRE, q);
             hd_u64_32(x + X3_TPRE + 32, HD_RING);
@@ -1777,7 +1785,7 @@ fn x3_ring_sync(p0: u64, cnt: u64) -> u64 {
         if pf == 1 {
             let jq = 0;
             while jq < k fuel X3_RCH {
-                xn_pf(nm, x3_tsp(jq) + X3_TRK);
+                xn_pf(nm, x3_ysp(jq) + X3_TRK);
                 jq = jq + 1;
             }
             xn_pf_flush();
@@ -1786,7 +1794,7 @@ fn x3_ring_sync(p0: u64, cnt: u64) -> u64 {
         let ns = 0;
         let j2 = 0;
         while j2 < k fuel X3_RCH {
-            let x2 = x3_tsp(j2);
+            let x2 = x3_ysp(j2);
             if xn_rd(nm, x2 + X3_TRK, 0, x2 + X3_TOLD) == 0 {
                 return 0;
             }
@@ -1813,7 +1821,7 @@ fn x3_ring_sync(p0: u64, cnt: u64) -> u64 {
         if pf == 1 && ns > 0 {
             let jr = 0;
             while jr < k fuel X3_RCH {
-                let xr = x3_tsp(jr);
+                let xr = x3_ysp(jr);
                 if load64(xr + X3_TFL) == 1 {
                     xn_pf(nm, xr + X3_TOK);
                 }
@@ -1823,7 +1831,7 @@ fn x3_ring_sync(p0: u64, cnt: u64) -> u64 {
         }
         let j3 = 0;
         while j3 < k fuel X3_RCH {
-            let x3 = x3_tsp(j3);
+            let x3 = x3_ysp(j3);
             let ps = load64(x3 + X3_TPOS);
             if ps >= XE_RN {
                 return 0;
@@ -1859,15 +1867,6 @@ fn x3_ring_sync(p0: u64, cnt: u64) -> u64 {
 
 // The node's ring pointer, XE_RN when it did not read.
 fn x3_node_ptr() -> u64 {
-    // TL_XE_S: once the state process writes the hot segment, L's tables
-    // hold the ring pointer of the fork; x3's own is the node's
-    if x4s_live() == 1 {
-        let p0 = load64(xe_misc() + XM_PTR);
-        if p0 >= XE_RN {
-            return XE_RN;
-        }
-        return p0;
-    }
     let kp = mem_sl(x3_sbm(), X3_SB, X3_SKP, 32);
     let v = x3_s(X3_SV);
     if xn_rd(xe_fixa_nm(), kp, xe_hptr, v) == 0 || hd_iszero(v, 24) == 0 {

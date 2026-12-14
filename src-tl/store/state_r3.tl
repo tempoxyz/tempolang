@@ -928,6 +928,13 @@ fn sr3_detach() -> u64 {
     return 0;
 }
 
+// L under xe's state process (store/state.tl st_wall): slot slot32 of
+// addr20 from xe's cells when it is a key the hot segments write (xe/xe_x4.tl
+// x4s_rd): 1, else 0 (the tables answer).
+@span(addr20, 20, slot32, 32, out32, 32) fn sr3_xrd(addr20: u64, slot32: u64, out32: u64) -> u64 {
+    return x4s_rd(addr20, slot32, out32);
+}
+
 // The state process, first: it is r3's owner (sr3_root's start checks the
 // pid).
 fn sr3_repin() -> u64 {

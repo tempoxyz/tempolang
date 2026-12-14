@@ -35,6 +35,9 @@ var xn_lrec: u64;
     if st_ready == StReady.Unset {
         return 0;
     }
+    if x4s_rd(a20, k32, out32) == 1 {
+        return 1;                    // TL_XE_S: a hot key from xe's cells (xe_x4.tl)
+    }
     let s = 0;
     if h != 0 && st_hint_slot(h, a20, k32) == 1 {
         s = h;
