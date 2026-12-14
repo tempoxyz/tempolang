@@ -778,6 +778,7 @@ fn sr3_stream() -> u64 {
 // sr3_stream, or with early 1 mid-block (sr3_early): a slot whose account
 // is absent now stays dirty and listed (the root decides it), so no slot
 // is skipped for an account the rest of the block creates.
+const SR3_SPF = 8;
 fn sr3_stream1(early: u64) -> u64 {
     let an = st_dan;
     if an > ST_D_CAP {
@@ -815,6 +816,16 @@ fn sr3_stream1(early: u64) -> u64 {
             r3_batch_on();
         }
         while i < dn fuel ST_D_CAP {
+            // the record SR3_SPF ahead, its three lines (the key, value and
+            // hashed slot this reads; the marks sr3_pend_s writes): written
+            // a while back, they are cold by now
+            let ia = wadd(i, SR3_SPF);
+            if ia < dn {
+                let sa = st_sr(load64(ds + 8 * ia));
+                prefetch(sa);
+                prefetch(sa + 64);
+                prefetch(sa + ST_S_MPEND);
+            }
             let s = st_sr(load64(ds + 8 * i));
             let o = st_ar(load64(s + ST_S_ACCT));
             if load64(o + ST_A_EXISTS) == 1 {
