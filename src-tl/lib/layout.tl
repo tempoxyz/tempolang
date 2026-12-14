@@ -33,7 +33,7 @@
 // (n less the reserved cores' CPUs), m the memory in MiB:
 //   front workers   f, 2 to 16           (node/rpc_fw.tl FW_MAX)
 //   admission       1
-//   r3 (full / xe)  n/2, 2 to 16, at most m / the build's MiB per worker
+//   r3 (full / xe)  n/2, 2 to 16, at most m / the build's MiB per worker; 9-15 -> 8
 //   r3 (disk3)      n/2, 2 to 16, at most m/4 / 1536 MiB
 //   v2 roots        n, 2 to 16
 //   v2 import       n, 2 to 32, at most m / 512 MiB
@@ -740,7 +740,10 @@ fn ly_nsend(p: u64) -> u64 {
 // r3's workers in the in-memory node when each costs mib MiB of the
 // cgroup's memory (the build's figure, 0: no limit; the full node mirrors
 // its state into the mempool process, xe does not): n/2, 1 to 16, no more
-// than fit.
+// than fit; 9 to 15 rounds down to 8: worker w owns the first nibbles n
+// with (n * R) >> 4 == w (store/r3.tl), so at 10 six workers held two
+// nibbles and four one, and the close waited on the six (bench box, 24
+// CPUs: 8 even workers +0.37% tps over 10, N=10)
 fn ly_r3(mib: u64) -> u64 {
     let w = ly_clamp(ly_cpus() / 2, LY_FLOOR, 16);
     if mib > 0 {
@@ -748,6 +751,9 @@ fn ly_r3(mib: u64) -> u64 {
         if mw < w {
             w = ly_clamp(mw, 1, 16);
         }
+    }
+    if w > 8 && w < 16 {
+        w = 8;
     }
     return w;
 }
