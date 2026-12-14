@@ -142,6 +142,11 @@ var xgg_bms: u64;                   // the node input's cadence
 var xgg_n_full: u64;
 var xgg_k18: [u8; 8] = "full";
 var xgg_k23: [u8; 8] = "stop";
+var xgg_ksr0: [u8; 8] = "spr0";
+var xgg_ksw: [u8; 8] = "spw";
+var xgg_ksdl: [u8; 8] = "spdl";
+var xgg_kshn: [u8; 8] = "sphn";
+var xgg_kssk: [u8; 8] = "spsk";
 
 fn xgg_full_init() -> u64 {
     if xgg_full == 0 {
@@ -194,6 +199,11 @@ fn xgg_full_after(ok: u64) -> u64 {
     }
     if xgg_full == 3 {
         skip = xgg_q_full();
+    }
+    // TL_XE_SP_FILL (xe_pipe.tl): a block held, built after its fill wait
+    if skip == 0 && xsp_hold == XspHold.Held && xsp_hn > 0 && xsp_fill_dl() > 0 {
+        skip = 1;
+        xsp_n_fsk = wadd(xsp_n_fsk, 1);
     }
     if vt_build_ms > 0 && pr_ms > vt_build_ms {
         skip = 0;
@@ -648,6 +658,14 @@ fn xpv_init() -> u64 {
         vg_kv(bufaddr(xgg_k18), 8, xgg_n_full);
     }
     vg_kv(bufaddr(xgg_k23), 8, xpp_l_stop);
+    if xsp_e == XspEnv.On {
+        // TL_XE_SP's fill trace (xe_pipe.tl TL_XE_SP_FILL)
+        vg_kv(bufaddr(xgg_ksr0), 8, xsp_l_r0);
+        vg_kv(bufaddr(xgg_ksw), 8, xsp_l_fw);
+        vg_kv(bufaddr(xgg_ksdl), 8, xsp_n_fdl);
+        vg_kv(bufaddr(xgg_kshn), 8, xsp_hn);
+        vg_kv(bufaddr(xgg_kssk), 8, xsp_n_fsk);
+    }
     // TL_XE_TXRH's helper (xe_pipe.tl): blocks it rooted, blocks L rooted
     // with it on, the last seal's wait for it (us); only while it runs
     if xpp_th == XppTh.On || xpp_th == XppTh.Check {

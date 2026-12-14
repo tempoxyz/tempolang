@@ -2567,6 +2567,26 @@ var xsp_pnum: u64;                 // while the next block is built ahead: the p
 var xsp_ptk: u64;                  // and its root's ticket at S (0: none)
 var xsp_hb: [u8; 4096];            // xsp_bh's copy of its header
 var xsp_eb: [u8; 16];              // xsp_enc's RLP
+// TL_XE_SP_FILL=<ms> (20 under TL_XE_SP; 0 off: cb95484's behavior): the
+// build ahead fed. A proposal that built N + 1 right after N's selection
+// took a pool still refilling: the queue after it held less than a block
+// (xe_glue.tl xgg_q_full), so the next view waited out the node input's
+// cadence (140-270 ms, a stall) although a block was held. With it the
+// leader, before building N + 1, waits (while S roots N, a wait it makes
+// anyway in x4s_take) until the ready queue holds a whole block or ms
+// have passed, then builds from what is there; and after a proposal that
+// holds a non-empty block the next view's skips the cadence (xgg_full_after).
+// The XP line carries, under TL_XE_SP: spr0 (ready refs before the wait),
+// spw (us it waited), spdl (waits that hit the deadline), sphn (the held
+// block's transactions), spsk (cadences skipped for a held block).
+var xsp_kf: [u8; 16] = "TL_XE_SP_FILL=";
+var xsp_fr: u64;                   // 1: TL_XE_SP_FILL read
+var xsp_fms: u64;                  // its deadline (ms), 0 off
+var xsp_hn: u64;                   // the held block's transactions
+var xsp_l_r0: u64;                 // the last build ahead: ready refs before its wait
+var xsp_l_fw: u64;                 // and us waited
+var xsp_n_fdl: u64;                // waits that hit the deadline
+var xsp_n_fsk: u64;                // cadences skipped for a held block
 var xsp_m1: [u8; 80] = "xe: TL_XE_SP=1 refused (single proposer only), off; validators: ";
 var xsp_m2: [u8; 80] = "xe: TL_XE_SP: the held block re-viewed to view ";
 var xsp_m3: [u8; 80] = "xe: TL_XE_SP: the held block's parent, epoch or extra moved; S applied it: halt ";
@@ -2911,6 +2931,43 @@ fn xsp_on() -> u64 {
     return 1;
 }
 
+// TL_XE_SP_FILL's deadline (ms; 0 off), read once.
+fn xsp_fill_dl() -> u64 {
+    if xsp_fr == 0 {
+        xsp_fr = 1;
+        xsp_fms = imp_env(bufaddr(xsp_kf), 14, 20);
+    }
+    return xsp_fms;
+}
+
+// Before the build ahead: wait until the ready queue holds a whole block
+// or dl ms have passed (TL_XE_SP_FILL above). 1 filled, 2 the deadline, 0
+// no wait.
+fn xsp_fill_wait(dl: u64) -> u64 {
+    xsp_l_r0 = xe_src_ready();
+    xsp_l_fw = 0;
+    if dl == 0 || xgg_q_full() == 1 {
+        return 0;
+    }
+    let t0 = imp_now_us();
+    let lim = wmul(dl, 1000);
+    let it = 0;
+    while it < 1000000000 fuel 1000000000 {
+        let d = wsub(imp_now_us(), t0);
+        if xgg_q_full() == 1 {
+            xsp_l_fw = d;
+            return 1;
+        }
+        if d >= lim {
+            xsp_l_fw = d;
+            xsp_n_fdl = wadd(xsp_n_fdl, 1);
+            return 2;
+        }
+        it = it + 1;
+    }
+    return 0;
+}
+
 // The leader's proposal on parent at view under TL_XE_SP (xe_glue.tl
 // vgl_vt_node_propose): 1 with its block's digest at out, else 0. ok: 1
 // when the next view's block may be built ahead (the glue's: no epoch
@@ -2950,6 +3007,7 @@ fn xsp_on() -> u64 {
     let cms = vt_ms[s];
     // N + 1 on N while S roots N
     if tk != 0 && ok == 1 {
+        xsp_fill_wait(xsp_fill_dl());
         let t0 = imp_now_us();
         let cp = vt_ctx_pview;
         let xn = vt_extra_n;
@@ -2974,6 +3032,7 @@ fn xsp_on() -> u64 {
         vt_extra_n = xn;
         if rn == 1 {
             xsp_hold = XspHold.Held;
+            xsp_hn = xpp_l_n;
             xsp_htk = xsp_tk;
             xsp_hview = wadd(view, 1);
             xsp_hpv = view;
