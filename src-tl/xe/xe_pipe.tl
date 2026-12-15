@@ -837,6 +837,8 @@ fn xpp_expired(r: u64, ts_ms: Millis) -> u64 {
     return wadd(n, xpp_hlen_of(n));
 }
 
+// xe_sel_take's prefetch distance in refs (xe_src.tl xe_src_ahead).
+const XPP_PFD = 16;
 // Selection: refs popped from the ready queue into xpp_refs (xpp_n), up to
 // the cap. Never fails (an empty block is a block). An expired ref
 // (xpp_expired) is dropped as it is popped.
@@ -916,6 +918,9 @@ fn xe_sel_take(ts_ms: Millis, view: View) -> XeSelected {
         if wadd(bytes, 128) > budget {
             xpp_l_stop = 3;
             break;
+        }
+        if multi == 1 {
+            xe_src_ahead(XPP_PFD);
         }
         if xe_src_pop(1, bufaddr(xpp_refs) + n * 4) == 0 {
             xpp_l_full = 0;

@@ -997,6 +997,29 @@ fn xe_src_pf(r: u64, k: u64) -> u64 {
     return 0;
 }
 
+// xe_pipe.tl xe_sel_take's prefetch, ahead of its pops (a hint, as the
+// sweep's xe_src_pf): the record line of the ref d past the queue's head,
+// the final mark of the one d / 2 past it, whose line came d / 2 pops ago.
+// The selection's xe_src_gone asks mh_xgone for each ref it pops, a miss
+// in mh_xk for nearly every one (~2.5% of the leader's thread at n4 RATE
+// 300000) when nothing asked for it before.
+fn xe_src_ahead(d: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 && mh_xon == MhX.On {
+            let a = xsa_peek(d);
+            if a < XSA_N {
+                prefetch(xe_src_rec(a) + XR_HASH);
+                xsa_pf(a);
+            }
+            let b = xsa_peek(d / 2);
+            if b < XSA_N && xsa_mpos(b) == 0 {
+                mh_xpf(xe_src_rec(b) + XR_HASH);
+            }
+        }
+    }
+    return 0;
+}
+
 fn xe_src_fgone(r: u64, now_s: u64) -> u64 {
     if XSV_ADM == 1 {
         if xin_src_on() == 1 && mh_xon == MhX.On && xsa_mpos(r) == 0 {

@@ -680,6 +680,21 @@ fn xsa_gossip(r: u64) -> u64 {
     return n;
 }
 
+// Ref r's mempool position (xe_src.tl xe_src_gone reads it first) on its
+// way (a hint).
+fn xsa_pf(r: u64) -> u64 {
+    return mh_pf(xsa_mp, r & XSA_NM);
+}
+
+// The ref d places past the queue's head, XSA_N when the queue holds no
+// more than d (xe_src.tl xe_src_ahead's hint: nothing changes).
+fn xsa_peek(d: u64) -> u64 {
+    if wsub(xsa_qt, xsa_qh) <= d {
+        return XSA_N;
+    }
+    return xsa_q[wadd(xsa_qh, d) & xad_qmk & XSA_NM];
+}
+
 @insns(33)
 fn xsa_requeue(r: u64) -> u64 {
     if r >= XSA_N || xsa_st[r] != XSA_OUT || wsub(xsa_qt, xsa_qh) > xad_qmk {
