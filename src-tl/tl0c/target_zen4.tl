@@ -361,13 +361,17 @@ const TZ_PREFETCH_HINT = 1;
 // loop's back edge (TZ_ALIGN_LOOP), padded to a multiple of that many
 // bytes in the code's address (gen.tl t0_align), 0 for none. The candidates
 // are TZ_FETCH (32, a fetch block) and TZ_LINE (64, a cache line) [AMD 2.9,
-// 2.9.1]; both stay 0 until scripts/bench-box/layout-ab.sh measures a gain
-// on the bench box. tlc build0 takes TL_ALIGN_FN, TL_ALIGN_LOOP (0 or a
+// 2.9.1]. Both 64 since n4 on c7i.metal-48xl (Dec 15 2026, 0b71ae14):
+// with neither, the build's speed depends on its code's placement (two
+// levels, ~266k and ~268-272k tx/s, by TL_TEXT_PAD); 64 and 64 run every
+// pad at one level, 269.6k (sd 0.09% over pads 0 400 1232 2000), function
+// alignment alone one level at the slow one (266.6k), loop 32 266.5k. tlc
+// build0 takes TL_ALIGN_FN, TL_ALIGN_LOOP (0 or a
 // power of two up to 4096) and TL_TEXT_PAD (bytes before the first
 // instruction, up to 65536) from its environment instead (tlc.tl
 // tlc_env_layout): a layout control for A/B runs.
-const TZ_ALIGN_FN_DEFAULT = 0;
-const TZ_ALIGN_LOOP_DEFAULT = 0;
+const TZ_ALIGN_FN_DEFAULT = 64;
+const TZ_ALIGN_LOOP_DEFAULT = 64;
 // Cold blocks (gen.tl t0_cold_move): an if's then block that always exits
 // and starts with a call (a refusal's or a fatal's report) moves past the
 // code's end, so the hot path falls through instead of jumping over it;
