@@ -2852,7 +2852,12 @@ fn x4_ring_load() -> u64 {
     }
     let t0 = imp_now_us();
     let rn = x3_l_rfn;
+    if x4s_live() == 1 {
+        x3_rs_keep = X3RsKeep.Held;  // TL_XE_S after a hot post: held slots kept (xe_x3.tl x3_ring_sync)
+        x3_n_rskp = wadd(x3_n_rskp, 1);
+    }
     let ok = x3_ring_sync(p0, XE_RN);
+    x3_rs_keep = X3RsKeep.Off;
     x4_n_lrd = wadd(x4_n_lrd, wsub(x3_l_rfn, rn));
     x3_l_rfn = rn;
     x4_l_lus = wsub(imp_now_us(), t0);

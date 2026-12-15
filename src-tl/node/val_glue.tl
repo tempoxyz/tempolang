@@ -5192,6 +5192,24 @@ fn vg_vl_min() -> u64 {
     return vg_vlm;
 }
 
+// TL_VLEAD_SQ=1 (read once): under TL_XE_S, vg_sl_build skips a
+// verdict build when xe's ready queue holds fewer than TL_VLEAD_MIN refs.
+var vg_vlsk: [u8; 16] = "TL_VLEAD_SQ=";
+var vg_vls: VgSlOn;
+var vg_n_sl_sq: u64;
+fn vg_vls_on() -> u64 {
+    if vg_vls == VgSlOn.Unread {
+        vg_vls = VgSlOn.Off;
+        if imp_env(bufaddr(vg_vlsk), 12, 0) >= 1 {
+            vg_vls = VgSlOn.On;
+        }
+    }
+    if vg_vls == VgSlOn.On {
+        return 1;
+    }
+    return 0;
+}
+
 fn vg_sl_on() -> u64 {
     if vg_sl == VgSlOn.Unread {
         vg_sl = VgSlOn.Off;
@@ -5255,6 +5273,13 @@ fn vg_sl_build() -> u64 {
     }
     vg_sl_st = VgSlSt.None;
     if l != sx_me[sx_inst] {
+        return 0;
+    }
+    if vg_sl_vl == VgSlVl.Verdict && x4s_on() == 1 && vg_vls_on() == 1 && xe_pace_pool() < vg_vl_min() {
+        // TL_XE_S (TL_VLEAD_SQ=1): a verdict build the pool cannot fill is
+        // not started (it would be dropped, and the state process would
+        // undo it before the proposal's build)
+        vg_n_sl_sq = wadd(vg_n_sl_sq, 1);
         return 0;
     }
     vg_n_sl_due = wadd(vg_n_sl_due, 1);

@@ -1745,6 +1745,22 @@ fn x3_pf_at(k0: u64, n: u64) -> u64 {
     return 1;
 }
 
+// TL_XE_S (xe_x4.tl): while hot segments went to the state process, L's
+// tables lag it (x4s_rd), and a slot this epoch holds holds the hot
+// segments' hash (x3_rsl: the node's hash), which a read through L's
+// tables would answer from before them. A whole-ring load then keeps every
+// held slot (x3_ring_sync with Held) and reads only the others, which no
+// hot segment wrote this epoch, so L's tables hold them: the epoch began on
+// tables equal to the state process's (its first, before any hot post, or
+// after x4s_predrop's shipment).
+machine X3RsKeep {
+    Off, Held;
+    * -> Off;
+    * -> Held;
+}
+var x3_rs_keep: X3RsKeep;
+var x3_n_rskp: u64;                // whole-ring loads that kept held slots
+
 // The cache's ring slots p0 .. p0 + cnt - 1 (mod XE_RN) set from the node's
 // ring, oldest first (the general segment's: x3_after): the hash a slot
 // held in the cache, when it held the slot this epoch, leaves the seen
@@ -1755,7 +1771,8 @@ fn x3_pf_at(k0: u64, n: u64) -> u64 {
 // the seen values read; on a backend that batches (xn_pf_on) each step's
 // slot keys, then its seen keys, are queued and issued together (xn_pf,
 // xn_pf_flush) ahead of their reads. 1, else 0 when a value did not read or
-// fit.
+// fit. With x3_rs_keep (a whole-ring load under TL_XE_S: xe_x4.tl
+// x4_ring_load, xe_x3r.tl x3r_mem) a slot held this epoch keeps its cell.
 fn x3_ring_sync(p0: u64, cnt: u64) -> u64 {
     if p0 >= XE_RN || cnt > XE_RN {
         return 0;
@@ -1853,16 +1870,22 @@ fn x3_ring_sync(p0: u64, cnt: u64) -> u64 {
             }
             let rs = xe_ring(ps);
             let sl = x3_rsl(ps);
-            if load64(sl) == x3_ep && std_bytes_is_zero32(rs) == 0 {
+            let keep = 0;
+            if x3_rs_keep == X3RsKeep.Held && load64(sl) == x3_ep {
+                keep = 1;                // the hot segments' hash (the node's tables lag the state process's)
+            }
+            if keep == 0 && load64(sl) == x3_ep && std_bytes_is_zero32(rs) == 0 {
                 let c = xe_seen_find(mm, rs);
                 if c != 0 && c <= XE_SCAP {
                     xe_seen_del(mm, c - 1);
                 }
             }
-            hd_copy(rs, x3 + X3_TOLD, 32);
-            x3_hold(ps);
+            if keep == 0 {
+                hd_copy(rs, x3 + X3_TOLD, 32);
+                x3_hold(ps);
+            }
             x3_l_rfn = wadd(x3_l_rfn, 1);
-            if load64(x3 + X3_TFL) == 1 {
+            if keep == 0 && load64(x3 + X3_TFL) == 1 {
                 if x3_nm_u64(x3 + X3_TOK) == 0 {
                     return 0;
                 }

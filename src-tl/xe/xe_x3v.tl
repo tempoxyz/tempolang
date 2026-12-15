@@ -1185,8 +1185,32 @@ fn xe_sv_rpost() -> u64 {
     if x3s_on == X3sOn.Off || x3_vm == 0 || x3s_rq != 0 {
         return x3s_rq;
     }
+    if x3s_rd == X3sRd.Direct && x3s_n == 1 {
+        // TL_SV_RDIRECT: the helper roots no trie of one entry (xsl_lpost),
+        // and its one receipt went only to the helper's region: put into
+        // the open receipts trie too, which the finish roots on L
+        x3s_n_r1 = wadd(x3s_n_r1, 1);
+        x3s_rd = X3sRd.Trie;
+        if sti_depth > 0 {
+            x3s_r1();                // (an error: the finish's root differs, the whole verify decides)
+        }
+        return 0;
+    }
     x3s_rq = xsl_lpost(x3s_n);
     return x3s_rq;
+}
+
+// A one-transaction stream's receipt (position 0, x3_tail's encoding, its
+// cumulative gas its own) into the open receipts trie as xe_hot_put's Trie
+// path puts it: 0, else imp_receipt_t76's error.
+var x3s_n_r1: u64;                 // one-transaction streams whose receipt went into the trie at the end
+fn x3s_r1() -> u64 {
+    let g = load64(x3_cell(0)) >> 8;
+    let rt = x3_tail(0);
+    if rt == xe_rtm() {
+        return imp_receipt_t76(0, g, mem_sl(xe_rtm(), XE_RT, 8, XE_RT - 8), XE_RT - 8);
+    }
+    return imp_receipt_t76(0, g, mem_sl(xe_rt2m(), XE_RT2, 8, XE_RT2 - 8), XE_RT2 - 8);
 }
 
 @span(recs, n) fn xe_sv_chunk(recs: u64, n: u64, k: u64) -> u64 {
