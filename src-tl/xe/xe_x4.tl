@@ -895,8 +895,14 @@ fn x4s_hot(h0: u64, h: u64) -> u64 {
     x4s_pub_held();
     let q = wadd(x4s_seq, 1);
     x4s_free(q);
-    if x4s_sp == X4sSp.On && x4s_lhot != 0 {
-        x4s_wait(x4s_lhot);          // TL_XE_SP: S done with the last hot post's refs and cells (one copy, below)
+    if x4s_lhot != 0 {
+        // S done with the last hot post's refs, cells and fixed words (one
+        // copy, below): under TL_XE_SP the next block's post, and always a
+        // streamed verify's next chunk (xe_x3.tl xe_hot_put, x3s_on), which
+        // followed the last at once and overwrote the dirty list S was
+        // still reading (cells it then never wrote: the stream's root
+        // refused, ImpErr.StateRoot, and the block verified again whole)
+        x4s_wait(x4s_lhot);
     }
     let sh = x4k_m();
     let fx = mem_sl(x4s_gbm(), X4S_GB, X4S_FX, 4096);
@@ -1328,6 +1334,43 @@ fn x4s_post() -> u64 {
     return q;
 }
 
+// L, at a build round's root step (node/import.tl): 1 when struck
+// transactions (struck) run the block again (xe_pipe.tl xe_exec_run's next
+// round, x4s_rmore): the round's close stays off S, whose open block keeps
+// the hot segment the kernel ran once for every round (x3_hot), and L's
+// marks drop as a close's would (the next round marks what it writes; a
+// record this round wrote holds the parent's value again on L and on S).
+// Posting it instead had S close the round and the next round's begin roll
+// it back, hot segment and all, with xe's cells put back to the parent
+// (x4s_restore) and x3_dn spent: the final close then lacked the hot
+// writes, a state root the peers refused (ImpErr.StateRoot).
+machine X4sRmore {
+    Last, More;
+    * -> Last;
+    * -> More;
+}
+var x4s_rmore: X4sRmore;           // L: More while another build round may follow (xe_pipe.tl)
+var x4s_n_hold: u64;               // L: round closes held off S
+fn x4s_hold(struck: u64) -> u64 {
+    if x4s_st != X4sOn.On || x4s_rmore == X4sRmore.Last || struck == 0 {
+        return 0;
+    }
+    st_dl_drop();
+    x4s_n_hold = wadd(x4s_n_hold, 1);
+    return 1;
+}
+
+// L, before a build's next round (xe_pipe.tl xe_exec_run): a hot post the
+// last round's import left open (its close held, x4s_hold) is this block's,
+// so the next round's begin keeps it (x4s_at's dangling post is an earlier
+// attempt's) and its import posts it no second time (xe_x3.tl xe_hot_put).
+fn x4s_round() -> u64 {
+    if x4s_st == X4sOn.On && x4s_uo == X4sUo.Open {
+        x4s_early = X4sEarly.On;
+    }
+    return 0;
+}
+
 // L (TL_XE_SP): the held close's shipment with old32, its parent's
 // provisional digest, set to new32, the real one.
 @span(old32, 32, new32, 32) fn x4s_fixval(old32: u64, new32: u64) -> u64 {
@@ -1437,6 +1480,9 @@ machine X4sUo {
 }
 var x4s_uo: X4sUo;                 // Open: a hot post since the last close (S's block open)
 var x4s_pd: [u8; 32];              // x4s_at: the position's digest
+var x4s_ukd: [u64; 16];            // entry e's block: 1 L's own build, 2 a peer's
+var x4s_atc: u64;                  // the last x4s_at's caller (0 the import's begin, 1 x3_hot, 2 xe_vfy_begin, 3 xe_sv_begin, 4 x4s_predrop)
+var x4s_rsn: u64;                  // the pending rollback's reason (XSR)
 var x4s_n_rb: u64;                 // L: rollbacks, blocks undone, records shipped back, us
 var x4s_n_rbk: u64;
 var x4s_n_rbr: u64;
@@ -1522,6 +1568,10 @@ fn x4s_upush() -> u64 {
     }
     x4s_un[e] = st_number;
     x4s_uc[e] = wadd(ovl_nseal(), 1);
+    x4s_ukd[e] = 2;
+    if imp_build == 1 {
+        x4s_ukd[e] = 1;
+    }
     x4s_ut = (e + 1) & (X4S_UK - 1);
     if x4s_uh < X4S_UK {
         x4s_uh = x4s_uh + 1;
@@ -1591,9 +1641,14 @@ fn x4s_upush() -> u64 {
 // L, before xe's cache is used for a block (fresh 1: x3_hot, xe_vfy_begin)
 // or a block opens on L's tables (fresh 0: the import's begin): S's tables
 // brought to the block L's tables are at, when they are not.
-fn x4s_at(fresh: u64) -> u64 {
+fn x4s_at(code: u64) -> u64 {
     if x4s_st != X4sOn.On || x4s_n_post == 0 || st_in_block == StBlock.Open {
         return 0;                    // (a block open on L, a stack's: S's newest is it)
+    }
+    x4s_atc = code;
+    let fresh = 0;
+    if code != 0 {
+        fresh = 1;
     }
     let dang = 0;
     if x4s_uo == X4sUo.Open && (fresh == 1 || x4s_early == X4sEarly.Off) {
@@ -1602,6 +1657,7 @@ fn x4s_at(fresh: u64) -> u64 {
     let d = bufaddr(x4s_pd);
     if x4s_uh == 0 && x4s_ubk == X4sUbk.Unknown {
         if dang == 1 {
+            x4s_rsn = 1;
             x4s_rollback(0, 0, 1);
         }
         return 0;
@@ -1632,6 +1688,7 @@ fn x4s_at(fresh: u64) -> u64 {
         if fresh == 1 && x4s_ep0 != 0 && (x3_valid == 0 || mem_eq(bufaddr(x3_tag), d, 32) == 0) {
             // xe's cache would drop (it reflects no block here): L's tables
             // made S's first, the drop then
+            x4s_rsn = 2;
             x4s_rollback(0, 0, 1);
             return 0;
         }
@@ -1641,9 +1698,14 @@ fn x4s_at(fresh: u64) -> u64 {
         }
         if fresh == 1 && x4s_hq == 0 && x4s_uo == X4sUo.Closed && x4s_rbt != 0 && x4s_uh > 0 && x4s_ncl != x4s_rbl && x4s_ncl % x4s_rbt == 0 {
             x4s_rbl = x4s_ncl;
+            x4s_rsn = 4;
             x4s_rollback(1, 1, 0);
         }
         return 0;
+    }
+    x4s_rsn = 3;
+    if k == 0 {
+        x4s_rsn = 1;
     }
     x4s_rollback(k, 0, 0);
     return 0;
@@ -1905,8 +1967,10 @@ fn x4s_predrop() -> u64 {
     if x4s_st != X4sOn.On || x4s_ep0 == 0 || st_in_block == StBlock.Open {
         return 0;
     }
-    x4s_at(1);
+    x4s_at(4);
     if x4s_ep0 != 0 {
+        x4s_atc = 4;
+        x4s_rsn = 5;
         x4s_rollback(0, 0, 1);
     }
     x4s_n_pd = wadd(x4s_n_pd, 1);
@@ -1918,6 +1982,13 @@ fn x4s_predrop() -> u64 {
 // dropped.
 fn x4s_rollback(k: u64, redo: u64, full: u64) -> u64 {
     let t0 = imp_now_us();
+    let rkd = 0;
+    let rnum = 0;
+    if x4s_uh > 0 {
+        let re = (x4s_ut + X4S_UK - 1) & (X4S_UK - 1);
+        rkd = x4s_ukd[re];
+        rnum = x4s_un[re];
+    }
     // a kernel run never posted (its cells changed, S has none of it): only
     // the drop puts the cache right
     let drop = full;
@@ -2021,13 +2092,24 @@ fn x4s_rollback(k: u64, redo: u64, full: u64) -> u64 {
     x4s_n_rb = wadd(x4s_n_rb, 1);
     let us = wsub(imp_now_us(), t0);
     x4s_n_rbus = wadd(x4s_n_rbus, us);
+    // XSR k redo drop records us count reason path newest-kind newest-number
+    // (reason: 1 an unclosed hot post, 2 xe's cache elsewhere, 3 another
+    // parent, 4 the redo test, 5 a cache drop; path: x4s_at's code; kind:
+    // the newest undone block's x4s_ukd, 1 own build, 2 a peer's)
     put('X'); put('S'); put('R'); put(' ');
     put_num(k); put(' ');
     put_num(redo); put(' ');
     put_num(drop); put(' ');
     put_num(nr); put(' ');
     put_num(us); put(' ');
-    put_num(x4s_n_rb); put(10);
+    put_num(x4s_n_rb); put(' ');
+    put_num(x4s_rsn); put(' ');
+    put_num(x4s_atc); put(' ');
+    put_num(rkd); put(' ');
+    put_num(rnum); put(' ');
+    put_num(st_number); put(10);
+    x4s_rsn = 0;
+    x4s_atc = 9;
     flush();
     return 0;
 }

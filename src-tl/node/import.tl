@@ -2516,6 +2516,32 @@ var imp_ti_k: [u8; 16] = "TL_TXINS=";
     return 0;
 }
 
+machine ImpSheld {
+    Off, Held;
+    * -> Off;
+    * -> Held;
+}
+var imp_b_sheld: ImpSheld;         // Held: TL_XE_S kept this round's close off the state process (x4s_hold)
+
+// Build mode: the transactions left out before the cut, as xe/xe_pipe.tl
+// xpp_exec_once counts them struck (each struck one runs the block again).
+fn imp_b_struck() -> u64 {
+    let sk = imp_skip_m();
+    let c = imp_b_cut;
+    if c > IMP_MAX_TX {
+        c = IMP_MAX_TX;
+    }
+    let s = 0;
+    let k = 0;
+    while k < c fuel IMP_MAX_TX {
+        if load8(sk + k) == 1 {
+            s = s + 1;
+        }
+        k = k + 1;
+    }
+    return s;
+}
+
 fn imp_execute(blk: u64) -> u64 {
     imp_bad_tx = 18446744073709551615;
     imp_n_skip = 0;
@@ -7888,8 +7914,16 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         // hash it while this thread posts the receipts and the seal writes
         // the block; the seal takes it (imp_b_rtk)
         imp_b_rtk = 0;
+        imp_b_sheld = ImpSheld.Off;
         if x4s_on() == 1 {
-            imp_b_rtk = x4s_post();     // TL_XE_S: the state process roots the block (xe/xe_x4.tl)
+            // TL_XE_S: the state process roots the block (xe/xe_x4.tl), unless
+            // a transaction struck here runs the block again (xe_pipe.tl
+            // xe_exec_run's next round): its close then stays off S
+            if imp_n_skip > 0 && x4s_hold(imp_b_struck()) == 1 {
+                imp_b_sheld = ImpSheld.Held;
+            } else {
+                imp_b_rtk = x4s_post();
+            }
         } else if imp_b_rdefer == ImpRoot.Deferred {
             imp_b_rtk = state_root_post();
         }
@@ -7900,7 +7934,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
                 return ImpErr.UnavTrie;
             }
         }
-        if imp_b_rtk != 0 {
+        if imp_b_rtk != 0 || imp_b_sheld == ImpSheld.Held {
             mem_copy(imp_root_m(), imp_empty_root, 32);
         } else if imp_st_root(imp_root_m()) != IfRes.Ok {
             return ImpErr.UnavStateRoot;

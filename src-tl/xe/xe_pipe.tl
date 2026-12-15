@@ -1210,10 +1210,15 @@ fn xpp_fp(b: u64) -> u64 {
     let e = 0;
     while rounds < XPP_ROUNDS fuel XPP_ROUNDS {
         if rounds > 0 {
+            x4s_round();                 // TL_XE_S: the hot segment stays S's open block (xe_x4.tl)
             e = vt_at(nanc, 0, 0);
             if e != 0 {
                 break;
             }
+        }
+        x4s_rmore = X4sRmore.Last;
+        if rounds + 1 < XPP_ROUNDS {
+            x4s_rmore = X4sRmore.More;   // TL_XE_S: a struck transaction runs another round (x4s_hold)
         }
         let s0 = xpp_l_struck;
         let first = 0;
@@ -1230,6 +1235,7 @@ fn xpp_fp(b: u64) -> u64 {
             xpp_dirty = 0;
         }
     }
+    x4s_rmore = X4sRmore.Last;
     xpp_l_rounds = rounds;
     if e != 0 {
         x3_after(0);
