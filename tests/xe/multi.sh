@@ -99,6 +99,17 @@
 # its hot post, and x3s_undo takes the stream's run back). Also checked:
 # S ran (XSR lines for S_RBT: rollbacks of reason 4; for S_UNDO: the
 # stats line's sv_why count 13 > 0).
+# S_FULL=<n> adds TL_XE_SRC=1 (xe's intake: the mempool files' hot lines
+# staged by its workers and admitted, as on n4) and TL_XE_FULL_T=<n>
+# (src-tl/xe/xe_in.tl, a test's): every validator's admission refuses as a full pool (XadRej.Full) each hot record
+# whose hash's first byte n divides, the same transfers at every validator,
+# so each one's two mempool files are refused alike. A mempool-file line has
+# nobody to retry it: xin_mf_redo forwards it to today's path (the consensus
+# process's mempool, pooled as a general record). Checked too: every
+# validator refused some (refused 10:<n> on its last "node: xin" line) and
+# forwarded some (its mf count's third field); every transfer included
+# stays the check that none was lost (before the forward, S_FULL=8 lost
+# each such transfer).
 # usage: bash tests/xe/multi.sh   env: VAL (an xe validator ELF), REF (a
 #        STATE_FILES=full one; both built when unset), VAL_ENV (default
 #        "TL_XE=3 TL_XE_MULTI=1"; VERIFY=0 adds TL_XE_VERIFY=0; OFF=1:
@@ -126,6 +137,7 @@ if [ "${S:-0}" = 1 ]; then
 fi
 SVF=${SVER_FAULT:-0}; [ "$SVF" = 0 ] || { SVER=1; VAL_ENV="$VAL_ENV TL_SVER_FAULT=$SVF TL_SVER_PTX=16"; }
 [ "${SVER:-0}" != 1 ] || VAL_ENV="$VAL_ENV TL_SVER=1 TL_RX3=1"
+[ -z "${S_FULL:-}" ] || VAL_ENV="$VAL_ENV TL_XE_SRC=1 TL_XE_FULL_T=$S_FULL"
 if [ -n "${W:-}" ]; then mkdir -p "$W"; W=$(cd "$W" && pwd -P); else W=$(mktemp -d "${TMPDIR:-/tmp}/xe_multi.XXXXXX"); fi
 SLOTS="2 3 4 5"
 NK=1111111111111111111111111111111111111111111111111111111111111111
@@ -436,6 +448,22 @@ if [ "${S:-0}" = 1 ]; then
   done
   echo "xe_multi: TL_XE_S:$kline"
   [ $nk = 4 ] && ok "TL_XE_S's undo ran on every validator as asked (S_RBT ${S_RBT:-off}, S_UNDO ${S_UNDO:-off}):$kline" || bad "TL_XE_S's undo as asked on $nk of 4 validators:$kline"
+fi
+if [ -n "${S_FULL:-}" ]; then
+  # admission's full-pool refusals (reason 10 of the "node: xin" line's
+  # refused list) and the mempool file's lines forwarded to today's path
+  # (its "mf staged/dropped/forwarded"), each validator's last line
+  nf=0; fline=""
+  for i in $SLOTS; do
+    xl=$(cat "$W/o$i" "$W/e$i" | grep -a 'node: xin in/adm' | tail -n 1 || :)
+    fr=$(echo "$xl" | awk '{ n = 0; for (i = 1; i < NF; i++) if ($i == "refused") for (j = i + 1; j <= NF && $j ~ /^[0-9]+:[0-9]+$/; j++) { split($j, a, ":"); if (a[1] == 10) n = a[2] }; print n + 0 }')
+    fg=$(echo "$xl" | awk '{ for (i = 1; i < NF; i++) if ($i == "mf") { split($(i + 1), a, "/"); print a[3] + 0; exit } }')
+    fr=${fr:-0}; fg=${fg:-0}
+    fline="$fline slot $i: full refused $fr, forwarded $fg;"
+    [ "$fr" -gt 0 ] && [ "$fg" -gt 0 ] && nf=$((nf + 1))
+  done
+  echo "xe_multi: S_FULL:$fline"
+  [ $nf = 4 ] && ok "full-pool refusals (TL_XE_FULL_T=$S_FULL) forwarded to today's path on every validator:$fline" || bad "full-pool refusals forwarded on $nf of 4 validators:$fline"
 fi
 # REF imports slot 2's chain from genesis, every root checked
 n=$(tail -1 "$W/chain2" | awk '{ print $1 }'); h=$(tail -1 "$W/chain2" | awk '{ print substr($2, 3) }')
