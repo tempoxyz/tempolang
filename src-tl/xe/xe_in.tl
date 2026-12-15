@@ -159,6 +159,11 @@ var xin_qn: u64;               // the ready and fin rings' entries: the power of
 var xin_alo: u64;              // xin_cap - xin_gen: refs below are admission's process's (with xin_aon)
 var xin_gen: u64;              // the general slots: XIN_GEN, or fewer with TL_XE_GEN=<slots> (a test's)
 var xin_full: u64;             // xin_cap - XIN_N: xin_full_at()
+var xin_mff: u64;              // the mempool file's workers' threshold (xin_mf_line): xin_full, or a ring short of full a worker (xin_init)
+var xin_k_mfg: [u8; 16] = "TL_XE_MF_GAP=";
+var xin_k_xs: [u8; 16] = "TL_XE_S=";
+var xin_fullt: u64;            // TL_XE_FULL_T=<n> (a test's; 0 off): admission refuses a ring's record as a full pool when n divides its hash's first byte
+var xin_k_fullt: [u8; 16] = "TL_XE_FULL_T=";
 var xin_ctl: u64;              // 4096 shared bytes: version, chain, gtx, gzero, gfloor, pooled
 // This process's role: None until it takes one, then Lead (admission and
 // the leader; only the leader when xin_aon), Worker (a front worker) or Adm
@@ -532,6 +537,21 @@ fn xin_init(k: u64) -> u64 {
     xin_gen = g;
     xin_alo = pn - g;
     xin_full = pn - XIN_N;
+    // The mempool file's workers stop staging at xin_mff (xin_mf_line):
+    // xin_full, or with TL_XE_MF_GAP=1 or TL_XE_S=1 (read once here, before
+    // the workers fork) (n + 3) XIN_N short of full: room for each worker's
+    // undecided records (up to XIN_N each) and what one admission step
+    // decides before it publishes the pooled count (xin_astep: xin_wretry's
+    // parked records, then the rings' runs). At one ring's gap a saturated
+    // pool refused the overflow (XadRej.Full): n4 at RATE 300000 (live
+    // ~506k of 524,288 slots) refused 177 to 7,783 a validator a run. With
+    // this gap it still refused 0 to 3 a run (Dec 15 2026, cause not found);
+    // xin_mf_redo forwards such a line to today's path, so none is lost.
+    xin_mff = xin_full;
+    if (imp_env(bufaddr(xin_k_mfg), 13, 0) == 1 || imp_env(bufaddr(xin_k_xs), 8, 0) == 1) && n <= 16 && pn > wadd(XIN_GEN, wmul(n + 3, XIN_N)) {
+        xin_mff = wsub(pn, wmul(n + 3, XIN_N));
+    }
+    xin_fullt = imp_env(bufaddr(xin_k_fullt), 13, 0);
     xin_qn = xad_p2m(pn) + 1;
     xs_open(XFP_KCAP, XFP_WCAP);
     xbg_init();                    // the general tier's raw bytes over a slot (xe_src.tl's big store), before any fork
@@ -2207,11 +2227,16 @@ fn xin_mf_fwd(st: u64, i: u64) -> u64 {
 }
 
 // Position p's mempool-file line, once admission decided it, when its
-// verdict is today's path's (xin_vkind 0: not admitted, already pending,
-// the pool full or included): forwarded to the consensus process's
-// mempool through the pipe, as xin_mf_fwd forwards a line not of the hot
-// shape, so pl_admit decides it as it decides an RPC request admission
-// refused that way (xin_fw_ready). A file line has nobody to retry it:
+// verdict is today's path's (xin_vkind 0: not admitted, already pending
+// or included) or the pool full (xin_vkind 3): forwarded to the consensus
+// process's mempool through the pipe, as xin_mf_fwd forwards a line not of
+// the hot shape, so pl_admit decides it as it decides an RPC request
+// admission refused that way (xin_fw_ready), and xin_mfeed pools it as a
+// general record once a slot is free (a full pool leaves it for a later
+// pass). A full pool's refusal was dropped here: a transfer all four n4
+// validators refused so (TL_XE_S=1, RATE 300000) was never included
+// (lost=1 in 3 of 5 runs, Dec 15 2026; tests/xe/multi.sh S_FULL). A file
+// line has nobody to retry it:
 // dropped here, a transaction the seen cache could not know (xe_seam_node.tl
 // xsn_sunk: its bucket overwrote a cell expiring at or after it, ~RATE * VW
 // over the cache's 1.5M cells) was refused XadRej.Seen at every validator
@@ -2227,7 +2252,7 @@ fn xin_mf_redo(p: u64) -> u64 {
     }
     xin_mfo[i] = 0;
     let v = xin_vkind(p);
-    if v != 0 || xin_mf_wfd == 0 {
+    if (v != 0 && v != 3) || xin_mf_wfd == 0 {
         return 0;
     }
     let n = xin_mfn[i];
@@ -2315,7 +2340,7 @@ fn xin_mf_refill(st: u64, rest: u64) -> u64 {
 // "0x", up to spaces and CR at its end) staged: 1 staged, 0 dropped
 // (counted), 2 not now (the ring, the pool or the staging full).
 fn xin_mf_line(st: u64, i: u64) -> u64 {
-    if wsub(xin_next, xin_free) >= XIN_N || xin_wpooled() >= xin_full_at() {
+    if wsub(xin_next, xin_free) >= XIN_N || xin_wpooled() >= xin_mff {
         return 2;
     }
     if xe_fe_count() >= XFE_B {
@@ -2690,6 +2715,11 @@ fn xin_ready() -> u64 {
             // pl_admit's "already known" (admission's own process cannot
             // read the mempool: its forward table stands in, xin_fwd_has)
             xad_refuse(r, XadRej.Dup);
+        } else if xin_fullt > 1 && load8(r + XR_HASH) % xin_fullt == 0 {
+            // TL_XE_FULL_T=<n> (a test's, tests/xe/multi.sh S_FULL): a full
+            // pool for each record whose hash's first byte n divides, the
+            // same records at every validator
+            xad_refuse(r, XadRej.Full);
         } else if xin_wn > 0 && xin_wb[xin_wbk(r)] != 0 && xin_rawok(r) == 1 {
             // a record of its sender (or of one in its bucket) is parked:
             // parked behind it, so a sender's records are decided in
