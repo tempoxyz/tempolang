@@ -134,7 +134,7 @@
 const PPC_HDR = 72;
 const PPC_MAGIC = 3622106042521898068;   // "TLPCAND2" little-endian
 const PPC_MAGIC_C = 7166750542549650516; // "TLPCANDc": a carried copy
-const PPC_BMAX = 8388608;                // net/bstore.tl BS_BMAX (node/propose.tl PR_CAP)
+const PPC_BMAX = 16777216;               // net/bstore.tl BS_BMAX (node/propose.tl PR_CAP)
 // A region's bytes at most (ppc_fmax's default): 256 MiB, ~40 of a 520k
 // bench's ~6 MiB blocks, so a switch (which writes every unfinalized kept
 // block again) comes every ~40 proposals. At 32 MiB (to Dec 13 2026) it came

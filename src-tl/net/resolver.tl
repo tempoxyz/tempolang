@@ -117,7 +117,7 @@ const RV_RETRY = 15;
 const RV_AGE = 30000;
 const RV_NS = 64;
 // block bytes: node/propose.tl PR_CAP, as net/bstore.tl BS_BMAX
-const RV_BMAX = 8388608;
+const RV_BMAX = 16777216;
 // certificate bytes kept (without the tag): 3 varints, 32, 96
 const RV_CMAX = 256;
 const RV_NN = 1024;
@@ -224,7 +224,7 @@ var rv_nid: u64;
 
 @range(140737488355328) var rv_sdig: u64;
 @range(140737488355328) var rv_sbuf: u64;
-@range(8388608) var rv_slen: [u64; RV_NS];
+@range(16777216) var rv_slen: [u64; RV_NS];
 var rv_snext: u64;
 // A block lent instead of copied (rv_lend): entry e's bytes are rv_lptr[e]
 // (0: its own, in rv_sbuf), the lender's buffer for its slot rv_lslot[e],
@@ -374,14 +374,14 @@ fn rv_init(now: u64) -> u64 {
 
 // Getters of the buffers rv_init maps (spans for the checker).
 const RV_DIGN = 512;
-const RV_TXBN = 8390976;
-const RV_TXN = 8388928;
+const RV_TXBN = 16779584;
+const RV_TXN = 16777536;
 const RV_NBUFN = 262144;
 const RV_FDIGN = 2048;
 const RV_FBUFN = 16384;
 const RV_SDIGN = 2048;
-const RV_SBUFN = 536870912;
-const RV_LBUFN = 8389696;
+const RV_SBUFN = 1073741824;
+const RV_LBUFN = 16778304;
 
 @span(return, RV_DIGN) fn rv_digg() -> u64 {
     if rv_dig == 0 {
@@ -2303,7 +2303,7 @@ const RV_SY_PINF = 16;
 const RV_SY_RATE = 7;
 const RV_SY_BURST = 6;
 const RV_SY_BACK = 500;
-const RV_SY_SLOT = 8389632;
+const RV_SY_SLOT = 16778240;
 // No height reaches 2^64 - RV_SY_W (the window's h + k trapped near it).
 const RV_SY_HMAX = 18446744073709551551;
 
@@ -2320,7 +2320,7 @@ var rv_sy_peer: [u64; RV_SY_W];
 var rv_sy_dl: [u64; RV_SY_W];
 var rv_sy_tried: [u64; RV_SY_W];
 @range(256) var rv_sy_scl: [u64; RV_SY_W];
-@range(8388608) var rv_sy_sbl: [u64; RV_SY_W];
+@range(16777216) var rv_sy_sbl: [u64; RV_SY_W];
 var rv_sy_pin: [u64; NP_MAX];
 var rv_sy_lim: [u64; NP_MAX];
 var rv_sy_tok: [u64; NP_MAX];
@@ -2362,7 +2362,7 @@ var rv_m_sy: [u8; 48] = " sync req/got/err/tmo/bad/applied ";
     return 0;
 }
 
-const RV_SY_BUFN = 536936448;
+const RV_SY_BUFN = 1073807360;
 const RV_SY_DIGN = 2048;
 
 @span(return, RV_SY_BUFN) fn rv_sy_bufg() -> u64 {

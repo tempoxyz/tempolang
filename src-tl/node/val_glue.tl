@@ -3125,9 +3125,9 @@ var vg_m_pool: [u8; 64] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/
 // another block count from then), the stream's transactions and parts (an
 // empty block's one part is its final part: p0_us ~ fin_us).
 const VG_BP_SCAP = 2097152;      // a part going out: a batch, one more large transaction, the env
-const VG_BP_RCAP = 9437184;      // the stream's transactions kept (TL_BP=1, 2): a block's 8 MiB and their lengths
+const VG_BP_RCAP = 18874368;     // the stream's transactions kept (TL_BP=1, 2): a block's 16 MiB and their lengths
 const VG_BP_ECAP = 65668;        // BP_ENV + BP_XMAX
-const VG_BP_RCAP2 = 18874368;    // VG_BP_RCAP per slot (BP_NS)
+const VG_BP_RCAP2 = 37748736;    // VG_BP_RCAP per slot (BP_NS)
 const VG_BP_ECAP2 = 131336;      // VG_BP_ECAP per slot (BP_NS)
 var vg_bp: u64;                  // the mode
 var vg_bp_pid: u64;              // the validator's process (parts leave only from it)
@@ -3901,7 +3901,7 @@ const VG_BP2_MAXTX = 65536;          // a block's transactions at most (node/imp
 const VG_BP2_HCAP = 2097152;         // VG_BP2_MAXTX hashes
 const VG_BP2_HCAP2 = 4194304;        // per slot (BP_NS)
 const VG_BP2_SCAP = 2621440;         // a part going out: BP2_FCAP of full entries, the ids, the block's bytes
-const VG_BP2_BCAP = 9568256;         // a rebuilt block: VG_BP_RCAP, BP_SKMAX and the list headers
+const VG_BP2_BCAP = 19005440;        // a rebuilt block: VG_BP_RCAP, BP_SKMAX and the list headers
 const VG_BP2_HELLO_MS = 1000;
 const VG_BP2_FRESH_MS = 3500;
 const VG_BP2_GRACE_MS = 10;          // a part's pending ids are looked up this long before they are fetched
@@ -5394,7 +5394,7 @@ fn vg_sl_stats() -> u64 {
 // the stats line adds " sv open/ok/fall/gone/late" (vg_sv_stats) and the
 // falls by reason (VG_SV_W*).
 const VG_SV_K = 512;               // transactions a node_idle pass runs at most (TL_SVER_K)
-const VG_SV_KMAX = 32768;          // a pass's transactions at most (PR_MAXTX)
+const VG_SV_KMAX = 65536;          // a pass's transactions at most (PR_MAXTX)
 const VG_SV_KT = 2048;             // a chunk's transactions at most in node_verify's tail (vg_sv_take): xe's helper hashes a chunk's receipt leaves while the next one runs
 const VG_SV_W_OPEN = 1;            // its parent not verified, or the open failed
 const VG_SV_W_REC = 2;             // a record past its part
@@ -5550,7 +5550,7 @@ fn vg_sv_ended() -> u64 {
 // vs_post: they recover it while the stream waits its turn), so a chunk
 // takes them as hints (vg_sv_hints) instead of x3_prep recovering them on
 // this thread.
-const VG_SVP = 32768;              // positions kept a slot (PR_MAXTX)
+const VG_SVP = 65536;              // positions kept a slot (PR_MAXTX)
 const VG_SVPH = 2097152;           // BP_NS * VG_SVP * 32
 const VG_SVPS = 1376256;           // BP_NS * VG_SVP * 21
 var vg_svp_n: [u64; 2];            // per slot (BP_NS): positions made
@@ -8211,7 +8211,7 @@ var vg_m_sdk: [u8; 40] = " disk state ahead of the block store ";
 var vg_sr_cl: u64;
 var vg_sr_bl: u64;
 var vg_sr_d2: [u8; 32];
-const VG_SR_BUF = 8389696;          // BS_HDR + BS_CMAX + BS_BMAX
+const VG_SR_BUF = 16778304;          // BS_HDR + BS_CMAX + BS_BMAX
 @span(buf2, VG_SR_BUF) fn vg_sr_ahead(h: u64, buf2: u64) -> u64 {
     let e = bs_by_height(h);
     if e == U64_ALL || bs_read(e, buf2, VG_SR_BUF) == 0 {

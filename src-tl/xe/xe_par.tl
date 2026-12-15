@@ -94,7 +94,7 @@ use std::mem;
 @deterministic;
 
 const XY_PMAX = 16;
-const XY_NMAX = 32768;            // transactions in a block, at most
+const XY_NMAX = 65536;            // transactions in a block, at most
 const XY_NSMAX = 524288;          // records a slab, at most (admission's pool at its largest, xe_adm.tl XAD_PMAX)
 const XY_ARB = 6291456;           // a shard's arena: header page, chunks, a slack page
 const XY_HDRB = 4096;
@@ -153,19 +153,19 @@ const XY_DCOL = 67108864;         // XE_MAXA * 32
 const XY_DCB = 268435456;         // XE_NTOK * XY_DCOL
 
 // private memory (each process its own)
-const XY_DT = 262144;             // debit map cells
-const XY_DTM = 262143;
-const XY_DE = 131072;             // stop map entries (key, flag, cell) and touched cells (keys)
-const XY_NTC = 131072;            // nonce table cells: first hash word, message, j
-const XY_NTM = 131071;
-const XY_PV_DT = 0;
-const XY_PV_DE = 2097152;
-const XY_PV_NT = 10485760;
-const XY_PV_JL = 14680064;        // this shard's positions, block order
-const XY_PV_CL = 14942208;        // touched debit/credit cells: tok << 24 | idx
-const XY_PV_NL = 15990784;        // nonce table cells in use
-const XY_PV_WS = 16252928;        // the serial kernel's scratch write set
-const XY_PVB = 16777216;
+const XY_DT = 524288;             // debit map cells (2 XY_DE: load at most 1/2)
+const XY_DTM = 524287;
+const XY_DE = 262144;             // stop map entries (key, flag, cell) and touched cells (keys): 4 XY_NMAX
+const XY_NTC = 262144;            // nonce table cells: first hash word, message, j (4 XY_NMAX)
+const XY_NTM = 262143;
+const XY_PV_DT = 0;               // XY_DT * 8
+const XY_PV_DE = 4194304;         // XY_DE * 64
+const XY_PV_NT = 20971520;        // XY_NTC * 32
+const XY_PV_JL = 29360128;        // this shard's positions, block order (XY_NMAX * 8)
+const XY_PV_CL = 29884416;        // touched debit/credit cells: tok << 24 | idx (XY_DE * 8)
+const XY_PV_NL = 31981568;        // nonce table cells in use (XY_NMAX * 8)
+const XY_PV_WS = 32505856;        // the serial kernel's scratch write set (512 KiB)
+const XY_PVB = 33554432;          // rounded up to 2 MiB
 const XY_KSTOP = 4;               // a debit map key's token for a stopped sender
 
 const XY_HALT = 89;
@@ -189,7 +189,7 @@ var xy_slab: u64;
 var xy_ns: u64;
 var xy_refs: u64;
 var xy_res: u64;
-@range(32768) var xy_n: u64;
+@range(65536) var xy_n: u64;
 @range(16) var xy_p: u64;
 @range(15) var xy_me: u64;
 var xy_mode: u64;
@@ -205,10 +205,10 @@ var xy_wc: [u64; 128];            // (d, kind): current chunk + 1
 var xy_wn: [u64; 128];            //   entries in it
 var xy_wh: [u64; 128];            //   first chunk + 1
 @range(1534) var xy_nextc: u64;
-@range(131072) var xy_ne: u64;
-@range(131072) var xy_ncl: u64;
-@range(32768) var xy_nnl: u64;
-@range(32768) var xy_nj: u64;
+@range(262144) var xy_ne: u64;
+@range(262144) var xy_ncl: u64;
+@range(65536) var xy_nnl: u64;
+@range(65536) var xy_nj: u64;
 @range(12582912) var xy_wso: u64;
 var xy_fa: u64;                   // first phase A flag (j + 1)
 var xy_nstop: u64;                // 1 once a sender of this shard stopped
