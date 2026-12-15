@@ -177,11 +177,22 @@ const X4_Z2_DONE = 64;             // Z2: the sequence number it answered
 const X4_Z2_N = 128;               // Z: the values
 const X4_Z2_ERR = 136;             // Z2: 0, else it did nothing usable
 const X4_Z2_MID = 144;             // Z2: the first node it encoded
+const X4_Z2_OP = 152;              // Z: 0 the deepest level's half, 1 hot receipts X4_Z2_K0 .. X4_Z2_N - 1 (TL_XE4_ZHS)
+const X4_Z2_K0 = 160;
+const X4_Z2_END = 168;             // Z2 (op 1): its values' end in x4_vb
+const X4_Z2_HBL = 1024;            // Z2 (op 1): their bloom (256 bytes)
 const X4_Z2_TAB = 4096;            // Z: value k's offset in x4_vb at + 16 k, its length at + 16 k + 8 (PR_MAXTX)
 const X4_Z2_REF = 528384;          // Z2: the references, at xsl_ref's offsets (XSL_REB bytes)
 const X4_Z2B = 19402752;           // X4_Z2_REF + XSL_REB
 const X4_VBT = 120066048;          // X4_VB + X4_Z2B: x4_vb's mapping
 const X4_Z2MIN = 1024;             // fewer receipts: Z roots them alone
+// TL_XE4_ZHS (default 0): with Z2, Z builds the block's first half of hot
+// receipts and Z2 the second (x4_z2hot), each into its own half of x4_vb
+// (Z2's from X4_ZHB), Z2's places and bloom through its region; Z builds
+// whatever Z2 did not answer in time
+var x4_k6: [u8; 16] = "TL_XE4_ZHS=";
+var x4_zhswant: u64;
+const X4_ZHB = 50331648;           // X4_VB / 2: where Z2's hot values start
 var x4_z2want: u64;                // 1: x4_zmain forks Z2 (read in x4_init, so Z inherits it)
 machine X4Z2 {
     Off, On;
@@ -301,6 +312,7 @@ fn x4_init() -> u64 {
         x4_txr = 1;
     }
     x4_z2want = imp_env(bufaddr(x4_k5), 10, 1);
+    x4_zhswant = imp_env(bufaddr(x4_k6), 11, 0);
     x4_lag = xe_getenv(bufaddr(x4_k3), 11);
     if x4_lag > 1000000 {
         x4_lag = 1000000;
@@ -2389,6 +2401,33 @@ fn x4_zrx() -> u64 {
 }
 
 // Z's answer to one request.
+// Hot receipts k0 .. k1 - 1 into x4_vb from o (their gas before k0: cum),
+// under lim: their places in x4_zvo / x4_zvl, their bloom or'd into
+// x4_zhbl; the values' end, XE_U64 when one would not build or fit.
+fn x4_zhrun(k0: u64, k1: u64, o0: u64, cum0: u64, lim: u64) -> u64 {
+    let kept = imp_kept_m();
+    let o = o0;
+    let cum = cum0;
+    let k = k0;
+    while k < k1 && k < PR_MAXTX fuel PR_MAXTX {
+        let w = load64(x4_ref(k));
+        let rf = w & X3_U32;
+        let g = w >> 32;
+        cum = wadd(cum, g);
+        let r = xe_src_rec(rf);
+        let koff = load64(mem_sl(kept, IMP_KEPT_REC, k * 32 + 24, 8));
+        let len = x4_zhot(k, r, rf, g, cum, o, koff);
+        if len == 0 || o > lim || len > lim - o {
+            return XE_U64;
+        }
+        x4_zvo[k] = o;
+        x4_zvl[k] = len;
+        o = wadd(o, len);
+        k = k + 1;
+    }
+    return o;
+}
+
 @run(report) fn x4_zserve() -> u64 {
     let t0 = xo_now();
     x4_zrx();
@@ -2410,27 +2449,65 @@ fn x4_zrx() -> u64 {
     if e == 0 && (op & X4_OP_HOT) != 0 {
         x4_zfacts();
         xsl_bzero(bufaddr(x4_zhbl));
-        let kept = imp_kept_m();
         let o = 0;
-        let cum = 0;
-        let k = 0;
-        while k < h && k < PR_MAXTX && e == 0 fuel PR_MAXTX {
-            let w = load64(x4_ref(k));
-            let rf = w & X3_U32;
-            let g = w >> 32;
-            cum = wadd(cum, g);
-            let r = xe_src_rec(rf);
-            let koff = load64(mem_sl(kept, IMP_KEPT_REC, k * 32 + 24, 8));
-            let len = x4_zhot(k, r, rf, g, cum, o, koff);
-            if len == 0 {
-                e = X4_E_SHAPE;
-            } else {
-                x4_zvo[k] = o;
-                x4_zvl[k] = len;
-                o = wadd(o, len);
-                built = wadd(built, 1);
+        let m = h;
+        let q = 0;
+        if x4_zhswant == 1 && x4_z2 == X4Z2.On && h >= X4_Z2MIN {
+            // Z2 builds m .. h - 1
+            m = h / 2;
+            x4_z2seq = wadd(x4_z2seq, 1);
+            q = x4_z2seq;
+            x4_z2wr(X4_Z2_OP, 1);
+            x4_z2wr(X4_Z2_K0, m);
+            x4_z2wr(X4_Z2_N, h);
+            x4_z2wr(X4_Z2_REQ, q);
+            xo_wake(mem_sl(x4_z2m(), X4_Z2B, X4_Z2_REQ, 8), 1);
+        }
+        o = x4_zhrun(0, m, 0, 0, X4_ZHB);
+        if o == XE_U64 {
+            e = X4_E_SHAPE;
+        } else {
+            built = m;
+        }
+        if q != 0 {
+            let got = 0;
+            let it = 0;
+            while it < 40 fuel 40 {
+                let d = x4_z2rd(X4_Z2_DONE);
+                if d == q {
+                    if x4_z2rd(X4_Z2_ERR) == 0 {
+                        got = 1;
+                    }
+                    break;
+                }
+                xo_wait(mem_sl(x4_z2m(), X4_Z2B, X4_Z2_DONE, 8), d, 5000000);
+                it = it + 1;
             }
-            k = k + 1;
+            if e == 0 && got == 1 {
+                let k = m;
+                while k < h && k < PR_MAXTX fuel PR_MAXTX {
+                    x4_zvo[k] = x4_z2rd(X4_Z2_TAB + 16 * k);
+                    x4_zvl[k] = x4_z2rd(X4_Z2_TAB + 16 * k + 8);
+                    k = k + 1;
+                }
+                xsl_bor(bufaddr(x4_zhbl), mem_sl(x4_z2m(), X4_Z2B, X4_Z2_HBL, 256));
+                o = x4_z2rd(X4_Z2_END);
+                built = h;
+            } else if e == 0 {
+                // Z2 refused or is late: the rest here, after Z's own
+                let cum = 0;
+                let j = 0;
+                while j < m && j < PR_MAXTX fuel PR_MAXTX {
+                    cum = wadd(cum, load64(x4_ref(j)) >> 32);
+                    j = j + 1;
+                }
+                o = x4_zhrun(m, h, o, cum, X4_ZHB);
+                if o == XE_U64 {
+                    e = X4_E_SHAPE;
+                } else {
+                    built = h;
+                }
+            }
         }
         x4_zblk = blk;
         x4_zh = h;
@@ -2600,6 +2677,35 @@ fn x4_z2half(n: u64) -> u64 {
     return 0;
 }
 
+// Z2's part of an op 1 post: hot receipts k0 .. n - 1 from X4_ZHB, their
+// places to the table, their bloom and end to the region: 0, else 1.
+fn x4_z2hot(k0: u64, n: u64) -> u64 {
+    if k0 >= n || n > PR_MAXTX {
+        return 1;
+    }
+    x4_zfacts();
+    xsl_bzero(bufaddr(x4_zhbl));
+    let cum = 0;
+    let j = 0;
+    while j < k0 && j < PR_MAXTX fuel PR_MAXTX {
+        cum = wadd(cum, load64(x4_ref(j)) >> 32);
+        j = j + 1;
+    }
+    let o = x4_zhrun(k0, n, X4_ZHB, cum, X4_VB);
+    if o == XE_U64 {
+        return 1;
+    }
+    let k = k0;
+    while k < n && k < PR_MAXTX fuel PR_MAXTX {
+        x4_z2wr(X4_Z2_TAB + 16 * k, x4_zvo[k]);
+        x4_z2wr(X4_Z2_TAB + 16 * k + 8, x4_zvl[k]);
+        k = k + 1;
+    }
+    xsl_vcopy(mem_sl(x4_z2m(), X4_Z2B, X4_Z2_HBL, 256), bufaddr(x4_zhbl), 256);
+    x4_z2wr(X4_Z2_END, o);
+    return 0;
+}
+
 // Z2's loop: wait for a post, do its half, answer; exits on X4_STOP and
 // dies with Z.
 fn x4_z2main(ppid: u64) -> u64 {
@@ -2614,7 +2720,12 @@ fn x4_z2main(ppid: u64) -> u64 {
         } else if r == X4_STOP {
             return 0;
         } else {
-            let e = x4_z2half(x4_z2rd(X4_Z2_N));
+            let e = 1;
+            if x4_z2rd(X4_Z2_OP) == 1 {
+                e = x4_z2hot(x4_z2rd(X4_Z2_K0), x4_z2rd(X4_Z2_N));
+            } else {
+                e = x4_z2half(x4_z2rd(X4_Z2_N));
+            }
             x4_z2wr(X4_Z2_ERR, e);
             x4_z2wr(X4_Z2_DONE, r);
             xo_wake(mem_sl(x4_z2m(), X4_Z2B, X4_Z2_DONE, 8), 1);
@@ -2681,6 +2792,7 @@ fn x4_z2start(me: u64) -> u64 {
     }
     x4_z2seq = wadd(x4_z2seq, 1);
     let q = x4_z2seq;
+    x4_z2wr(X4_Z2_OP, 0);
     x4_z2wr(X4_Z2_N, n);
     x4_z2wr(X4_Z2_REQ, q);
     xo_wake(mem_sl(x4_z2m(), X4_Z2B, X4_Z2_REQ, 8), 1);
