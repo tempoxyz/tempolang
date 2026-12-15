@@ -444,13 +444,24 @@ const X4K_MIN = 4096;              // smaller segments stay on L
 const X4K_SPIN = 4096;             // L's spins before it sleeps on a worker's answer
 const X4K_WMAX = 8;                // workers at most (TL_X3_KW=1 .. 8)
 var x4k_k: [u8; 16] = "TL_X3_KW=";
+// Workers when TL_X3_KW is unset (Dec 15 2026): 2. ab.sh's recipe at
+// 9d15962f4, 8 interleaved rounds: unset (then 0) 451.0k, 1 464.0k, 2
+// 466.9k tx/s, 2 ahead of 0 and of 1 in every round; the chain replayed by
+// Rust. n4 (scripts/netbench/n4.sh, RATE 300000, 10 interleaved pairs at
+// 838bc1810, this default against TL_X3_KW=0): 266.5k -> 268.4k tx/s
+// (+0.72%, 95% +-0.21, 10/10), lost ~0; the chain replayed OK.
+// TL_X3_KW=0 runs the keys on L alone.
+const X4K_DEF = 2;
+fn x4k_env() -> u64 {
+    return imp_env(bufaddr(x4k_k), 9, X4K_DEF);
+}
 var x4k_nw: u64;                   // the workers forked (0: off)
 var x4k_pidv: [u64; 8];            // worker w's pid (0: dead or never forked)
 var x4k_seq: u64;
 var x4k_n_job: u64;                // L: posts every worker answered
 var x4k_n_late: u64;               // L: parts L ran itself (a worker dead)
 var x4k_n_wus: u64;                // L: us waited for the workers
-var x4k_why: u64;                  // L: 0 not asked (TL_X3_KW unset), 1 running, 2 the scratch already mapped, 3 a fork failed
+var x4k_why: u64;                  // L: 0 not asked (TL_X3_KW=0), 1 running, 2 the scratch already mapped, 3 a fork failed
 
 // The workers' region: X4K_SHB bytes of Z's shared region (x4_regm).
 @span(return, X4K_SHB) fn x4k_m() -> u64 {
@@ -477,7 +488,7 @@ var x4k_why: u64;                  // L: 0 not asked (TL_X3_KW unset), 1 running
 var x4k_tsm: u64;                  // the shared x3_tsm_p made here (0: none)
 fn x4k_pre() -> u64 {
     pw_pre();                        // TL_PW: the ring handles shared (xe_pw.tl)
-    if x3_tsm_p != 0 || x3_mkm_p != 0 || xe_mode_env() != 4 || (imp_env(bufaddr(x4k_k), 9, 0) == 0 && pw_env() == 0 && x4s_env() == 0) {
+    if x3_tsm_p != 0 || x3_mkm_p != 0 || xe_mode_env() != 4 || (x4k_env() == 0 && pw_env() == 0 && x4s_env() == 0) {
         return 0;
     }
     x3_tsm_p = nd_mmap_shared(X3_TSB);
@@ -506,7 +517,7 @@ fn x4k_start() -> u64 {
     if x4k_nw != 0 || x4_sh == 0 || xe_mode_env() != 4 {
         return 0;
     }
-    let nw = imp_env(bufaddr(x4k_k), 9, 0);
+    let nw = x4k_env();
     if nw == 0 {
         return 0;
     }

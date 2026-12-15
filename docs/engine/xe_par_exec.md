@@ -1,6 +1,6 @@
 # Parallel execution of a block's transfers: exec workers by position and sender, the leader merges
 
-Status: 2026-12-12, design; step 1 built behind TL_X3_KW=1 (section 5). Companion to
+Status: 2026-12-12, design; step 1 built behind TL_X3_KW=1 (section 5), on by default with 2 workers since 2026-12-15 (xe_x4.tl X4K_DEF; TL_X3_KW=0 turns it off). Companion to
 docs/engine/xe_shard_exec.md (the stage pipeline, option A, the stage interface, who owns store/state.tl) and
 docs/engine/xe_parallel.md (why the parallel segment equals sequential execution, xe_par_block). Every
 number here is measured on the bench box below unless marked (est.).
