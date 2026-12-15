@@ -88,6 +88,14 @@
 # wrong final digest for f 1 to 5); checked instead that every validator
 # fell back for the fault's reason (4 for f 1 to 3, 3 or 8 for 4, 8 for 5),
 # the chain checks holding (bp mismatch allowed for f 4 and 5).
+# S=1 runs every validator with xe's state process (src-tl/xe/xe_x4.tl:
+# TL_XE=4 TL_XE_S=1 TL_FULL_R3=1 in place of TL_XE=3, VAL built with
+# FULL_R3=1, r3 linked), and with it a test of its undo, which keeps
+# xe's cache where L's tables lag S's: S_RBT=<n> adds TL_XE_S_RBT=<n>
+# (every n-th close undone and redone, its records shipped back and the
+# cache put right from them: x4s_restore, which reads again the facts of
+# an account whose record is among them). Also checked: S ran its undo
+# (XSR lines for S_RBT: rollbacks of reason 4).
 # usage: bash tests/xe/multi.sh   env: VAL (an xe validator ELF), REF (a
 #        STATE_FILES=full one; both built when unset), VAL_ENV (default
 #        "TL_XE=3 TL_XE_MULTI=1"; VERIFY=0 adds TL_XE_VERIFY=0; OFF=1:
@@ -107,6 +115,11 @@ VAL_K=${VAL_K:-3}; [ "${OFF:-0}" != 1 ] || VAL_K=${VAL_K_OFF:-300}; PER=${PER:-2
 GOS=${GOSSIP:-}
 if [ -n "$GOS" ]; then XE_ADD="TL_XE_SRC=1 TL_XE_ADM_PROC=${GOSSIP_ADM:-0}"; [ "$GOS" = 1 ] && XE_ADD="$XE_ADD TL_XE_GOSSIP=1"; else XE_ADD=; fi
 if [ "${OFF:-0}" = 1 ]; then VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=0 TL_XE_VERIFY=0}; elif [ "$VERIFY" = 1 ]; then VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=1}; else VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=1 TL_XE_VERIFY=0}; fi
+if [ "${S:-0}" = 1 ]; then
+  VAL_ENV="$(echo " $VAL_ENV " | sed 's/ TL_XE=3 / TL_XE=4 /; s/^ *//; s/ *$//') TL_XE_S=1 TL_FULL_R3=1"
+  [ -z "${S_RBT:-}" ] || VAL_ENV="$VAL_ENV TL_XE_S_RBT=$S_RBT"
+  export FULL_R3=1
+fi
 SVF=${SVER_FAULT:-0}; [ "$SVF" = 0 ] || { SVER=1; VAL_ENV="$VAL_ENV TL_SVER_FAULT=$SVF TL_SVER_PTX=16"; }
 [ "${SVER:-0}" != 1 ] || VAL_ENV="$VAL_ENV TL_SVER=1 TL_RX3=1"
 if [ -n "${W:-}" ]; then mkdir -p "$W"; W=$(cd "$W" && pwd -P); else W=$(mktemp -d "${TMPDIR:-/tmp}/xe_multi.XXXXXX"); fi
@@ -404,6 +417,19 @@ if [ "${SVER:-0}" = 1 ]; then
       if (h == 1 && t > 0) { n++; s0 += p0; sf += f; st += t; sk += k } }
     END { if (n > 0) printf "xe_multi: TL_SVER=1 lead over %d hits with transactions: mean p0_us %d, fin_us %d (part 0, final part to the block), %d txs, %.1f parts\n", n, s0 / n, sf / n, st / n, sk / n
       else print "xe_multi: TL_SVER=1 lead: no rx3 line with transactions" }'
+fi
+if [ "${S:-0}" = 1 ]; then
+  # S ran its undo as the knob asked: XSR lines (xe_x4.tl x4s_rollback:
+  # reason in field 8, 4 the redo test)
+  nk=0; kline=""
+  for i in $SLOTS; do
+    rb=$(cat "$W/o$i" "$W/e$i" | grep -ac '^XSR ' || :); r4=$(cat "$W/o$i" "$W/e$i" | awk '$1 == "XSR" && $8 == 4' | wc -l)
+    ud=$(xp_last "$W/o$i" svr_undo)
+    kline="$kline slot $i: rollbacks $rb (redo test $r4), stream undos $ud;"
+    { [ -z "${S_RBT:-}" ] || [ "$r4" -gt 0 ]; } && nk=$((nk + 1))
+  done
+  echo "xe_multi: TL_XE_S:$kline"
+  [ $nk = 4 ] && ok "TL_XE_S's undo ran on every validator as asked (S_RBT ${S_RBT:-off}):$kline" || bad "TL_XE_S's undo as asked on $nk of 4 validators:$kline"
 fi
 # REF imports slot 2's chain from genesis, every root checked
 n=$(tail -1 "$W/chain2" | awk '{ print $1 }'); h=$(tail -1 "$W/chain2" | awk '{ print substr($2, 3) }')

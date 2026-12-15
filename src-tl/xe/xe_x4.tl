@@ -1717,8 +1717,9 @@ fn x4s_at(code: u64) -> u64 {
 // back (n bytes at g, st_dl_ship's format, already written over L's tables):
 // xe's cells put right from them, so the cache stays (no drop). A balance
 // cell of a record in it is no longer held (refilled from L's table, which
-// holds the record now), and so are the facts of an account whose record,
-// receive policy or user_tokens entry is in it; the fee manager's balance
+// holds the record now), nor is the user_tokens entry of one in it; an
+// account whose record or receive policy is in it has its facts read again
+// with its other balance cells kept (xe_x3.tl x3_acc_again); the fee manager's balance
 // and collected fees, which only xe holds, get the record's value; the ring
 // pointer goes back to the record's, and each ring slot from there to xe's
 // pointer gets its hash back (its record, found through its key,
@@ -1791,13 +1792,15 @@ var x4s_n_rst: u64;                // rollbacks put right without a drop
         return 0;
     }
     let so = wadd(16, wmul(an, ST_DLA));
-    // the accounts: their facts refilled
+    // the accounts: their facts read again, their balance cells kept
+    // (x3_acc's refill would drop them all, and L's tables lag S's for the
+    // balances earlier hot segments wrote: xe_x3.tl x3_acc_again)
     let j = 0;
     while j < an fuel ST_D_CAP {
         let pa = mem_sl(g, n, wadd(16, wmul(j, ST_DLA)), ST_DLA);
         let ia = x3_find(pa);
-        if ia < XI_MAX {
-            store64(x3_ar(ia) + X3_AFE, 0);
+        if ia < XI_MAX && x3_acc_again(ia) == 0 {
+            return 0;
         }
         j = j + 1;
     }
@@ -1846,8 +1849,8 @@ var x4s_n_rst: u64;                // rollbacks put right without a drop
             }
         } else if hd_eqs(p, reg, 20) == 1 {
             let ip = x3_rm_find(k32);
-            if ip < XI_MAX && xe_eq32(xi_rec(ip) + XA_PKEY, k32) == 1 {
-                store64(x3_ar(ip) + X3_AFE, 0);
+            if ip < XI_MAX && xe_eq32(xi_rec(ip) + XA_PKEY, k32) == 1 && x3_acc_again(ip) == 0 {
+                return 0;
             }
         } else {
             let t = 0;

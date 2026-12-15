@@ -1406,12 +1406,64 @@ fn x3_rm_mask() -> u64 {
     if load64(a + X3_AFE) == x3_ep {
         return 1;
     }
+    let fl = x3_acc_fl(i);
+    if fl == XE_U64 {
+        return 0;
+    }
+    store8(xe_flg(i), fl & 255);
+    let t = 0;
+    while t < XE_NTOK fuel XE_NTOK {
+        store64(a + X3_ABE + 8 * t, 0);
+        t = t + 1;
+    }
+    store64(a + X3_AUE, 0);
+    let r = xi_rec(i);
+    if load64(a + X3_ARM) == 0 {
+        if x3_rm_put(r + XA_BKEY, i) == 0 || x3_rm_put(r + XA_PKEY, i) == 0 || x3_rm_put(r + XA_UKEY, i) == 0 {
+            rt_fatal(99);
+            return 0;
+        }
+        store64(a + X3_ARM, 1);
+    }
+    store64(a + X3_AFE, x3_ep);
+    x3_l_fill = wadd(x3_l_fill, 1);
+    return 1;
+}
+
+// TL_XE_S's undo (xe_x4.tl x4s_restore), account i's record or receive
+// policy shipped back over L's tables: its facts read again as x3_acc
+// reads them, its balance cells kept. x3_acc's refill would drop them all,
+// and L's tables lag S's for the balances hot segments wrote, which only
+// the cells hold: a cell filled from them again would be stale. Nothing
+// to do when its facts are not this epoch's. 1, else 0 (the state did not
+// answer: its facts dropped, and the caller drops the cache).
+@pre(i < XI_MAX) fn x3_acc_again(i: u64) -> u64 {
+    let a = x3_ar(i);
+    if load64(a + X3_AFE) != x3_ep {
+        return 1;
+    }
+    let fl = x3_acc_fl(i);
+    if fl == XE_U64 {
+        store64(a + X3_AFE, 0);
+        return 0;
+    }
+    let f = xe_flg(i);
+    store8(f, (fl & 255) | (load8(f) & XF_WIDE));
+    store64(a + X3_AUE, 0);
+    x3_n_again = wadd(x3_n_again, 1);
+    return 1;
+}
+var x3_n_again: u64;               // x3_acc_again's refills
+
+// Account i's facts byte by x3_acc's rule (its static flags, else read
+// from the state), XE_U64 when the state did not answer.
+@pre(i < XI_MAX) fn x3_acc_fl(i: u64) -> u64 {
     let r = xi_rec(i);
     let fl = load64(r + XA_SFL) & 255;
     if fl == 0 {
         let cd = xn_acct(r + 12, mem_sl(x3_sbm(), X3_SB, X3_SACC, 64));
         if cd == XE_U64 {
-            return 0;
+            return XE_U64;
         }
         // code, or an existing empty account (nonce 0): the generic path's;
         // an account with no record (a storage-only holder) is the kernel's
@@ -1428,7 +1480,7 @@ fn x3_rm_mask() -> u64 {
             store64(r + XA_HP, h);
         }
         if xn_rd(xi_fixa(XFA_REG) + 12, r + XA_PKEY, h, v) == 0 {
-            return 0;
+            return XE_U64;
         }
         if load8(v + 31) != 0 {
             fl = fl | XF_POLICY;
@@ -1437,30 +1489,14 @@ fn x3_rm_mask() -> u64 {
         // key retired (xe_nb.tl xe_acc's): the generic path's
         if fork_at(x3_fk, Fork.T14) {
             if xn_cc(r + 12, v) == 0 {
-                return 0;
+                return XE_U64;
             }
             if std_bytes_is_zero32(v) == 0 {
                 fl = fl | XF_SLOW;
             }
         }
     }
-    store8(xe_flg(i), fl);
-    let t = 0;
-    while t < XE_NTOK fuel XE_NTOK {
-        store64(a + X3_ABE + 8 * t, 0);
-        t = t + 1;
-    }
-    store64(a + X3_AUE, 0);
-    if load64(a + X3_ARM) == 0 {
-        if x3_rm_put(r + XA_BKEY, i) == 0 || x3_rm_put(r + XA_PKEY, i) == 0 || x3_rm_put(r + XA_UKEY, i) == 0 {
-            rt_fatal(99);
-            return 0;
-        }
-        store64(a + X3_ARM, 1);
-    }
-    store64(a + X3_AFE, x3_ep);
-    x3_l_fill = wadd(x3_l_fill, 1);
-    return 1;
+    return fl;
 }
 
 

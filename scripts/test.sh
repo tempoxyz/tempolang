@@ -23,7 +23,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/cdprop.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/batch.sh, tests/xe/hold.sh, tests/xe/exp.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/fin.sh, tests/xe/lat.sh, tests/xe/multi.sh, tests/xe/pipe_verify.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/cdprop.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/batch.sh, tests/xe/hold.sh, tests/xe/exp.sh, tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/raw.sh, tests/xe/fin.sh, tests/xe/lat.sh, tests/xe/multi.sh (S=1 too: TL_XE_S and its undo), tests/xe/pipe_verify.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc, xe_x4),
 #              val_full (and par), sync_bench, fin_follow, conc (the
@@ -1799,6 +1799,21 @@ if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi_neg; then
   if NEG=1 bash tests/xe/multi.sh > "$T/xe_multi_neg.log" 2>&1; then ok "xe_multi_neg ($(grep 'canary block' "$T/xe_multi_neg.log" | head -n 1 | cut -c20-220))"; else bad xe_multi_neg "$(grep FAIL "$T/xe_multi_neg.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_multi_neg
 fi
+# The same network with xe's state process (tests/xe/multi.sh S=1:
+# TL_XE=4 TL_XE_S=1, streamed verify on), and a test of its undo where
+# L's tables lag S's and xe's cache is kept: _rbt (S_RBT=3: every third
+# close undone and redone, the cache put right from the records shipped
+# back, an account among them keeping its other balance cells). Each must
+# keep every check: no refusal, every transfer included, the full node
+# importing the chain.
+for sx in "xe_multi_s:" "xe_multi_s_rbt:S_RBT=3"; do
+  sn=${sx%%:*}; se=${sx#*:}
+  if [ -f tests/xe/multi.sh ] && grp xe && want "$sn"; then
+    # shellcheck disable=SC2086
+    if env S=1 SVER=1 VERIFY=1 $se bash tests/xe/multi.sh > "$T/$sn.log" 2>&1; then ok "$sn ($(grep 'xe_multi: TL_XE_S:' "$T/$sn.log" | head -n 1 | cut -c19-220))"; else bad "$sn" "$(grep FAIL "$T/$sn.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+    took "$sn"
+  fi
+done
 # The same network with TL_PIPE_VERIFY (tests/xe/pipe_verify.sh,
 # docs/engine/pipe_verify.md): the next leader builds the next view's block
 # on a peer's block while r3 roots it, compares the root before that
