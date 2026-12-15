@@ -67,6 +67,15 @@ GATE_MIN=${GATE_MIN:-$((_cap / 1000 - 100))}
 # ~60 MHz lower run clock;
 # docs/BENCH.md). PRESET=520k runs the old recipe on bloat1gf, where nodes
 # at or past ~520k measure the offered rate.
+<<<<<<< c5ec2c45fa9fc1b480c5a514a8f1ae7d1aec6d21
+# TL_X3_KW=2 (Dec 15 2026): the leader's hot-segment keys (xe/xe_x3.tl
+# x3_keys_at's keccaks) split with 2 key workers (xe/xe_x4.tl x4k_*), as
+# scripts/netbench/n4.sh runs. 8 interleaved rounds on c7i.metal-48xl, main
+# 9d15962f4: unset 451.0k, TL_X3_KW=1 464.0k, TL_X3_KW=2 466.9k tx/s; 2 vs
+# unset +3.5% (8/8 rounds), 2 vs 1 +0.6% (8/8); Rust replay OK. An arm's own
+# TL_X3_KW=0 runs the leader alone.
+=======
+>>>>>>> 65fe2357f40af1996283ecf9e378c0e8153ca1a7
 case ${PRESET:-40k} in
 40k) STD=(DS=bloat1gf40k TPS=650000 TXGEN_PIPES=32 LOAD_ACCOUNTS=600) ;;
 520k) STD=(DS=bloat1gf TPS=520000 TXGEN_PIPES=16 LOAD_ACCOUNTS=300) ;;
@@ -75,7 +84,7 @@ esac
 STD+=(DURATION=27 PHASES=cold COLD=1 CPUS=0-23 MEM_CAP=64G
   TXGEN_CPUS=48-95,144-191 TXGEN_VALID_SECS=4
   BENCH_RPC_BATCH=16 BENCH_MAX_CONCURRENT=400
-  TL_XE=4 TL_XE_SRC=1 TL_FULL_R3=1 GATE_MIN=$GATE_MIN VERIFY=0)
+  TL_XE=4 TL_XE_SRC=1 TL_FULL_R3=1 TL_X3_KW=2 GATE_MIN=$GATE_MIN VERIFY=0)
 NODE_CPUS=0-23
 die() { echo "ab.sh: $*" >&2; exit 1; }
 
