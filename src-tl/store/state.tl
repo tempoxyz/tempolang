@@ -4676,6 +4676,9 @@ var st_wbits: [u64; 1024];
 // clears their bits, so L can take them over its own tables (st_dl_apply)
 // after an undo. Off with TL_PW (the journal shared with the party helpers).
 const ST_SJ_K = 16;
+// 1: these tables can be the state process's (xe/xe_x4.tl x4s_env; over
+// disk3 xe/xe_x4s_d3_none.tl's says 0).
+@total fn st_s_able() -> u64 { return 1; }
 const ST_SJ_B = ST_SJ_K * ST_J_B;
 machine StSjOn {
     Off, On;

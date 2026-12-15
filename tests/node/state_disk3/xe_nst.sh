@@ -27,7 +27,7 @@ step() { # step <name> <output> <command...>
     echo "FAIL build failed: $n"; tail -n 5 "$W/step.log"; echo "xe_nst journal: 0 passed, 1 failed"; exit 1
   fi
 }
-step "the full-mode driver (tests/node/state_disk/build.sh full)" "$W/jf" env DRIVER=$DRV XSHIM="src-tl/xe/xe_nst_c.tl src-tl/xe/xe_nst.tl" nice sh tests/node/state_disk/build.sh full "$W/jf"
+step "the full-mode driver (tests/node/state_disk/build.sh full)" "$W/jf" env DRIVER=$DRV XSHIM="src-tl/xe/xe_nst_c.tl src-tl/xe/xe_nst.tl src-tl/tests/xnj_full.tl" nice sh tests/node/state_disk/build.sh full "$W/jf"
 step "the disk3 driver (tests/node/state_disk/build.sh disk3)" "$W/j3" env DRIVER=$DRV XSHIM="src-tl/xe/xe_mem.tl src-tl/xe/xe_ring.tl src-tl/xe/xe_st.tl src-tl/xe/xe_gw_d3_none.tl src-tl/xe/xe_nst_c.tl src-tl/xe/xe_nst_d3.tl src-tl/tests/xnj_d3.tl" nice sh tests/node/state_disk/build.sh disk3 "$W/j3"
 step "the datadir v2 tool (scripts/harness/build-datadir.sh)" "$W/dt2" env V2=1 nice sh scripts/harness/build-datadir.sh "$W/dt2"
 step "the genesis lines (src-tl/node/genesis.sh)" "$W/g.lines" sh -c 'sh src-tl/node/genesis.sh tests/store/vectors/tempo_dev.json - > "$1"' _ "$W/g.lines"

@@ -769,10 +769,11 @@ var x4s_sp: X4sSp;                 // L: On under TL_XE_SP (xe_pipe.tl xsp_*): L
 var x4s_lhot: u64;                 // L: the last hot post
 var x4s_n_sync: u64;               // L: us waited in x4s_hot_sync
 
-// 1 when TL_XE_S=1 under TL_XE=4 (read at each call: the mappings it
+// 1 when TL_XE_S=1 under TL_XE=4 over store/state.tl's tables (st_s_able:
+// never over disk3, xe_x4s_d3_none.tl) (read at each call: the mappings it
 // shares are made before S's fork).
 fn x4s_env() -> u64 {
-    if xe_mode_env() != 4 {
+    if xe_mode_env() != 4 || st_s_able() == 0 {
         return 0;
     }
     if imp_env(bufaddr(x4s_k), 8, 0) == 1 {
@@ -2054,13 +2055,14 @@ fn x4s_rollback(k: u64, redo: u64, full: u64) -> u64 {
     x4s_n_rbr = wadd(x4s_n_rbr, nr);
     if redo == 0 {
         // L forgets the undone blocks' overlays too (node/state_full.tl
-        // ovl_drop): S cannot take them again, so a later position at one
-        // executes it again (node/voter.tl vt_at), which S applies
+        // ovl_drop, through xe_nst.tl xn_s_ovl_drop): S cannot take them
+        // again, so a later position at one executes it again
+        // (node/voter.tl vt_at), which S applies
         let j = 0;
         while j < k && j < X4S_UK fuel X4S_UK {
             let e = (x4s_ut + X4S_UK - 1 - j) & (X4S_UK - 1);
             if x4s_uc[e] == 0 {
-                ovl_drop(x4s_udg(e));
+                xn_s_ovl_drop(x4s_udg(e));
             }
             j = j + 1;
         }

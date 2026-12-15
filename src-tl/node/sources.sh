@@ -155,6 +155,9 @@ if [ "${STATE_FILES:-}" = xe ]; then
     # and TL_PW's party writes, which write through store/state.tl's shared
     # tables, are off: xe_pw_d3_none.tl's entries in place of xe_pw.tl's
     XE_FILES=$(echo " $XE_FILES " | sed "s| $S/xe/xe_pw.tl | $S/xe/xe_pw_d3_none.tl |")
+    # and TL_XE_S's state process, which owns store/state.tl's tables, never
+    # starts: xe_x4s_d3_none.tl's entries for xe_x4.tl's x4s_*
+    XE_FILES="$XE_FILES $S/xe/xe_x4s_d3_none.tl"
     STATE_FILES=disk3
     # the seam (node/state_disk3_xe.tl, docs/engine/state_iface.md section 7.1)
     # linked by default (D3_XE=0 links the stub); inert until phase 2 attaches

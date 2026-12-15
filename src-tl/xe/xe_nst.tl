@@ -410,3 +410,11 @@ fn xn_root_early() -> u64 {
 @total fn xn_wfront_on() -> u64 {
     return 0;
 }
+
+// TL_XE_S's undo (xe_x4.tl x4s_rollback): the overlay at digest d32
+// dropped (node/state_full.tl ovl_drop). Over disk3 S never runs and
+// xe_x4s_d3_none.tl's drops nothing, so disk3's ovl_drop (which reaches
+// xe's phase 2 seam) stays out of x4s_rollback.
+@span(d32, 32) fn xn_s_ovl_drop(d32: u64) -> u64 {
+    return ovl_drop(d32);
+}
