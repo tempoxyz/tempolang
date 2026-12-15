@@ -40,6 +40,8 @@ cd "$root"
 tlc=${TL0C:-$root/seed/tlc}
 mode=${1:-}
 ratchet=docs/scorecard.txt
+# a push gate: conflict markers fail it before anything is counted
+if [ "$mode" = --check ]; then sh scripts/markers.sh || exit 1; fi
 
 # ---- the storage scorecard: rows measured on a box (scripts/storage/) ----
 # storage <axis.metric> <impl> <dataset> <value> <unit> <group> <cold> <mem_cap>

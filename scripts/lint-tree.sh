@@ -14,7 +14,8 @@
 #                   above the end line, to the end of the last section, and
 #                   says so (check which table they belong in).
 #   merge markers   no tracked text file has a conflict marker line
-#                   (0b400075: tests/node/pc/p384.sh was committed with one)
+#                   (0b400075: tests/node/pc/p384.sh was committed with one;
+#                   scripts/markers.sh, which the push gates run too)
 #   units copy      src-tl/units.tl declares the same domain units as
 #                   src-tl/rt.tl, line for line: programs that do not list
 #                   rt.tl (the store drivers and canaries) list units.tl,
@@ -50,6 +51,7 @@
 # each problem, exit 1
 set -u
 fix=0; [ "${1:-}" = --fix ] && { fix=1; shift; }
+here=$(cd "$(dirname "$0")" && pwd)
 R=${1:-$(cd "$(dirname "$0")/.." && pwd)}
 cd "$R"
 bad=0
@@ -74,7 +76,7 @@ for f in docs/*.md docs/*/*.md; do
   fi
 done
 if git -C "$R" rev-parse --is-inside-work-tree > /dev/null 2>&1; then files=$(git -C "$R" ls-files); else files=$(find . -type f ! -path './.git/*' | sed 's|^\./||'); fi
-m=$(printf '%s\n' "$files" | grep -v '^seed/\|\.gz$\|\.tgz$\|\.bin$' | tr '\n' '\0' | xargs -0 grep -lIE '^(<<<<<<< |>>>>>>> )' 2> /dev/null | head -5)
+m=$(sh "$here/markers.sh" "$R" 2>&1 | sed -n 's/^  \([^:]*\):[0-9]*:.*/\1/p' | sort -u)
 [ -z "$m" ] || { echo "lint-tree: merge conflict markers in: $(echo $m)"; bad=1; }
 # generic env names: the scripts whose interface they are
 genv_ok='scripts/test.sh tests/bugrev/run.sh tests/oracle/run.sh tests/launcher/reference.sh'

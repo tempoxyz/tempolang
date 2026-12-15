@@ -72,6 +72,8 @@ mc_off=${METER_NO_CACHE:-0}
 for a in "$@"; do shift; if [ "$a" = --no-cache ]; then mc_off=1; else set -- "$@" "$a"; fi; done
 mode=${1:-}
 hin=${2:-}
+# a push gate: conflict markers fail it before anything is counted
+if [ "$mode" = --check ]; then sh scripts/markers.sh || exit 1; fi
 hmax=${3:-0}
 T=$(mktemp -d "${TMPDIR:-/tmp}/meter.XXXXXX")
 trap 'rm -rf "$T"' EXIT INT TERM
