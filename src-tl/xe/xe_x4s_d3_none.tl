@@ -49,6 +49,8 @@ fn st_s_undo(k: u64) -> u64 { return 0; }
 @span(name, 16) fn st_shm_copy(at: u64, len: Len, used: Len, name: u64) -> u64 { return 0; }
 @span(addr20, 20, slot32, 32, out32, 32) fn st_slot_jep(addr20: u64, slot32: u64, out32: u64) -> u64 { return 0; }
 @total fn st_wall_on() -> u64 { return 0; }
+@total fn st_lag_set(v: u64) -> u64 { return 0; }
+@total fn st_s_ntrk() -> u64 { return 0; }
 @total @span(k32, 32) fn st_wbit(k32: u64) -> u64 { return 0; }
 @total fn st_wbits_clear() -> u64 { return 0; }
 @span(d32, 32) fn xn_s_ovl_drop(d32: u64) -> u64 { return 0; }

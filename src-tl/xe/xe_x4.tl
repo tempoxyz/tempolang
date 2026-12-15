@@ -709,12 +709,13 @@ fn x4k_keys(h: u64) -> u64 {
 // segments wrote see its tables (they decide only a replay or a full
 // ring), as do the RPC's state reads; a cache drop after the first hot
 // post needs L's tables made S's first (x4s_rollback's shipment; else it
-// halts: xe's cells are the hot keys' only copy on L). S undoes its last
-// X4S_UK blocks for a fork, a view change to another parent or a failed
-// build or verify ("S's undo" below); it keeps no history beyond them. A
-// peer's block is rooted by S too (x4s_vroot).
+// halts: xe's cells are the hot keys' only copy on L), or with
+// TL_XE_S_LZ=1 L reading from S what its tables lag ("the lag" below). S
+// undoes its last X4S_UK blocks for a fork, a view change to another
+// parent or a failed build or verify ("S's undo" below); it keeps no
+// history beyond them. A peer's block is rooted by S too (x4s_vroot).
 const X4S_C = 3072;                // S's control words in x4k_m: 0 L's posts (sequence), 64 S's done, 128 S's pid word
-const X4S_Q = 3328;                // post q's slot at X4S_Q + 64 (q % 4): 0 kind (1 hot, 2 close), 8 block number, 16 h0, 24 h, 32 cells, 40 ring pointer, 48 fee flags (bit t: x3_fu[t])
+const X4S_Q = 3328;                // post q's slot at X4S_Q + 64 (q % 4): 0 kind (1 hot, 2 close, 3 and 4 a rollback, 5 a fetch: TL_XE_S_LZ), 8 block number, 16 h0, 24 h, 32 cells, 40 ring pointer, 48 fee flags (bit t: x3_fu[t])
 const X4S_RT = 3712;               // close q's root (32 bytes) at X4S_RT + 32 (q % 8): a close's root outlives the next close's (TL_XE_SP)
 const X4S_REFS = 1048576;          // the hot post's refs (u32), by position
 const X4S_DL = 1179648;            // its dirty cells (u64), X3_DLN at most
@@ -779,6 +780,43 @@ machine X4sSp {
 var x4s_sp: X4sSp;                 // L: On under TL_XE_SP (xe_pipe.tl xsp_*): L posts the next block while S works on the last
 var x4s_lhot: u64;                 // L: the last hot post
 var x4s_n_sync: u64;               // L: us waited in x4s_hot_sync
+// TL_XE_S_LZ=1 (off by default; not under TL_XE_SP): a rollback that drops
+// xe's cells ships L only the records its undo wrote back (st_s_ship_j),
+// not every record S wrote since the last full shipment; L's tables then
+// lag S's (x4s_lag) for the keys hot segments wrote before the drop, and
+// L reads each such key from S at its first read: batched through the
+// prefetch seam (xe_nst.tl xn_pf, xn_pf_flush: x3's fills of a block, its
+// ring slots and seen entries), else one at a time (x4s_rd), its value
+// kept in the lag's value cache, which answers it from there ("the lag"
+// below).
+var x4s_kz: [u8; 16] = "TL_XE_S_LZ=";
+var x4s_kzm: [u8; 16] = "TL_XE_S_LZ_MIN=";
+var x4s_lzmin: u64;                // TL_XE_S_LZ_MIN: a drop with fewer slot records tracked on S ships them all (no lag)
+var x4s_n_lzw: u64;                // L: us of the fetches waiting for S
+var x4s_s_lzus: u64;               // S: us looking the fetched keys up
+var x4s_lzr: X4sRbtr;
+var x4s_lzv: u64;                  // TL_XE_S_LZ
+machine X4sLag {
+    Off, On;
+    * -> Off;
+    * -> On;
+}
+var x4s_lag: X4sLag;               // L: On while its tables may lag S's beyond xe's cells
+var x4s_lje: u64;                  // L: the lag's journal epoch (a slot record journaled at it or later is L's newer value)
+var x4s_lzm: u64;                  // the fetch region (shared, mapped before S's fork): X4S_LZE bytes a key
+var x4s_lzn: u64;                  // L: keys queued in it
+var x4s_lpid: u64;                 // L's pid (a forked child of L never posts)
+var x4s_n_lzd: u64;                // L: drops that left the lag (no full shipment)
+var x4s_n_lzb: u64;                // L: fetches posted, keys fetched, single-key fetches, cache hits, us
+var x4s_n_lzk: u64;
+var x4s_n_lz1: u64;
+var x4s_n_vh: u64;
+var x4s_n_lzus: u64;
+var x4s_n_lzc: [u64; 4];           // L: keys fetched by x4s_lz_cls class (1 the nonce manager, 2 the fee manager, 3 a token)
+var x4s_n_full: u64;               // L: full shipments (every tracked record)
+var x4s_vm: u64;                   // L: the value cache (X4S_VN cells of X4S_VC bytes), mapped with the fetch region
+var x4s_vser: u64;                 // L: its serial (a cell is in the cache when its tag is it)
+var x4s_vn: u64;                   // L: keys in the cache
 
 // 1 when TL_XE_S=1 under TL_XE=4 over store/state.tl's tables (st_s_able:
 // never over disk3, xe_x4s_d3_none.tl) (read at each call: the mappings it
@@ -822,6 +860,11 @@ fn x4s_start() -> u64 {
     if x4s_gm == 0 {
         x4s_gm = nd_mmap_shared(X4S_GB);
     }
+    if x4s_lzm == 0 && x4s_lz_env() == 1 {
+        x4s_lzm = nd_mmap_shared(X4S_LZB);
+        x4s_vm = nd_mmap_shared(X4S_VB);     // L's value cache (S never touches it)
+    }
+    x4s_lpid = xo_getpid();
     store64(mem_sl(x4k_m(), X4K_SHB, X4S_C, 8), 0);
     store64(mem_sl(x4k_m(), X4K_SHB, X4S_C + 64, 8), 0);
     x4s_seq = 0;
@@ -944,6 +987,7 @@ fn x4s_hot(h0: u64, h: u64) -> u64 {
     // stay the hot keys' values from here (a cache drop would lose them)
     x4s_fmw = x4s_fmw | fu;
     x4s_ehot = st_jep_mark();
+    x4s_v_clear();                   // TL_XE_S_LZ: S's values change with this post
     st_wbits_clear();
     x4s_win_build(x3_ptr1);
     if x4s_ep0 == 0 {
@@ -1002,11 +1046,23 @@ fn x4s_hot_sync() -> u64 {
 // them in, the ring pointer and the ring slot at it. A key L wrote after
 // the last hot post (its record's journal epoch is later: x4s_ehot) is
 // the table's. Not the seen entries (a gap: their reads decide only a
-// replay or a full ring, never in the bench).
+// replay or a full ring, never in the bench). Under TL_XE_S_LZ's lag a key
+// the cells do not answer is S's when L's table may lag it (x4s_lz_rd).
 @span(a20, 20, k32, 32, out32, 32) fn x4s_rd(a20: u64, k32: u64, out32: u64) -> u64 {
-    if x4s_st != X4sOn.On || x4s_ep0 == 0 {
+    if x4s_st != X4sOn.On {
         return 0;
     }
+    if x4s_ep0 != 0 && x4s_rd_c(a20, k32, out32) == 1 {
+        return 1;
+    }
+    if x4s_lag == X4sLag.On {
+        return x4s_lz_rd(a20, k32, out32);
+    }
+    return 0;
+}
+
+// x4s_rd's answer from xe's cells (once a hot post pinned the epoch).
+@span(a20, 20, k32, 32, out32, 32) fn x4s_rd_c(a20: u64, k32: u64, out32: u64) -> u64 {
     let w0 = load64(a20);
     let nm = xe_fixa_nm();
     if w0 == load64(nm) && hd_eqs(a20, nm, 20) == 1 {
@@ -1064,6 +1120,321 @@ fn x4s_hot_sync() -> u64 {
     xe_put128(out32, lo, hi);
     x4s_n_rd = wadd(x4s_n_rd, 1);
     return 1;
+}
+
+// ---- the lag (TL_XE_S_LZ) -----------------------------------------------------------
+//
+// After a rollback that dropped xe's cells with no full shipment
+// (x4s_rollback), L's tables hold S's values for every key but the ones hot
+// segments wrote before the drop (S's alone: L's tables never take a hot
+// segment); the records the undo wrote back came with the rollback
+// (st_s_ship_j). Hot segments write only the nonce manager's slots, the fee
+// manager's and the balances of the tokens xe knows (xe_x3.tl x3_put_bal,
+// x3_put_nonce_at), so a slot of any other account is the table's. A slot
+// of those three that L journaled at the lag's epoch (x4s_lje) or later is
+// the table's too: L's own newer value (L's undo of it puts the epoch before
+// back, and it reads from S again). Any other such read is S's: from the
+// lag's value cache when S answered it already ("the value cache" below),
+// else one fetch post (kind 5) with the keys queued (x4s_lz_q), S's values
+// into the cache. Every reader of a slot on L comes through x4s_rd: xe_nst.tl
+// xn_rdh (x3's fills, the ring's and the seen entries' reads, the fee
+// manager's every block) and store/state.tl bk_state_sload (the general
+// segment, a peer block's, pool admission and the RPC's calls on L's own
+// thread); the lazy head's reads (node/state_full.tl bk_state_head_sload)
+// give way to it while the lag lasts (st_lag_set). x3's prefetch seam
+// (xe_nst.tl xn_pf_on, xn_pf, xn_pf_flush: a block's fills, its ring slots,
+// then the seen entries of the hashes they hold) queues the keys and fetches
+// them in one post. A forked child of L posts nothing (it reads its tables,
+// as the RPC's forked readers did before: a prototype limit above). S roots
+// every block from its own tables, so no root reads L's. The lag ends with a
+// full shipment (a drop with fewer than TL_XE_S_LZ_MIN slot records tracked
+// on S, or one whose undo's records did not fit the region); a later drop
+// starts a new one (a new epoch: what hot segments wrote since is S's again).
+const X4S_LZE = 96;                // an entry: the address at 0, the slot at 32, S's value at 64
+// TL_XE_S_LZ_MIN's default: under it the full shipment (L applies ~0.72 us a
+// record on n4: ~1.5 s at 2M), over it the lag, whose fetches cost L about
+// 1.3 s in all on n4 at 300k tx/s, spread over the ~90 blocks until x3's
+// cells hold the whole ring again (xe_x3.tl x3_ring_need), whatever S had
+// tracked
+const X4S_LZMIN = 2097152;
+const X4S_LZN = 131072;            // entries a post
+const X4S_LZB = 12582912;          // X4S_LZN * X4S_LZE
+
+// TL_XE_S_LZ=1, read once.
+fn x4s_lz_env() -> u64 {
+    if x4s_lzr == X4sRbtr.Unread {
+        x4s_lzv = imp_env(bufaddr(x4s_kz), 11, 0);
+        x4s_lzmin = imp_env(bufaddr(x4s_kzm), 15, X4S_LZMIN);
+        x4s_lzr = X4sRbtr.Read;
+    }
+    if x4s_lzv == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// 1 when a drop may leave the lag: the flag, its region, and not under
+// TL_XE_SP (a post publishes a held close: x4s_pub).
+fn x4s_lz_ok() -> u64 {
+    if x4s_lzm == 0 || x4s_lz_env() == 0 || xsp_on() == 1 || x4s_sp == X4sSp.On {
+        return 0;
+    }
+    return 1;
+}
+
+// xe_nst.tl xn_pf_on: 1 while the lag lasts (x3 then queues its cold keys).
+@total fn x4s_lz_pf() -> u64 {
+    if x4s_lag == X4sLag.On {
+        return 1;
+    }
+    return 0;
+}
+
+// The region's entry i (callers run only with the region mapped: the lag
+// needs it, x4s_lz_ok, and S inherits it; else a scratch entry).
+var x4s_lzfb: [u8; 96];
+@span(return, X4S_LZE) fn x4s_lze(i: u64) -> u64 {
+    if x4s_lzm == 0 {
+        return bufaddr(x4s_lzfb);
+    }
+    return mem_sl(x4s_lzm, X4S_LZB, wmul(X4S_LZE, i), X4S_LZE);
+}
+
+// 1 the nonce manager, 2 the fee manager, 3 a token xe knows (the accounts
+// hot segments write), else 0.
+@span(a20, 20) fn x4s_lz_cls(a20: u64) -> u64 {
+    let w0 = load64(a20);
+    let nm = xe_fixa_nm();
+    if w0 == load64(nm) && hd_eqs(a20, nm, 20) == 1 {
+        return 1;
+    }
+    let fma = xi_fixa(XFA_FM) + 12;
+    if w0 == load64(fma) && hd_eqs(a20, fma, 20) == 1 {
+        return 2;
+    }
+    let t = 0;
+    while t < XE_NTOK fuel XE_NTOK {
+        let tr = xi_trec(t);
+        if load64(tr + XT_USED) == 1 && w0 == load64(tr + 12) && hd_eqs(a20, tr + 12, 20) == 1 {
+            return 3;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// The value cache: S's value of each key fetched since the last hot post
+// (L's, mapped with the fetch region), open addressing over X4S_VN cells:
+// the address at 0, the serial at 24 (a cell is in the cache when it is
+// x4s_vser), the slot at 32, the value at 64. What can change a key's value
+// on S after its fetch is L's own write (journaled at the lag's epoch or
+// later: the table answers it first), a hot post's or a rollback's undo,
+// which empty the cache (x4s_hot, x4s_rollback: a new serial), so a read
+// after a hot post sees the seen entries it wrote, which L's tables never
+// held (the gap above). A new lag, or a cache half full, empties it too.
+const X4S_VN = 4194304;
+const X4S_VC = 96;
+const X4S_VB = 402653184;          // X4S_VN * X4S_VC
+
+@span(a20, 20, k32, 32) fn x4s_vh(a20: u64, k32: u64) -> u64 {
+    return (load64(k32) ^ load64(k32 + 24) ^ wmul(load64(a20), 11400714819323198485)) & (X4S_VN - 1);
+}
+
+// Slot k32 of a20's cached value: 1 + its cell, 0 when not cached.
+@span(a20, 20, k32, 32) fn x4s_v_get(a20: u64, k32: u64) -> u64 {
+    if x4s_vm == 0 {
+        return 0;
+    }
+    let i = x4s_vh(a20, k32);
+    let n = 0;
+    while n < 64 fuel 64 {
+        let c = mem_sl(x4s_vm, X4S_VB, wmul(X4S_VC, i), X4S_VC);
+        if load64(c + 24) != x4s_vser {
+            return 0;
+        }
+        if xe_eq32(c + 32, k32) == 1 && hd_eqs(c, a20, 20) == 1 {
+            return i + 1;
+        }
+        i = (i + 1) & (X4S_VN - 1);
+        n = n + 1;
+    }
+    return 0;
+}
+
+// Slot k32 of a20 cached with value v32 (a full probe run leaves it out:
+// the key is fetched again).
+@span(a20, 20, k32, 32, v32, 32) fn x4s_v_put(a20: u64, k32: u64, v32: u64) -> u64 {
+    if x4s_vm == 0 {
+        return 0;
+    }
+    if x4s_vn >= X4S_VN / 2 {
+        x4s_v_clear();
+    }
+    let i = x4s_vh(a20, k32);
+    let n = 0;
+    while n < 64 fuel 64 {
+        let c = mem_sl(x4s_vm, X4S_VB, wmul(X4S_VC, i), X4S_VC);
+        if load64(c + 24) != x4s_vser {
+            hd_copy(c, a20, 20);
+            hd_copy(c + 32, k32, 32);
+            hd_copy(c + 64, v32, 32);
+            store64(c + 24, x4s_vser);
+            x4s_vn = wadd(x4s_vn, 1);
+            return 1;
+        }
+        if xe_eq32(c + 32, k32) == 1 && hd_eqs(c, a20, 20) == 1 {
+            hd_copy(c + 64, v32, 32);
+            return 1;
+        }
+        i = (i + 1) & (X4S_VN - 1);
+        n = n + 1;
+    }
+    return 0;
+}
+
+fn x4s_v_clear() -> u64 {
+    x4s_vser = wadd(x4s_vser, 1);
+    x4s_vn = 0;
+    return 0;
+}
+
+// L, the lag on: slot k32 of a20 from S into out32 (1) when L's table may
+// lag it, else 0 (the table answers).
+@span(a20, 20, k32, 32, out32, 32) fn x4s_lz_rd(a20: u64, k32: u64, out32: u64) -> u64 {
+    if x4s_lz_cls(a20) == 0 {
+        return 0;
+    }
+    if st_slot_jep(a20, k32, out32) >= x4s_lje {
+        return 0;
+    }
+    let v = x4s_v_get(a20, k32);
+    if v != 0 && v <= X4S_VN && x4s_vm != 0 {
+        hd_copy(out32, mem_sl(x4s_vm, X4S_VB, wadd(wmul(X4S_VC, v - 1), 64), 32), 32);
+        x4s_n_vh = wadd(x4s_n_vh, 1);
+        return 1;
+    }
+    if xo_getpid() != x4s_lpid {
+        // a forked child of L (TL_PAR's workers: the committer checks each
+        // read again, through here) reads its tables
+        return 0;
+    }
+    x4s_lz_flush();                  // (keys queued and not yet fetched go first)
+    x4s_lz_q(a20, k32);
+    if x4s_lz_flush() != 1 {
+        return 0;                    // (no fetch: never while the lag lasts, which TL_XE_SP's held close excludes)
+    }
+    hd_copy(out32, x4s_lze(0) + 64, 32);
+    x4s_n_lz1 = wadd(x4s_n_lz1, 1);
+    return 1;
+}
+
+// L (xe_nst.tl xn_pf): slot k32 of a20 queued for the next fetch when the
+// lag is on, a20 is an account hot segments write, and S's value is not
+// cached already.
+@span(a20, 20, k32, 32) fn x4s_lz_q(a20: u64, k32: u64) -> u64 {
+    if x4s_lag != X4sLag.On {
+        return 0;
+    }
+    let c = x4s_lz_cls(a20);
+    if c == 0 || x4s_v_get(a20, k32) != 0 {
+        return 0;
+    }
+    if x4s_lzn >= X4S_LZN {
+        x4s_lz_flush();
+    }
+    let e = x4s_lze(x4s_lzn);
+    hd_copy(e, a20, 20);
+    hd_copy(e + 32, k32, 32);
+    x4s_lzn = wadd(x4s_lzn, 1);
+    x4s_n_lzc[c & 3] = wadd(x4s_n_lzc[c & 3], 1);
+    return 1;
+}
+
+// L (xe_nst.tl xn_pf_flush): the queued keys fetched from S in one post,
+// each value cached. The keys fetched.
+fn x4s_lz_flush() -> u64 {
+    let n = x4s_lzn;
+    x4s_lzn = 0;
+    if n == 0 || n > X4S_LZN || x4s_lag != X4sLag.On || x4s_st != X4sOn.On || x4s_hq != 0 {
+        return 0;
+    }
+    if xo_getpid() != x4s_lpid {
+        return 0;
+    }
+    let t0 = imp_now_us();
+    let q = wadd(x4s_seq, 1);
+    x4s_free(q);
+    let s = q & 3;
+    store64(x4s_slot(s, 0), 5);
+    store64(x4s_slot(s, 8), n);
+    x4s_seq = q;
+    x4s_pub(q);
+    x4s_wait(q);
+    x4s_n_lzw = wadd(x4s_n_lzw, wsub(imp_now_us(), t0));
+    let i = 0;
+    while i < n fuel X4S_LZN {
+        let e = x4s_lze(i);
+        x4s_v_put(e, e + 32, e + 64);
+        i = i + 1;
+    }
+    x4s_n_lzb = wadd(x4s_n_lzb, 1);
+    x4s_n_lzk = wadd(x4s_n_lzk, n);
+    x4s_n_lzus = wadd(x4s_n_lzus, wsub(imp_now_us(), t0));
+    return n;
+}
+
+// Hints ahead of S's lookup of entry i of n: the slots table's cell 16
+// entries ahead, the record it names 8 ahead.
+fn x4s_lz_pfa(i: u64, n: u64) -> u64 {
+    let j = wadd(i, 16);
+    if j < n && j < X4S_LZN {
+        let e = x4s_lze(j);
+        xn_spf(e, e + 32, 0);
+    }
+    let j2 = wadd(i, 8);
+    if j2 < n && j2 < X4S_LZN {
+        let e2 = x4s_lze(j2);
+        xn_spf(e2, e2 + 32, 1);
+    }
+    return 0;
+}
+
+// S: fetch post s (kind 5): each key's value in S's tables now into the
+// region (zero for a slot with no record).
+fn x4s_s_lz(s: u64) -> u64 {
+    let n = load64(x4s_slot(s, 8));
+    if n > X4S_LZN || x4s_lzm == 0 {
+        return 0;                    // (L posts at most X4S_LZN, and only with the region)
+    }
+    let t0 = imp_now_us();
+    let i = 0;
+    while i < n fuel X4S_LZN {
+        x4s_lz_pfa(i, n);
+        let e = x4s_lze(i);
+        st_slot_jep(e, e + 32, e + 64);
+        i = i + 1;
+    }
+    x4s_s_lzus = wadd(x4s_s_lzus, wsub(imp_now_us(), t0));
+    return 0;
+}
+
+// L: "XSZ lazy-drops full-shipments fetch-posts keys single-key-reads
+// cache-hits us us-waiting-for-S keys-nm:fm:token" (cumulative).
+fn x4s_lz_line() -> u64 {
+    put('X'); put('S'); put('Z'); put(' ');
+    put_num(x4s_n_lzd); put(' ');
+    put_num(x4s_n_full); put(' ');
+    put_num(x4s_n_lzb); put(' ');
+    put_num(x4s_n_lzk); put(' ');
+    put_num(x4s_n_lz1); put(' ');
+    put_num(x4s_n_vh); put(' ');
+    put_num(x4s_n_lzus); put(' ');
+    put_num(x4s_n_lzw); put(' ');
+    put_num(x4s_n_lzc[1]); put(':');
+    put_num(x4s_n_lzc[2]); put(':');
+    put_num(x4s_n_lzc[3]); put(10);
+    flush();
+    return 0;
 }
 
 // The nonce manager's slots the general segment reads while L's tables
@@ -1333,6 +1704,9 @@ fn x4s_post() -> u64 {
     store64(x4s_slot(s, 24), gn);
     x4s_gcl[b] = q;
     x4s_ncl = wadd(x4s_ncl, 1);
+    if x4s_n_lzd > 0 && x4s_ncl % 64 == 0 {
+        x4s_lz_line();
+    }
     x4s_upush();
     x4s_seq = q;
     x4s_n_ship = wadd(x4s_n_ship, wsub(imp_now_us(), t0));
@@ -1461,8 +1835,9 @@ fn x4s_pub_held() -> u64 {
 // (st_s_undo), checks its root against the one it kept for the parent
 // (exit when they differ), and ships back every record it wrote or wrote
 // back since the last rollback (st_s_ship, kind 4 for the rest when they
-// fill the region). L writes them over its own tables (st_dl_apply), so its
-// tables are S's: xe's cells, which held what L's tables lacked, are
+// fill the region; under TL_XE_S_LZ only the records the undo wrote back,
+// st_s_ship_j, when they fit: then L's tables lag S's, "the lag" above).
+// L writes them over its own tables (st_dl_apply), so its tables are S's: xe's cells, which held what L's tables lacked, are
 // dropped (x3_drop: refilled from the tables at the next use), x4s_rd is off
 // until the next hot post pins the new cache epoch, and L's list drops the
 // undone blocks. The parent not in the list (deeper than X4S_UK, a block
@@ -2025,6 +2400,10 @@ fn x4s_rollback(k: u64, redo: u64, full: u64) -> u64 {
         x4s_halt(bufaddr(x4s_m5));
         return 0;
     }
+    // TL_XE_S_LZ: S ships the undo's records even for a drop, and a drop
+    // with only those leaves L's tables lagging S's (the lag, x4s_lz_rd)
+    let lz = x4s_lz_ok();
+    let jo1 = 0;
     let kind = 3;
     let more = 1;
     let it = 0;
@@ -2037,6 +2416,8 @@ fn x4s_rollback(k: u64, redo: u64, full: u64) -> u64 {
         store64(x4s_slot(s, 8), k);
         store64(x4s_slot(s, 16), redo);
         store64(x4s_slot(s, 24), drop);
+        store64(x4s_slot(s, 32), lz);
+        store64(x4s_slot(s, 40), x4s_lzmin);
         x4s_seq = q;
         x4s_pub(q);
         x4s_wait(q);
@@ -2058,10 +2439,13 @@ fn x4s_rollback(k: u64, redo: u64, full: u64) -> u64 {
             st_dl_drop();
             if kind == 3 && drop == 0 && (tg == 0 || x4s_restore(g, n) == 0) {
                 drop = 1;
-                if tg == 1 {
+                if tg == 1 && (lz == 0 || load64(aw + 40) < x4s_lzmin) {
                     more = 1;            // the rest of what S wrote, for the drop
                 }
             }
+        }
+        if kind == 3 && tg == 1 && more == 0 {
+            jo1 = 1;                     // the undo's records alone
         }
         kind = 4;
         it = it + 1;
@@ -2090,11 +2474,34 @@ fn x4s_rollback(k: u64, redo: u64, full: u64) -> u64 {
     x4s_early = X4sEarly.Off;
     x4s_c_eh = 0;
     x4s_lhot = 0;
+    if x4s_lag == X4sLag.On {
+        // S's undo changed what the value cache holds
+        x4s_v_clear();
+    }
+    let lzd = 0;
     if drop == 1 {
         // L's tables hold S's now: xe's cells dropped, x4s_rd off until
-        // the next hot post pins the new epoch
+        // the next hot post pins the new epoch; with the undo's records
+        // alone (TL_XE_S_LZ) they hold S's but for what hot segments wrote
+        // before: the lag, from a new epoch, before the drop's own reads
+        // (x3_drop_now: the ring pointer)
         x4s_ep0 = 0;
         x4s_fmw = 0;
+        if lz == 1 && jo1 == 1 && it == 1 {
+            lzd = 1;
+            x4s_lje = st_jep_mark();
+            if x4s_lje == 0 {
+                x4s_lje = st_jep_mark();
+            }
+            x4s_lag = X4sLag.On;
+            st_lag_set(1);
+            x4s_v_clear();
+            x4s_n_lzd = wadd(x4s_n_lzd, 1);
+        } else {
+            x4s_lag = X4sLag.Off;        // every tracked record shipped
+            st_lag_set(0);
+            x4s_n_full = wadd(x4s_n_full, 1);
+        }
         x3_drop_now();
         x3_valid = 0;
     } else {
@@ -2109,9 +2516,11 @@ fn x4s_rollback(k: u64, redo: u64, full: u64) -> u64 {
     let us = wsub(imp_now_us(), t0);
     x4s_n_rbus = wadd(x4s_n_rbus, us);
     // XSR k redo drop records us count reason path newest-kind newest-number
-    // (reason: 1 an unclosed hot post, 2 xe's cache elsewhere, 3 another
-    // parent, 4 the redo test, 5 a cache drop; path: x4s_at's code; kind:
-    // the newest undone block's x4s_ukd, 1 own build, 2 a peer's)
+    // number lag (reason: 1 an unclosed hot post, 2 xe's cache elsewhere, 3
+    // another parent, 4 the redo test, 5 a cache drop; path: x4s_at's code;
+    // kind: the newest undone block's x4s_ukd, 1 own build, 2 a peer's; lag
+    // 1: a drop with the undo's records alone, TL_XE_S_LZ), then the XSZ
+    // line once a drop left the lag (x4s_lz_line)
     put('X'); put('S'); put('R'); put(' ');
     put_num(k); put(' ');
     put_num(redo); put(' ');
@@ -2123,10 +2532,14 @@ fn x4s_rollback(k: u64, redo: u64, full: u64) -> u64 {
     put_num(x4s_atc); put(' ');
     put_num(rkd); put(' ');
     put_num(rnum); put(' ');
-    put_num(st_number); put(10);
+    put_num(st_number); put(' ');
+    put_num(lzd); put(10);
     x4s_rsn = 0;
     x4s_atc = 9;
     flush();
+    if x4s_n_lzd > 0 {
+        x4s_lz_line();
+    }
     return 0;
 }
 
@@ -2227,8 +2640,16 @@ fn x4s_s_rbk(kind: u64, s: u64) -> u64 {
         // the records the undo wrote back (each block's journal), when they
         // fit: L puts xe's cells right from them (x4s_restore)
         let g = mem_sl(x4s_gbm(), X4S_GB, 0, 2 * X4S_GH);
+        // TL_XE_S_LZ: the undo's records alone for a drop too, unless what S
+        // tracks is under TL_XE_S_LZ_MIN (then all of it: no lag)
+        let nt = st_s_ntrk();
+        store64(aw + 40, nt);
+        let lzs = load64(x4s_slot(s, 32));
+        if nt < load64(x4s_slot(s, 40)) {
+            lzs = 0;
+        }
         let tg = 0;
-        if load64(x4s_slot(s, 24)) == 0 {
+        if load64(x4s_slot(s, 24)) == 0 || lzs == 1 {
             tg = st_s_ship_j(g, 2 * X4S_GH, jo, top, k);
         }
         store64(aw + 32, tg);
@@ -2283,6 +2704,8 @@ fn x4s_s_rbk(kind: u64, s: u64) -> u64 {
             }
             if kind == 3 || kind == 4 {
                 x4s_s_rbk(kind, s);
+            } else if kind == 5 {
+                x4s_s_lz(s);             // TL_XE_S_LZ: L's fetch
             } else if kind == 1 {
                 let h0 = load64(x4s_slot(s, 16));
                 let h = load64(x4s_slot(s, 24));
@@ -2373,7 +2796,8 @@ fn x4s_s_rbk(kind: u64, s: u64) -> u64 {
                     put_num(pw_why); put(' ');
                     put_num(x4s_s_cmt); put(' ');
                     put_num(x4s_s_all); put(' ');
-                    put_num(x4s_s_gen); put(10);
+                    put_num(x4s_s_gen); put(' ');
+                    put_num(x4s_s_lzus); put(10);
                     flush();
                 }
             }

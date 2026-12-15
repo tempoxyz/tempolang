@@ -1749,9 +1749,11 @@ fn sf_set_rk(q: u64) -> u64 {
 // slot (where bk_state_home_s would position it), the head's value from
 // that overlay's record (sf_lz_head_s) into out32. 1 when answered; 0 when
 // the caller reads it with state_sload (the head is not lazy, the slot has
-// no record, no lazy record holds it, or sf_lz_head_s cannot tell).
+// no record, no lazy record holds it, or sf_lz_head_s cannot tell; and
+// while xe's state process lags L's tables, store/state.tl st_lagv: its
+// reads go through x4s_rd).
 @span(addr20, 20, slot32, 32, out32, 32) fn bk_state_head_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
-    if sf_lazy == 0 || tsf_lazy() == 1 || st_fetch != 0 {
+    if sf_lazy == 0 || tsf_lazy() == 1 || st_fetch != 0 || st_lagv != 0 {
         return 0;
     }
     let a = st_aget(addr20);
@@ -1784,7 +1786,7 @@ fn sf_set_rk(q: u64) -> u64 {
 // the caller reads it with state_sload. (xe/xe_in.tl xin_lread: the
 // leader's balance refresh at finalization, one call a sender.)
 @span(addr20, 20, slot32, 32, out32, 32) fn bk_state_head_sload_h(addr20: u64, slot32: u64, h: u64, out32: u64) -> u64 {
-    if sf_lazy == 0 || tsf_lazy() == 1 || st_fetch != 0 {
+    if sf_lazy == 0 || tsf_lazy() == 1 || st_fetch != 0 || st_lagv != 0 {
         return 0;
     }
     if tsf_top() == 1 {

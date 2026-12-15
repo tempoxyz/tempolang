@@ -289,21 +289,23 @@ var xn_dz: [u8; 96];
 // in place. Hints only: every read is right without them. xn_pf_on() is 1
 // when the backend batches (the caller's pass that queues is worth its
 // work), 0 when it reads in place, as here (the full state in memory:
-// every one a no-op, and x3 skips its passes).
+// every one a no-op, and x3 skips its passes), but for xe's state
+// process's lag (xe_x4.tl TL_XE_S_LZ: the slots L's tables may lag S's
+// for, queued and fetched from S together).
 @total fn xn_pf_on() -> u64 {
-    return 0;
+    return x4s_lz_pf();
 }
 
-@total @span(a20, 20, k32, 32) fn xn_pf(a20: u64, k32: u64) -> u64 {
-    return 0;
+@span(a20, 20, k32, 32) fn xn_pf(a20: u64, k32: u64) -> u64 {
+    return x4s_lz_q(a20, k32);
 }
 
 @total @span(a20, 20) fn xn_pf_acct(a20: u64) -> u64 {
     return 0;
 }
 
-@total fn xn_pf_flush() -> u64 {
-    return 0;
+fn xn_pf_flush() -> u64 {
+    return x4s_lz_flush();
 }
 
 // The open block's journal (store/state.tl's undo journal: an entry per

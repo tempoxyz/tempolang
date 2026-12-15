@@ -209,6 +209,7 @@ machine StTrack {
 var st_trk: StTrack;
 var st_trk_a: u64;
 var st_trk_s: u64;
+var st_trk_ns: u64;   // slot records tracked (bits set in st_trk_s; st_s_ship and st_s_ship_j take theirs off)
 var st_trk_cn: u64;
 var st_jep: u64;      // journal epoch
 var st_nojr: u64;     // 1 while a TL_PARX worker replays the committer's log (exec/par_ahead.tl pax_follow): its writes are never undone, so neither journaled nor marked dirty
@@ -2055,10 +2056,19 @@ fn st_fc_run(lim: u64) -> u64 {
     return 0;
 }
 
+// st_bit_set that says whether the bit was clear (1) or set already (0).
+@span(m, n * 8) fn st_bit_set1(m: u64, n: u64, i: u64) -> u64 {
+    if ((st_bw_get(m, n, i >> 6) >> (i & 63)) & 1) == 1 {
+        return 0;
+    }
+    st_bit_set(m, n, i);
+    return 1;
+}
+
 @span(s, ST_S_SIZE) fn st_dirty_s(s: u64) -> u64 {
     st_root_ok = RootCache.Stale;
     if st_trk == StTrack.On && st_trk_s != 0 {
-        st_bit_set(st_trk_s, st_swl, wsub(s, st_sslab) / ST_S_SIZE);
+        st_trk_ns = wadd(st_trk_ns, st_bit_set1(st_trk_s, st_swl, wsub(s, st_sslab) / ST_S_SIZE));
     }
     if load64(s + ST_S_DIRTY) == 0 && st_nojr == 0 {
         if st_dsn == ST_D_CAP || st_ds == 0 {
@@ -4559,6 +4569,14 @@ fn st_jep_mark() -> u64 {
     return load64(r + ST_S_JEP);
 }
 
+// L (xe/xe_x4.tl TL_XE_S_LZ): 1 while its tables may lag S's beyond xe's
+// cells (node/state_full.tl's lazy head reads give way to state_sload's).
+var st_lagv: u64;
+@total fn st_lag_set(v: u64) -> u64 {
+    st_lagv = v;
+    return 0;
+}
+
 // L (xe/xe_x4.tl x4s_*): 1 while every slot write is journaled and marked,
 // a write of the value the table holds too (the table's value may be
 // stale: the reads come from xe's cells).
@@ -4965,7 +4983,22 @@ var st_sj_shn: u64;
     store64(st_sl(buf, cap, 0, 8), an);
     store64(st_sl(buf, cap, 8, 8), dn);
     st_sj_shn = o;
+    st_trk_ns = st_trk_less(dn);
     return 1;
+}
+
+// The slot records tracked less n shipped (never under 0).
+@total fn st_trk_less(n: u64) -> u64 {
+    if n >= st_trk_ns {
+        return 0;
+    }
+    return st_trk_ns - n;
+}
+
+// S (xe/xe_x4.tl TL_XE_S_LZ): the slot records tracked now, which a full
+// shipment (st_s_ship) would hold.
+@total fn st_s_ntrk() -> u64 {
+    return st_trk_ns;
 }
 
 // Word w of the n-word bitmap m; and set to v.
@@ -5055,6 +5088,7 @@ var st_sj_shn: u64;
         st_bw_put(st_trk_s, st_swl, w, left2);
         w = w + 1;
     }
+    st_trk_ns = st_trk_less(dn);
     store64(st_sl(buf, cap, 0, 8), an);
     store64(st_sl(buf, cap, 8, 8), dn);
     return o;

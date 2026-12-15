@@ -98,7 +98,13 @@
 # (implies SVER=1: every n-th streamed chunk whose kernel ran fails before
 # its hot post, and x3s_undo takes the stream's run back). Also checked:
 # S ran (XSR lines for S_RBT: rollbacks of reason 4; for S_UNDO: the
-# stats line's sv_why count 13 > 0).
+# stats line's sv_why count 13 > 0). S_RST=0 adds TL_XE_S_RST=0 (every
+# rollback drops xe's cache) and S_LZ=1 TL_XE_S_LZ=1 with TL_XE_S_LZ_MIN
+# S_LZ_MIN (default 0: every drop; a drop ships L only the undo's records,
+# and L reads from S each key its tables may lag: xe_x4.tl "the lag");
+# with S_LZ=1 also checked on every validator: drops happened, none with a
+# full shipment (XSR lag field 1 on each, the XSZ line's full shipments 0),
+# and keys were read from S (XSZ keys > 0).
 # S_FULL=<n> adds TL_XE_SRC=1 (xe's intake: the mempool files' hot lines
 # staged by its workers and admitted, as on n4) and TL_XE_FULL_T=<n>
 # (src-tl/xe/xe_in.tl, a test's): every validator's admission refuses as a full pool (XadRej.Full) each hot record
@@ -132,6 +138,8 @@ if [ "${OFF:-0}" = 1 ]; then VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=0 TL_XE_VERIF
 if [ "${S:-0}" = 1 ]; then
   VAL_ENV="$(echo " $VAL_ENV " | sed 's/ TL_XE=3 / TL_XE=4 /; s/^ *//; s/ *$//') TL_XE_S=1 TL_FULL_R3=1"
   [ -z "${S_RBT:-}" ] || VAL_ENV="$VAL_ENV TL_XE_S_RBT=$S_RBT"
+  [ -z "${S_RST:-}" ] || VAL_ENV="$VAL_ENV TL_XE_S_RST=$S_RST"
+  [ -z "${S_LZ:-}" ] || VAL_ENV="$VAL_ENV TL_XE_S_LZ=$S_LZ TL_XE_S_LZ_MIN=${S_LZ_MIN:-0}"
   [ -z "${S_UNDO:-}" ] || { SVER=1; VAL_ENV="$VAL_ENV TL_SV_UNDO_T=$S_UNDO TL_SVER_PTX=16"; }
   export FULL_R3=1
 fi
@@ -448,6 +456,19 @@ if [ "${S:-0}" = 1 ]; then
   done
   echo "xe_multi: TL_XE_S:$kline"
   [ $nk = 4 ] && ok "TL_XE_S's undo ran on every validator as asked (S_RBT ${S_RBT:-off}, S_UNDO ${S_UNDO:-off}):$kline" || bad "TL_XE_S's undo as asked on $nk of 4 validators:$kline"
+  if [ "${S_LZ:-0}" = 1 ]; then
+    # the lag (xe_x4.tl TL_XE_S_LZ): XSR's drop field 4, lag field 13; XSZ
+    # lazy-drops full-shipments fetch-posts keys single-key-reads cache-hits ...
+    nz=0; zline=""
+    for i in $SLOTS; do
+      read -r dr lzd fsr <<< "$(cat "$W/o$i" "$W/e$i" | awk '$1 == "XSR" && $4 == 1 { d++; if ($13 == 1) z++; else f++ } END { print d + 0, z + 0, f + 0 }')"
+      read -r xd xf xb xk x1 xw <<< "$(cat "$W/o$i" "$W/e$i" | awk '$1 == "XSZ" { l = $2 " " $3 " " $4 " " $5 " " $6 " " $7 } END { if (l == "") l = "0 0 0 0 0 0"; print l }')"
+      zline="$zline slot $i: drops $dr (lag $lzd, full $fsr), fetch posts $xb, keys $xk (single $x1), cache hits $xw;"
+      [ "$dr" -gt 0 ] && [ "$lzd" = "$dr" ] && [ "$xf" = 0 ] && [ "$xk" -gt 0 ] && nz=$((nz + 1))
+    done
+    echo "xe_multi: TL_XE_S_LZ:$zline"
+    [ $nz = 4 ] && ok "TL_XE_S_LZ: every drop left the lag, no full shipment, keys read from S on every validator:$zline" || bad "TL_XE_S_LZ on $nz of 4 validators:$zline"
+  fi
 fi
 if [ -n "${S_FULL:-}" ]; then
   # admission's full-pool refusals (reason 10 of the "node: xin" line's
