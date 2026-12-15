@@ -3295,7 +3295,7 @@ fn vt_dsh_run() -> u64 {
         let t0 = imp_now_us();
         // TL_PIPE_VERIFY: the last block's state root left to the glue, on
         // the vt_ds path only (the block stays open below)
-        if ov == 1 && mark == 1 && vt_ds_want == 1 && vt_vr_want == 1 && i + 1 == n && vt_ds == VtDs.None {
+        if ov == 1 && mark == 1 && vt_ds_want == 1 && vt_vr_want == 1 && i + 1 == n && vt_ds == VtDs.None && x4s_on() == 0 {
             imp_v_post = ImpVp.On;
         }
         imp_v_posted = ImpVp.Off;

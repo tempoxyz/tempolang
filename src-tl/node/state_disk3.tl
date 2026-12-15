@@ -2610,6 +2610,10 @@ fn ovl_home_lazy() -> u64 { return ovl_home(); }
 @total fn ovl_seal_pre() -> u64 { return 0; }
 @total fn ovl_seal_drop() -> u64 { return 0; }
 @total @span(old32, 32, new32, 32) fn ovl_rekey(old32: u64, new32: u64) -> u64 { return 0; }
+// xe/xe_x4.tl's state process undo: no seal log, no position (it stays off).
+@total fn ovl_nseal() -> u64 { return 0; }
+@total @span(out32, 32) fn ovl_seal_at(c: u64, out32: u64) -> u64 { return 18446744073709551615; }
+@total @span(out32, 32) fn ovl_pos(out32: u64) -> u64 { return 0; }
 @total @span(d32, 32, old32, 32, new32, 32) fn ovl_fixval(d32: u64, old32: u64, new32: u64) -> u64 { return 0; }
 // 1 when its commit does not keep the tables' position (node/voter.tl vt_fin_kept).
 @total fn ovl_keeps() -> u64 { return 0; }

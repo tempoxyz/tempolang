@@ -2247,6 +2247,12 @@ fn x3_gx_cov(nc: u64) -> u64 {
 // slots and seen entries it can reach before its kernel runs
 // (x3_ring_need). 1, else 0 (the node's pointer did not read).
 fn x3_drop() -> u64 {
+    x4s_predrop();                   // TL_XE_S: L's tables made S's first (xe_x4.tl)
+    return x3_drop_now();
+}
+
+// x3_drop without TL_XE_S's step (xe_x4.tl x4s_rollback's own drop).
+fn x3_drop_now() -> u64 {
     let t0 = imp_now_us();
     x3_seen_clear();                 // (by the old epoch's list of held slots)
     x3_ep = wadd(x3_ep, 1);
@@ -3282,6 +3288,7 @@ fn x3_keep0(n: u64, t0: u64) -> u64 {
         return 0;
     }
     x3_init();
+    x4s_at(1);                       // TL_XE_S: the state process at the parent (xe_x4.tl), before the cache is used
     let ok = 0;
     if x3_valid == 1 && mem_eq(bufaddr(x3_tag), parent, 32) == 1 {
         ok = 1;

@@ -697,8 +697,11 @@ fn x4k_keys(h: u64) -> u64 {
 // Prototype limits (bench only): L's reads of the seen entries hot
 // segments wrote see its tables (they decide only a replay or a full
 // ring), as do the RPC's state reads; a cache drop after the first hot
-// post halts (xe's cells are the hot keys' only copy on L); S keeps no
-// overlays (no undo, no fork switch, no history).
+// post needs L's tables made S's first (x4s_rollback's shipment; else it
+// halts: xe's cells are the hot keys' only copy on L). S undoes its last
+// X4S_UK blocks for a fork, a view change to another parent or a failed
+// build or verify ("S's undo" below); it keeps no history beyond them. A
+// peer's block is rooted by S too (x4s_vroot).
 const X4S_C = 3072;                // S's control words in x4k_m: 0 L's posts (sequence), 64 S's done, 128 S's pid word
 const X4S_Q = 3328;                // post q's slot at X4S_Q + 64 (q % 4): 0 kind (1 hot, 2 close), 8 block number, 16 h0, 24 h, 32 cells, 40 ring pointer, 48 fee flags (bit t: x3_fu[t])
 const X4S_RT = 3712;               // close q's root (32 bytes) at X4S_RT + 32 (q % 8): a close's root outlives the next close's (TL_XE_SP)
@@ -940,8 +943,10 @@ fn x4s_hot(h0: u64, h: u64) -> u64 {
     store64(x4s_slot(s, 32), n);
     store64(x4s_slot(s, 40), x3_ptr1);
     store64(x4s_slot(s, 48), fu);
+    store64(x4s_slot(s, 56), x3_vm);   // 1: a peer's block (its records in xe_x3.tl's shared x3_vrecm)
     x4s_seq = q;
     x4s_lhot = q;
+    x4s_uo = X4sUo.Open;
     x4s_pub(q);
     return 0;
 }
@@ -1227,6 +1232,26 @@ fn x4s_nm_keep(a20: u64) -> u64 {
         }
         return 1;
     }
+    // the seen entry of the hash the handler mapped last (its own replay
+    // check, an eviction's): a hash with a cell in xe's seen table (every
+    // hash a hot segment inserted has one while it is live) answers its
+    // expiry from there, unless L wrote the entry since the last hot post;
+    // without a cell the table answers (a hash no hot segment made live:
+    // L's table holds it, or an expired value that reads the same)
+    if xe_eq32(k32, bufaddr(hd_slk)) == 1 {
+        let mm0 = xe_mm();
+        let c0 = xe_seen_find(mm0, bufaddr(hd_slh));
+        if c0 != 0 && c0 <= XE_SCAP {
+            if st_wbit(k32) == 1 && st_slot_jep(a20, k32, out32) > x4s_ehot {
+                x4s_n_rdt = wadd(x4s_n_rdt, 1);
+                return 1;
+            }
+            hd_u64_32(out32, xe_seen_exp(mm0, c0 - 1));
+            x4s_n_rd = wadd(x4s_n_rd, 1);
+            x4s_n_sn = wadd(x4s_n_sn, 1);
+            return 1;
+        }
+    }
     // a ring slot of the window or the seen entry of the hash it holds
     let v = x4s_win_find(k32);
     if v == 0 {
@@ -1290,6 +1315,7 @@ fn x4s_post() -> u64 {
     store64(x4s_slot(s, 24), gn);
     x4s_gcl[b] = q;
     x4s_ncl = wadd(x4s_ncl, 1);
+    x4s_upush();
     x4s_seq = q;
     x4s_n_ship = wadd(x4s_n_ship, wsub(imp_now_us(), t0));
     if x4s_sp == X4sSp.On && imp_b_ppro == ImpPpro.On {
@@ -1334,12 +1360,797 @@ fn x4s_pub_held() -> u64 {
     return xsp_bh(n, out32);
 }
 
+// L: a peer's block (an import that is not a build) rooted by S: its close
+// posted (L's other writes shipped), its root taken into out32: 1; 0 while
+// S does not run.
+@span(out32, 32) fn x4s_vroot(out32: u64) -> u64 {
+    if x4s_st != X4sOn.On {
+        return 0;
+    }
+    let t = x4s_post();
+    // its digest is known now (the import's): no seal needed to name it
+    let e = (x4s_ut + X4S_UK - 1) & (X4S_UK - 1);
+    if x4s_uh > 0 {
+        mem_copy(x4s_udg(e), bufaddr(imp_hash), 32);
+        x4s_uc[e] = 0;
+    }
+    x4s_take(t, out32);
+    return 1;
+}
+
 // L: ticket t's root into out.
 @span(out, 32) fn x4s_take(t: u64, out: u64) -> u64 {
     let t0 = imp_now_us();
     x4s_wait(t);
     mem_copy(out, mem_sl(x4k_m(), X4K_SHB, X4S_RT + 32 * (t & 7), 32), 32);
     x4s_n_wus = wadd(x4s_n_wus, wsub(imp_now_us(), t0));
+    return 0;
+}
+
+
+// ---- S's undo (TL_XE_S): forks, view changes, failed builds ------------------------
+//
+// S keeps the journal of each block it closes (store/state.tl st_s_keep:
+// every record as it was before the block) for its last X4S_UK blocks, with
+// the root it gave for each. L keeps the same list (x4s_u*): per close, the
+// block's number and, once the block is sealed, the digest it was sealed
+// under (node/state_full.tl's seal log: the seal that follows the close,
+// ovl_seal_at), and the digest under the oldest (x4s_ub). Before L uses
+// xe's cache or opens a block (x4s_at: x3_hot, xe_vfy_begin, the import's
+// begin), it compares the block its tables are at (ovl_pos, the parent)
+// with S's newest: when they differ (a proposal or a peer's block on
+// another parent, a view change to another parent, a build or a verify that
+// failed after S applied it), or a hot post was left without its close (a
+// build that failed after its kernel ran), L posts a rollback (kind 3):
+// S undoes its open block and the kept blocks above the parent
+// (st_s_undo), checks its root against the one it kept for the parent
+// (exit when they differ), and ships back every record it wrote or wrote
+// back since the last rollback (st_s_ship, kind 4 for the rest when they
+// fill the region). L writes them over its own tables (st_dl_apply), so its
+// tables are S's: xe's cells, which held what L's tables lacked, are
+// dropped (x3_drop: refilled from the tables at the next use), x4s_rd is off
+// until the next hot post pins the new cache epoch, and L's list drops the
+// undone blocks. The parent not in the list (deeper than X4S_UK, a block
+// never posted) halts with a line. TL_XE_S_RBT=<n> (a test): every n-th
+// close the next block's x4s_at undoes the newest block and S redoes it
+// (st_s_save: its records at their values, written over the tables again
+// after the undo; both roots checked), then the same shipment and drop.
+const X4S_UK = 16;                 // store/state.tl ST_SJ_K
+const X4S_NONE = 18446744073709551615;
+const X4S_SL = 64;                 // node/state_full.tl SF_SL
+var x4s_ud: [u8; 512];             // L: entry e's digest at 32 e (x4s_uc[e] 0: known)
+var x4s_un: [u64; 16];             // its block number
+var x4s_uc: [u64; 16];             // 1 + the seal count at its close (state_full ovl_nseal) until its digest is known
+@capacity(X4S_UK, drop) var x4s_uh: u64;   // entries (S keeps as many journals)
+var x4s_ut: u64;                   // the next entry's index
+var x4s_ub: [u8; 32];              // the digest under the oldest entry (S's tables before it)
+machine X4sUbk {
+    Unknown, Known;
+    * -> Unknown;
+    * -> Known;
+}
+var x4s_ubk: X4sUbk;               // Known when x4s_ub is
+machine X4sUo {
+    Closed, Open;
+    * -> Closed;
+    * -> Open;
+}
+var x4s_uo: X4sUo;                 // Open: a hot post since the last close (S's block open)
+var x4s_pd: [u8; 32];              // x4s_at: the position's digest
+var x4s_n_rb: u64;                 // L: rollbacks, blocks undone, records shipped back, us
+var x4s_n_rbk: u64;
+var x4s_n_rbr: u64;
+var x4s_n_rbus: u64;
+var x4s_n_sn: u64;                 // L: seen entries answered from xe's seen table (x4s_rd_nm)
+var x4s_rbt: u64;                  // TL_XE_S_RBT
+machine X4sRbtr {
+    Unread, Read;
+    Unread -> Read;
+}
+var x4s_rbtr: X4sRbtr;
+var x4s_rbl: u64;                  // the close count at the last redo test
+var x4s_kr: [u8; 16] = "TL_XE_S_RBT=";
+var x4s_krs: [u8; 16] = "TL_XE_S_RST=";
+var x4s_rstr: X4sRbtr;
+var x4s_rstv: u64;
+var x4s_m4: [u8; 80] = "xe: TL_XE_S: the block's parent is not among the state process's: halt     ";
+var x4s_m5: [u8; 80] = "xe: TL_XE_S: the state process could not undo (root or depth): halt        ";
+// S: each kept journal's root and block number (store/state.tl's index),
+// the root under the oldest (x4s_s_r0k 1: known), the redo's records
+var x4s_s_rt: [u8; 512];
+var x4s_s_num: [u64; 16];
+var x4s_s_r0: [u8; 32];
+machine X4sR0k {
+    Unknown, Known;
+    * -> Known;
+}
+var x4s_s_r0k: X4sR0k;
+var x4s_s_rb: [u8; 32];
+var x4s_s_rr: [u8; 32];
+
+// L: entry e's digest.
+@span(return, 32) fn x4s_udg(e: u64) -> u64 {
+    return mem_sl(bufaddr(x4s_ud), 512, 32 * (e & (X4S_UK - 1)), 32);
+}
+
+// L: the digests of the entries whose seal happened: an entry's block is
+// the first block of its number sealed after its close (the seal log,
+// node/state_full.tl ovl_seal_at); a block whose seal is not in the log any
+// more stays unknown (it matches no position).
+fn x4s_uresolve() -> u64 {
+    let ns = ovl_nseal();
+    let i = 0;
+    while i < x4s_uh && i < X4S_UK fuel X4S_UK {
+        let e = (x4s_ut + X4S_UK - 1 - i) & (X4S_UK - 1);
+        let uc = x4s_uc[e];
+        if uc != 0 {
+            let c = uc - 1;
+            if wadd(c, X4S_SL) < ns {
+                c = wsub(ns, X4S_SL);
+            }
+            let n = 0;
+            while c < ns && n < X4S_SL fuel X4S_SL {
+                if ovl_seal_at(c, x4s_udg(e)) == x4s_un[e] {
+                    x4s_uc[e] = 0;
+                    break;
+                }
+                c = c + 1;
+                n = n + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// L, at a close: the block's entry (S keeps its journal), the oldest
+// dropped when X4S_UK are kept.
+fn x4s_upush() -> u64 {
+    let e = x4s_ut & (X4S_UK - 1);
+    if x4s_uh == 0 && x4s_ubk == X4sUbk.Unknown {
+        if ovl_pos(bufaddr(x4s_ub)) == 1 {
+            x4s_ubk = X4sUbk.Known;
+        }
+    }
+    if x4s_uh >= X4S_UK {
+        x4s_uresolve();
+        x4s_ubk = X4sUbk.Unknown;
+        if x4s_uc[e] == 0 {
+            mem_copy(bufaddr(x4s_ub), x4s_udg(e), 32);
+            x4s_ubk = X4sUbk.Known;
+        }
+    }
+    x4s_un[e] = st_number;
+    x4s_uc[e] = wadd(ovl_nseal(), 1);
+    x4s_ut = (e + 1) & (X4S_UK - 1);
+    if x4s_uh < X4S_UK {
+        x4s_uh = x4s_uh + 1;
+    }
+    x4s_uo = X4sUo.Closed;
+    return 0;
+}
+
+// L: "XSD" lines before a halt: the position's digest (its first word),
+// then each entry, newest first: its block number, 1 + its close's seal
+// count (0: digest known) and its digest's first word; the seal count.
+@span(d, 32) fn x4s_dump(d: u64) -> u64 {
+    put('X'); put('S'); put('D'); put(' ');
+    put_num(bswap(load64(d))); put(' ');
+    put_num(ovl_nseal()); put(' ');
+    put_num(st_number); put(10);
+    let i = 0;
+    while i < x4s_uh && i < X4S_UK fuel X4S_UK {
+        let e = (x4s_ut + X4S_UK - 1 - i) & (X4S_UK - 1);
+        put('X'); put('S'); put('D'); put(' ');
+        put_num(x4s_un[e]); put(' ');
+        put_num(x4s_uc[e]); put(' ');
+        put_num(bswap(load64(x4s_udg(e)))); put(10);
+        i = i + 1;
+    }
+    let c = wsub(ovl_nseal(), 8);
+    if c > ovl_nseal() {
+        c = 0;
+    }
+    let n = 0;
+    while c < ovl_nseal() && n < 8 fuel 8 {
+        let num = ovl_seal_at(c, bufaddr(x4s_s_rb));
+        put('X'); put('S'); put('L'); put(' ');
+        put_num(c); put(' ');
+        put_num(num); put(' ');
+        put_num(bswap(load64(bufaddr(x4s_s_rb)))); put(10);
+        c = c + 1;
+        n = n + 1;
+    }
+    flush();
+    return 0;
+}
+
+// L (TL_XE_SP xsp_fix): a block sealed under old32 filed under new32.
+@span(old32, 32, new32, 32) fn x4s_rekey(old32: u64, new32: u64) -> u64 {
+    let i = 0;
+    while i < X4S_UK fuel X4S_UK {
+        if x4s_uc[i] == 0 && mem_eq(x4s_udg(i), old32, 32) == 1 {
+            mem_copy(x4s_udg(i), new32, 32);
+        }
+        i = i + 1;
+    }
+    if x4s_ubk == X4sUbk.Known && mem_eq(bufaddr(x4s_ub), old32, 32) == 1 {
+        mem_copy(bufaddr(x4s_ub), new32, 32);
+    }
+    return 0;
+}
+
+// L: a halt with line m (80 bytes).
+@span(m, 80) fn x4s_halt(m: u64) -> ! {
+    xpp_th_say(m, 80);
+    put(10);
+    flush();
+    rt_fatal(98);
+}
+
+// L, before xe's cache is used for a block (fresh 1: x3_hot, xe_vfy_begin)
+// or a block opens on L's tables (fresh 0: the import's begin): S's tables
+// brought to the block L's tables are at, when they are not.
+fn x4s_at(fresh: u64) -> u64 {
+    if x4s_st != X4sOn.On || x4s_n_post == 0 || st_in_block == StBlock.Open {
+        return 0;                    // (a block open on L, a stack's: S's newest is it)
+    }
+    let dang = 0;
+    if x4s_uo == X4sUo.Open && (fresh == 1 || x4s_early == X4sEarly.Off) {
+        dang = 1;                    // a hot post of an earlier attempt, never closed
+    }
+    let d = bufaddr(x4s_pd);
+    if x4s_uh == 0 && x4s_ubk == X4sUbk.Unknown {
+        if dang == 1 {
+            x4s_rollback(0, 0, 1);
+        }
+        return 0;
+    }
+    if ovl_pos(d) == 0 {
+        return 0;
+    }
+    x4s_uresolve();
+    let k = X4S_NONE;
+    let i = 0;
+    while i < x4s_uh && i < X4S_UK fuel X4S_UK {
+        let e = (x4s_ut + X4S_UK - 1 - i) & (X4S_UK - 1);
+        if x4s_uc[e] == 0 && mem_eq(x4s_udg(e), d, 32) == 1 {
+            k = i;
+            break;
+        }
+        i = i + 1;
+    }
+    if k == X4S_NONE && x4s_ubk == X4sUbk.Known && mem_eq(bufaddr(x4s_ub), d, 32) == 1 {
+        k = x4s_uh;
+    }
+    if k == X4S_NONE {
+        x4s_dump(d);
+        x4s_halt(bufaddr(x4s_m4));
+        return 0;
+    }
+    if k == 0 && dang == 0 {
+        if fresh == 1 && x4s_ep0 != 0 && (x3_valid == 0 || mem_eq(bufaddr(x3_tag), d, 32) == 0) {
+            // xe's cache would drop (it reflects no block here): L's tables
+            // made S's first, the drop then
+            x4s_rollback(0, 0, 1);
+            return 0;
+        }
+        if x4s_rbtr == X4sRbtr.Unread {
+            x4s_rbt = imp_env(bufaddr(x4s_kr), 12, 0);
+            x4s_rbtr = X4sRbtr.Read;
+        }
+        if fresh == 1 && x4s_hq == 0 && x4s_uo == X4sUo.Closed && x4s_rbt != 0 && x4s_uh > 0 && x4s_ncl != x4s_rbl && x4s_ncl % x4s_rbt == 0 {
+            x4s_rbl = x4s_ncl;
+            x4s_rollback(1, 1, 0);
+        }
+        return 0;
+    }
+    x4s_rollback(k, 0, 0);
+    return 0;
+}
+
+
+// L, after a rollback whose shipment holds just the records the undo wrote
+// back (n bytes at g, st_dl_ship's format, already written over L's tables):
+// xe's cells put right from them, so the cache stays (no drop). A balance
+// cell of a record in it is no longer held (refilled from L's table, which
+// holds the record now), and so are the facts of an account whose record,
+// receive policy or user_tokens entry is in it; the fee manager's balance
+// and collected fees, which only xe holds, get the record's value; the ring
+// pointer goes back to the record's, and each ring slot from there to xe's
+// pointer gets its hash back (its record, found through its key,
+// keccak256(u(pos) . u(2))), with its expiry (its hash's seen record, else
+// 0) and its seen cell, the hash the slot held dropping its own. 1 when
+// done, 0 when the shipment cannot say (a slot's record not in it, a value
+// past 128 bits, too many records for the map): the caller drops the cache.
+const X4S_RM = 1048576;            // the map's cells: 1 + a shipped slot's index
+var x4s_rmap: [u64; 1048576];
+var x4s_rpre: [u8; 16384];         // XE_KB preimages (64 bytes)
+var x4s_rkey: [u8; 8192];          // XE_KB keys
+var x4s_rv: [u8; 32];
+var x4s_n_rst: u64;                // rollbacks put right without a drop
+
+@span(k32, 32) fn x4s_rm_put(k32: u64, v: u64) -> u64 {
+    let i = load64(k32) & (X4S_RM - 1);
+    let n = 0;
+    while n < X4S_RM fuel X4S_RM {
+        if x4s_rmap[i] == 0 {
+            x4s_rmap[i] = v;
+            return 1;
+        }
+        i = (i + 1) & (X4S_RM - 1);
+        n = n + 1;
+    }
+    return 0;
+}
+
+// The shipped slot (of n bytes at g, its slots from so) whose key is k32:
+// its value's address, 0 when none.
+@span(g, n, k32, 32) fn x4s_rm_get(g: u64, n: u64, so: u64, k32: u64) -> u64 {
+    let i = load64(k32) & (X4S_RM - 1);
+    let c = 0;
+    while c < X4S_RM fuel X4S_RM {
+        let v = x4s_rmap[i];
+        if v == 0 {
+            return 0;
+        }
+        let o = wadd(so, wmul(v - 1, ST_DLS));
+        if wadd(o, ST_DLS) <= n {
+            let p = mem_sl(g, n, o, ST_DLS);
+            if xe_eq32(p + 24, k32) == 1 {
+                return p + 56;
+            }
+        }
+        i = (i + 1) & (X4S_RM - 1);
+        c = c + 1;
+    }
+    return 0;
+}
+
+// The u128 in the 32 bytes at v32 into x4s_rv's words 0 (lo) and 1 (hi): 1,
+// 0 when it does not fit.
+@span(v32, 32) fn x4s_get128(v32: u64) -> u64 {
+    if load64(v32) != 0 || load64(v32 + 8) != 0 {
+        return 0;
+    }
+    store64(bufaddr(x4s_rv), bswap(load64(v32 + 24)));
+    store64(bufaddr(x4s_rv) + 8, bswap(load64(v32 + 16)));
+    return 1;
+}
+
+@span(g, n) fn x4s_restore(g: u64, n: u64) -> u64 {
+    if n < 16 {
+        return 0;
+    }
+    let an = load64(g);
+    let dn = load64(g + 8);
+    if an > ST_D_CAP || dn > X4S_RM / 2 || wadd(wadd(16, wmul(an, ST_DLA)), wmul(dn, ST_DLS)) > n {
+        return 0;
+    }
+    let so = wadd(16, wmul(an, ST_DLA));
+    // the accounts: their facts refilled
+    let j = 0;
+    while j < an fuel ST_D_CAP {
+        let pa = mem_sl(g, n, wadd(16, wmul(j, ST_DLA)), ST_DLA);
+        let ia = x3_find(pa);
+        if ia < XI_MAX {
+            store64(x3_ar(ia) + X3_AFE, 0);
+        }
+        j = j + 1;
+    }
+    let q = 0;
+    while q < X4S_RM fuel X4S_RM {
+        x4s_rmap[q] = 0;
+        q = q + 1;
+    }
+    let nm = xe_fixa_nm();
+    let fma = xi_fixa(XFA_FM) + 12;
+    let reg = xi_fixa(XFA_REG) + 12;
+    let kp = mem_sl(x3_sbm(), X3_SB, X3_SKP, 32);
+    let mi = xe_misc();
+    let np = X4S_NONE;
+    let d = 0;
+    while d < dn fuel X4S_RM {
+        let p = mem_sl(g, n, wadd(so, wmul(d, ST_DLS)), ST_DLS);
+        let k32 = p + 24;
+        let v32 = p + 56;
+        if hd_eqs(p, nm, 20) == 1 {
+            if xe_eq32(k32, kp) == 1 {
+                if x4s_get128(v32) == 0 || load64(bufaddr(x4s_rv) + 8) != 0 {
+                    return 0;
+                }
+                np = load64(bufaddr(x4s_rv));
+            } else if x4s_rm_put(k32, d + 1) == 0 {
+                return 0;
+            }
+        } else if hd_eqs(p, fma, 20) == 1 {
+            let t2 = 0;
+            while t2 < XE_NTOK fuel XE_NTOK {
+                let tr2 = xi_trec(t2);
+                if load64(tr2 + XT_USED) == 1 && xe_eq32(tr2 + XT_COLL, k32) == 1 {
+                    if x4s_get128(v32) == 0 {
+                        return 0;
+                    }
+                    let cl = mem_sl(mi, 512, XM_COLL + 16 * t2, 16);
+                    store64(cl, load64(bufaddr(x4s_rv)));
+                    store64(cl + 8, load64(bufaddr(x4s_rv) + 8));
+                }
+                t2 = t2 + 1;
+            }
+            let iu = x3_rm_find(k32);
+            if iu < XI_MAX && xe_eq32(xi_rec(iu) + XA_UKEY, k32) == 1 {
+                store64(x3_ar(iu) + X3_AUE, 0);
+            }
+        } else if hd_eqs(p, reg, 20) == 1 {
+            let ip = x3_rm_find(k32);
+            if ip < XI_MAX && xe_eq32(xi_rec(ip) + XA_PKEY, k32) == 1 {
+                store64(x3_ar(ip) + X3_AFE, 0);
+            }
+        } else {
+            let t = 0;
+            while t < XE_NTOK fuel XE_NTOK {
+                let tr = xi_trec(t);
+                if load64(tr + XT_USED) == 1 && hd_eqs(p, tr + 12, 20) == 1 {
+                    let i = xi_fm;
+                    if i >= XI_MAX || xe_eq32(xi_rec(i) + XA_BKEY, k32) == 0 {
+                        i = x3_rm_find(k32);
+                    }
+                    if i < XI_MAX && xe_eq32(xi_rec(i) + XA_BKEY, k32) == 1 {
+                        if i == xi_fm {
+                            if i >= XE_MAXA || x4s_get128(v32) == 0 {
+                                return 0;
+                            }
+                            let c = xe_cell(t, i);
+                            store64(c, load64(bufaddr(x4s_rv)));
+                            store64(c + 8, load64(bufaddr(x4s_rv) + 8));
+                        } else {
+                            store64(x3_ar(i) + X3_ABE + 8 * t, 0);
+                        }
+                    }
+                }
+                t = t + 1;
+            }
+        }
+        d = d + 1;
+    }
+    // the ring: positions np .. xe's pointer back to their hashes
+    let pt = load64(mi + XM_PTR);
+    if np == X4S_NONE || np == pt {
+        return 1;
+    }
+    if np >= XE_RN || pt >= XE_RN {
+        return 0;
+    }
+    let cnt = wsub(wadd(pt, XE_RN), np);
+    if pt >= np {
+        cnt = pt - np;
+    }
+    if cnt > X4S_RM / 2 {
+        return 0;
+    }
+    let mm = xe_mm();
+    let pre = bufaddr(x4s_rpre);
+    let ky = bufaddr(x4s_rkey);
+    let nch = (cnt + XE_KB - 1) / XE_KB;
+    let ch = 0;
+    while ch < nch fuel 4096 {
+        let done = ch * XE_KB;
+        let m = wsub(cnt, done);
+        if m > XE_KB {
+            m = XE_KB;
+        }
+        // the slots' keys
+        let b = 0;
+        while b < m && b < XE_KB fuel XE_KB {
+            let pp = wadd(np, wadd(done, b)) % XE_RN;
+            let qq = mem_sl(pre, 16384, 64 * b, 64);
+            hd_u64_32(qq, pp);
+            hd_u64_32(qq + 32, HD_RING);
+            xe_kput(b, qq, 64, mem_sl(ky, 8192, 32 * b, 32));
+            b = b + 1;
+        }
+        xe_kmany(m);
+        // each slot's hash back, then the seen keys of those hashes
+        b = 0;
+        while b < m && b < XE_KB fuel XE_KB {
+            let pp2 = wadd(np, wadd(done, b)) % XE_RN;
+            let hv = x4s_rm_get(g, n, so, mem_sl(ky, 8192, 32 * b, 32));
+            if hv == 0 {
+                return 0;
+            }
+            let rs = xe_ring(pp2);
+            let hc = xe_seen_find(mm, rs);
+            if hc != 0 && hc <= XE_SCAP {
+                xe_seen_del(mm, hc - 1);
+            }
+            hd_copy(rs, mem_sl(g, n, wsub(hv, g), 32), 32);
+            let qq2 = mem_sl(pre, 16384, 64 * b, 64);
+            hd_copy(qq2, rs, 32);
+            hd_u64_32(qq2 + 32, HD_SEEN);
+            xe_kput(b, qq2, 64, mem_sl(ky, 8192, 32 * b, 32));
+            b = b + 1;
+        }
+        xe_kmany(m);
+        b = 0;
+        while b < m && b < XE_KB fuel XE_KB {
+            let pp3 = wadd(np, wadd(done, b)) % XE_RN;
+            let rs2 = xe_ring(pp3);
+            let ex = 0;
+            let sv = x4s_rm_get(g, n, so, mem_sl(ky, 8192, 32 * b, 32));
+            if sv != 0 && std_bytes_is_zero32(rs2) == 0 {
+                if x4s_get128(mem_sl(g, n, wsub(sv, g), 32)) == 0 || load64(bufaddr(x4s_rv) + 8) != 0 {
+                    return 0;
+                }
+                ex = load64(bufaddr(x4s_rv));
+            }
+            if ex != 0 {
+                xe_seen_put(mm, rs2, pp3, ex);
+            }
+            store64(mem_sl(mm, XE_BYTES, XE_EXP + 8 * pp3, 8), ex);
+            b = b + 1;
+        }
+        ch = ch + 1;
+    }
+    store64(mi + XM_PTR, np);
+    return 1;
+}
+
+// L, before xe's cache drops (xe_x3.tl x3_drop) once a hot post went to S:
+// xe's cells hold what L's tables lack, so L's tables take S's first (S
+// brought to L's block when it is elsewhere, x4s_at, then every record it
+// wrote since shipped over: a rollback with the drop). Not from a rollback
+// (its own drop: xe_x3.tl x3_drop_now), nor with a block open on L.
+var x4s_n_pd: u64;                 // drops x4s_predrop made L's tables S's for
+fn x4s_predrop() -> u64 {
+    if x4s_st != X4sOn.On || x4s_ep0 == 0 || st_in_block == StBlock.Open {
+        return 0;
+    }
+    x4s_at(1);
+    if x4s_ep0 != 0 {
+        x4s_rollback(0, 0, 1);
+    }
+    x4s_n_pd = wadd(x4s_n_pd, 1);
+    return 0;
+}
+
+// L: S's open block and its newest k kept blocks undone (redo 1: the newest
+// redone after, k 1), its records taken over L's tables, xe's cells
+// dropped.
+fn x4s_rollback(k: u64, redo: u64, full: u64) -> u64 {
+    let t0 = imp_now_us();
+    // a kernel run never posted (its cells changed, S has none of it): only
+    // the drop puts the cache right
+    let drop = full;
+    if x3_dn != 0 && x4s_uo == X4sUo.Closed {
+        drop = 1;
+    }
+    if x4s_rstr == X4sRbtr.Unread {
+        x4s_rstv = imp_env(bufaddr(x4s_krs), 12, 1);
+        x4s_rstr = X4sRbtr.Read;
+    }
+    if x4s_rstv == 0 {
+        drop = 1;                    // TL_XE_S_RST=0: always the drop
+    }
+    let wasv = x3_valid;
+    x4s_pub_held();
+    x4s_wait(x4s_seq);
+    let aw = mem_sl(x4k_m(), X4K_SHB, X4S_C + 192, 64);
+    if load64(aw + 24) != 1 || k > x4s_uh {
+        x4s_halt(bufaddr(x4s_m5));
+        return 0;
+    }
+    let kind = 3;
+    let more = 1;
+    let it = 0;
+    let nr = 0;
+    while more == 1 && it < 4096 fuel 4096 {
+        let q = wadd(x4s_seq, 1);
+        x4s_free(q);
+        let s = q & 3;
+        store64(x4s_slot(s, 0), kind);
+        store64(x4s_slot(s, 8), k);
+        store64(x4s_slot(s, 16), redo);
+        store64(x4s_slot(s, 24), drop);
+        x4s_seq = q;
+        x4s_pub(q);
+        x4s_wait(q);
+        if load64(aw + 16) != 1 {
+            x4s_halt(bufaddr(x4s_m5));
+            return 0;
+        }
+        let n = load64(aw);
+        more = load64(aw + 8);
+        let tg = load64(aw + 32);
+        if n > 2 * X4S_GH {
+            rt_fatal(98);
+            return 0;
+        }
+        if n >= 16 {
+            let g = mem_sl(x4s_gbm(), X4S_GB, 0, n);
+            nr = wadd(nr, wadd(load64(g), load64(g + 8)));
+            st_dl_apply(g, n);
+            st_dl_drop();
+            if kind == 3 && drop == 0 && (tg == 0 || x4s_restore(g, n) == 0) {
+                drop = 1;
+                if tg == 1 {
+                    more = 1;            // the rest of what S wrote, for the drop
+                }
+            }
+        }
+        kind = 4;
+        it = it + 1;
+    }
+    x4s_n_rbr = wadd(x4s_n_rbr, nr);
+    if redo == 0 {
+        // L forgets the undone blocks' overlays too (node/state_full.tl
+        // ovl_drop): S cannot take them again, so a later position at one
+        // executes it again (node/voter.tl vt_at), which S applies
+        let j = 0;
+        while j < k && j < X4S_UK fuel X4S_UK {
+            let e = (x4s_ut + X4S_UK - 1 - j) & (X4S_UK - 1);
+            if x4s_uc[e] == 0 {
+                ovl_drop(x4s_udg(e));
+            }
+            j = j + 1;
+        }
+        x4s_ut = (x4s_ut + X4S_UK - (k & (X4S_UK - 1))) & (X4S_UK - 1);
+        if k <= x4s_uh {
+            x4s_uh = x4s_uh - k;
+        }
+        x4s_n_rbk = wadd(x4s_n_rbk, k);
+    }
+    x4s_uo = X4sUo.Closed;
+    x4s_early = X4sEarly.Off;
+    x4s_c_eh = 0;
+    x4s_lhot = 0;
+    if drop == 1 {
+        // L's tables hold S's now: xe's cells dropped, x4s_rd off until
+        // the next hot post pins the new epoch
+        x4s_ep0 = 0;
+        x4s_fmw = 0;
+        x3_drop_now();
+        x3_valid = 0;
+    } else {
+        // xe's cells put right (x4s_restore): the cache reflects the block
+        // L's tables are at
+        x4s_n_rst = wadd(x4s_n_rst, 1);
+        if wasv == 1 {
+            mem_copy(bufaddr(x3_tag), bufaddr(x4s_pd), 32);
+        }
+    }
+    x4s_n_rb = wadd(x4s_n_rb, 1);
+    let us = wsub(imp_now_us(), t0);
+    x4s_n_rbus = wadd(x4s_n_rbus, us);
+    put('X'); put('S'); put('R'); put(' ');
+    put_num(k); put(' ');
+    put_num(redo); put(' ');
+    put_num(drop); put(' ');
+    put_num(nr); put(' ');
+    put_num(us); put(' ');
+    put_num(x4s_n_rb); put(10);
+    flush();
+    return 0;
+}
+
+// S: the root of its tables now into out (a block of its own around it:
+// r3's post and take, as a close's).
+@span(out, 32) fn x4s_s_root(num: u64, out: u64) -> u64 {
+    st_begin_any(num);
+    let tk = state_root_post();
+    if tk == 0 {
+        state_root(out);
+    } else {
+        state_root_take(tk, out);
+    }
+    st_commit_one();
+    return 0;
+}
+
+// S: its kept root at index i.
+@span(return, 32) fn x4s_s_rti(i: u64) -> u64 {
+    return mem_sl(bufaddr(x4s_s_rt), 512, 32 * (i & (X4S_UK - 1)), 32);
+}
+
+// S: the redo's records, in the region's second half (shipped over after).
+@span(return, X4S_GH) fn x4s_s_sv() -> u64 {
+    return x4s_gbuf(1);
+}
+
+// S: the newest block redone from its sv saved bytes (x4s_s_sv) after
+// its undo, as block rnum, its root checked against the one kept (x4s_s_rr)
+// and kept again: 1 when the roots match.
+fn x4s_s_redo(rnum: u64, sv: u64) -> u64 {
+    if sv > X4S_GH {
+        return 0;
+    }
+    st_begin_any(rnum);
+    st_dl_apply(mem_sl(x4s_s_sv(), X4S_GH, 0, sv), sv);
+    let jn = st_dl_jn();
+    let tk = state_root_post();
+    if tk == 0 {
+        state_root(bufaddr(x4s_s_rb));
+    } else {
+        state_root_take(tk, bufaddr(x4s_s_rb));
+    }
+    let ok = mem_eq(bufaddr(x4s_s_rb), bufaddr(x4s_s_rr), 32);
+    st_commit_one();
+    if st_s_keep(jn) == 1 {
+        mem_copy(x4s_s_rti(st_s_top()), bufaddr(x4s_s_rb), 32);
+        x4s_s_num[st_s_top()] = rnum;
+    }
+    return ok;
+}
+
+// S: rollback post s (kind 3: the open block and the newest k kept blocks
+// undone, the root checked; redo 1 redoes the newest, k 1; kind 4: the
+// shipment's next part), then the tracked records shipped into the region.
+fn x4s_s_rbk(kind: u64, s: u64) -> u64 {
+    let aw = mem_sl(x4k_m(), X4K_SHB, X4S_C + 192, 64);
+    if kind == 3 {
+        let k = load64(x4s_slot(s, 8));
+        let redo = load64(x4s_slot(s, 16));
+        let ok = 1;
+        let jo = 0;
+        if st_in_block == StBlock.Open {
+            jo = st_dl_jn();
+        }
+        let top = st_s_top();
+        st_s_abort();
+        let sv = 0;
+        let rnum = 0;
+        if redo == 1 {
+            if k != 1 || st_s_kept() == 0 {
+                ok = 0;
+            } else {
+                rnum = x4s_s_num[st_s_top()];
+                mem_copy(bufaddr(x4s_s_rr), x4s_s_rti(st_s_top()), 32);
+                sv = st_s_save(x4s_s_sv(), X4S_GH);
+                if sv == 0 {
+                    ok = 0;
+                }
+            }
+        }
+        if ok == 1 && k > 0 {
+            if st_s_undo(k) != k {
+                ok = 0;
+            } else if st_s_kept() > 0 {
+                x4s_s_root(x4s_s_num[st_s_top()], bufaddr(x4s_s_rb));
+                ok = mem_eq(bufaddr(x4s_s_rb), x4s_s_rti(st_s_top()), 32);
+            } else if x4s_s_r0k == X4sR0k.Known {
+                x4s_s_root(0, bufaddr(x4s_s_rb));
+                ok = mem_eq(bufaddr(x4s_s_rb), bufaddr(x4s_s_r0), 32);
+            }
+        }
+        if ok == 1 && redo == 1 {
+            ok = x4s_s_redo(rnum, sv);
+            top = st_s_top();
+        }
+        store64(aw + 16, ok);
+        // the records the undo wrote back (each block's journal), when they
+        // fit: L puts xe's cells right from them (x4s_restore)
+        let g = mem_sl(x4s_gbm(), X4S_GB, 0, 2 * X4S_GH);
+        let tg = 0;
+        if load64(x4s_slot(s, 24)) == 0 {
+            tg = st_s_ship_j(g, 2 * X4S_GH, jo, top, k);
+        }
+        store64(aw + 32, tg);
+        put('X'); put('S'); put('U'); put(' ');
+        put_num(k); put(' ');
+        put_num(redo); put(' ');
+        put_num(ok); put(' ');
+        put_num(tg); put(' ');
+        put_num(jo); put(10);
+        flush();
+        if tg == 1 {
+            store64(aw, st_sj_shn);
+            store64(aw + 8, 0);
+            return 0;
+        }
+    }
+    let n = st_s_ship(mem_sl(x4s_gbm(), X4S_GB, 0, 2 * X4S_GH), 2 * X4S_GH);
+    store64(aw, n);
+    store64(aw + 8, st_s_more());
+    store64(aw + 32, 0);
     return 0;
 }
 
@@ -1352,6 +2163,8 @@ fn x4s_pub_held() -> u64 {
     let sh = x4k_m();
     let rq = mem_sl(sh, X4K_SHB, X4S_C, 8);
     let dn = mem_sl(sh, X4K_SHB, X4S_C + 64, 8);
+    // its undo: each close's journal kept (store/state.tl st_s_begin)
+    store64(mem_sl(sh, X4K_SHB, X4S_C + 216, 8), st_s_begin());
     let done = 0;
     let it = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
@@ -1367,10 +2180,12 @@ fn x4s_pub_held() -> u64 {
             let kind = load64(x4s_slot(s, 0));
             let tw = imp_now_us();
             let num = load64(x4s_slot(s, 8));
-            if st_in_block == StBlock.Between {
+            if st_in_block == StBlock.Between && kind <= 2 {
                 st_begin_any(num);
             }
-            if kind == 1 {
+            if kind == 3 || kind == 4 {
+                x4s_s_rbk(kind, s);
+            } else if kind == 1 {
                 let h0 = load64(x4s_slot(s, 16));
                 let h = load64(x4s_slot(s, 24));
                 let n = load64(x4s_slot(s, 32));
@@ -1402,11 +2217,13 @@ fn x4s_pub_held() -> u64 {
                     }
                     x3_r3c = 0;
                     let ta = imp_now_us();
+                    x3_vm = load64(x4s_slot(s, 56)) & 1;
                     x3_put_bal();
                     x3_dn = 0;
                     if h > h0 {
                         x3_put_nonce_at(h0, h);
                     }
+                    x3_vm = 0;
                     xn_root_early();
                     x4s_s_app = wadd(x4s_s_app, wsub(imp_now_us(), ta));
                     x4s_s_nh = wadd(x4s_s_nh, wsub(h, h0));
@@ -1427,7 +2244,16 @@ fn x4s_pub_held() -> u64 {
                 let tt = imp_now_us();
                 state_root_take(tk, mem_sl(sh, X4K_SHB, X4S_RT + 32 * (p & 7), 32));
                 let tc = imp_now_us();
+                let jn = st_dl_jn();
+                if st_s_kept() == X4S_UK {
+                    mem_copy(bufaddr(x4s_s_r0), x4s_s_rti(st_s_next()), 32);
+                    x4s_s_r0k = X4sR0k.Known;
+                }
                 st_commit_one();
+                if st_s_keep(jn) == 1 {
+                    mem_copy(x4s_s_rti(st_s_top()), mem_sl(sh, X4K_SHB, X4S_RT + 32 * (p & 7), 32), 32);
+                    x4s_s_num[st_s_top()] = num;
+                }
                 x4s_s_cmt = wadd(x4s_s_cmt, wsub(imp_now_us(), tc));
                 x4s_s_post = wadd(x4s_s_post, wsub(tt, tp));
                 x4s_s_take = wadd(x4s_s_take, wsub(tc, tt));

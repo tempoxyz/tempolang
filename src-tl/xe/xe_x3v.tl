@@ -523,6 +523,7 @@ fn xe_vfy_begin(hdr: u64) -> u64 {
     // be idle first: an answer a refused seal left pending is waited out
     // before the import writes the kept receipts Z shares (xe_x4.tl)
     x4_unpend();
+    x4s_at(1);                       // TL_XE_S: the state process at the block's parent (xe_x4.tl), before the cache is used
     if en == 0 {
         x3v_keep(hdr);               // the cache follows the block, its segment 0
         return 0;
@@ -1077,6 +1078,7 @@ fn x3s_undo() -> u64 {
     }
     x4_unpend();                     // TL_XE=4: the sealer idle before L writes the kept receipts it shares
     x3_init();
+    x4s_at(1);                       // TL_XE_S: the state process at the parent (xe_x4.tl), before the cache is used
     if x3_live == X3Live.Live {
         x3s_why[12] = wadd(x3s_why[12], 1);
         return 0;

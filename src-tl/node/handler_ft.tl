@@ -663,6 +663,7 @@ fn hd_ftk_pf(k: u64, stage: u64) -> u64 {
     if hd_ftk_seen(k32, out32) == 0 {
         keccak256(b, 64, out32);
     }
+    hd_seen_last(out32, k32);
     return hd_seen_note(out32);   // node/handler.tl
 }
 

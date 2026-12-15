@@ -2507,7 +2507,11 @@ fn xpp_fail(code: u64) -> u64 {
 // whose proposal takes it instead of building. N + 1 runs on N's
 // post-state as L holds it (N's overlay, xe's cells), never on S's tables.
 // Single proposer only: with more than one validator TL_XE_SP is refused
-// (xsp_refuse: off for the run, one line says so). A proposal at a later
+// (xsp_refuse: off for the run, one line says so). TL_XE_S alone rolls S
+// back for forks and view changes (xe_x4.tl "S's undo"); the held block's
+// paths below still halt, and a forced undo and redo under TL_XE_SP
+// (TL_XE_S_RBT) led to a block Rust refused two blocks later (Dec 15
+// 2026), so the refusal stays. A proposal at a later
 // view than the held block's (the view it was built for passed with no
 // block) on the same parent, epoch and parent view takes it re-viewed
 // (xsp_review); a BLOCKHASH of the proposal's block in the block built
@@ -2847,6 +2851,7 @@ fn xsp_on() -> u64 {
         i = i + 1;
     }
     ovl_rekey(old32, new32);
+    x4s_rekey(old32, new32);         // TL_XE_S's list of the blocks S applied (xe_x4.tl)
     i = 0;
     while i < XFN_N fuel XFN_N {
         if xfn_on[i] == 1 {

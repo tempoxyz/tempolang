@@ -1031,6 +1031,11 @@ fn ovl_seal_drop() -> u64 {
 
 @refines(rs_ovl_seal, rk_check_all) @span(d32, 32) fn ovl_seal(d32: u64) -> u64 {
     sf_init();
+    if sf_open == SfOpen.Open && st_in_block == StBlock.Open && sf_find(d32) != SF_NONE {
+        // a block sealed already (built again: the same digest, the same
+        // state): the seal log names it for this build too (xe/xe_x4.tl)
+        sf_sl_put(d32, st_number);
+    }
     if sf_open == SfOpen.Closed || st_in_block == StBlock.Between || sf_find(d32) != SF_NONE {
         ovl_seal_drop();
         return IfRes.Invalid;
@@ -1074,6 +1079,7 @@ fn ovl_seal_drop() -> u64 {
     sf_ov_cs[slot] = cs;
     sf_ov_cn[slot] = wsub(st_fc_mark(), cs);
     st_cp32(bufaddr(sf_ov_dg) + 32 * slot, d32);
+    sf_sl_put(d32, st_number);
     // the path holds live overlays only, so it is shorter than SF_OV_MAX
     // while a slot was free
     let dp = sf_depth;
@@ -1108,6 +1114,58 @@ fn ovl_seal_drop() -> u64 {
         return 0;
     }
     st_cp32(bufaddr(sf_ov_dg) + 32 * o, new32);
+    let i = 0;
+    while i < SF_SL fuel SF_SL {
+        if st_eq(bufaddr(sf_sl_d) + 32 * i, old32, 32) == 1 {
+            st_cp32(bufaddr(sf_sl_d) + 32 * i, new32);
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// The last SF_SL seals (xe/xe_x4.tl x4s_*: the digest each block the state
+// process applied was sealed under): seal c's digest and block number at
+// c % SF_SL, sf_nseal seals so far (ovl_rekey renames them too).
+const SF_SL = 64;
+var sf_nseal: u64;
+var sf_sl_d: [u8; 2048];
+var sf_sl_n: [u64; 64];
+@span(d32, 32) fn sf_sl_put(d32: u64, n: u64) -> u64 {
+    let i = sf_nseal & (SF_SL - 1);
+    st_cp32(bufaddr(sf_sl_d) + 32 * i, d32);
+    sf_sl_n[i] = n;
+    sf_nseal = wadd(sf_nseal, 1);
+    return 0;
+}
+@total fn ovl_nseal() -> u64 {
+    return sf_nseal;
+}
+// Seal c's digest into out32 and its block number, SF_NONE when the log
+// no longer holds it (or it has not happened).
+@span(out32, 32) fn ovl_seal_at(c: u64, out32: u64) -> u64 {
+    if c >= sf_nseal || sf_nseal - c > SF_SL {
+        return SF_NONE;
+    }
+    let i = c & (SF_SL - 1);
+    st_cp32(out32, bufaddr(sf_sl_d) + 32 * i);
+    return sf_sl_n[i];
+}
+// The digest of the block the tables are at (the lazy head settled first:
+// an open overlay's parent, the last sealed overlay on the path, else the
+// committed head) into out32: 1.
+@span(out32, 32) fn ovl_pos(out32: u64) -> u64 {
+    sf_init();
+    if sf_open == SfOpen.Open {
+        st_cp32(out32, sf_dig(sf_open_par));
+        return 1;
+    }
+    ovl_settle();
+    let x = SF_NONE;
+    if sf_depth > 0 {
+        x = sf_path[sf_depth - 1];
+    }
+    st_cp32(out32, sf_dig(x));
     return 1;
 }
 

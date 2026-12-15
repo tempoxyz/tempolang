@@ -7391,9 +7391,13 @@ const IMP_HX_BYTES = IMP_MAX_TX * 42;    // IMP_MAX_TX * HD_HX
 @halts("unreviewed") @span(return, 32) fn imp_b_rroot_m() -> u64 { if imp_b_rroot == 0 { exit(95); } return imp_b_rroot; }
 // The block's state calls (node/iface.tl; the backends are @legacy).
 fn imp_st_begin(number: BlockNum, proot: u64) -> u64 {
+    x4s_at(0);                       // TL_XE_S: the state process at the block's parent (xe/xe_x4.tl)
     return state_begin_block(number, proot);
 }
 @span(out32, 32) fn imp_st_root(out32: u64) -> u64 {
+    if imp_build == 0 && x4s_vroot(out32) == 1 {
+        return IfRes.Ok;             // TL_XE_S: a peer's block rooted by the state process
+    }
     return state_root(out32);
 }
 

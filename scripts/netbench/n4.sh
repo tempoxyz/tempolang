@@ -181,6 +181,15 @@ if [ "$VW" != 0 ]; then
   while [ "$(date +%s)" -lt "$TF" ]; do sleep 0.2; done
 fi
 taskset -pc "${FEED_CPUS:-188-191}" $$ > /dev/null
+# STALL="<i>:<at>:<dur> ..." (a test of view changes and forks): validator
+# <i> (2..5) stopped (SIGSTOP of its main process) <at> s into the feed for
+# <dur> s, then continued: its peers time its views out meanwhile, and it
+# comes back behind them, perhaps holding a block they went past
+for st in ${STALL:-}; do
+  IFS=: read -r si sa sd <<< "$st"
+  ( sleep "$sa"; p=$(pgrep -o -f "^$VAL 8${si}00 "); [ -n "$p" ] || exit 0
+    kill -STOP "$p"; echo "n4: stalled validator $si (pid $p) for $sd s"; sleep "$sd"; kill -CONT "$p" ) &
+done
 h0=$(head_of 2); ts=$(date +%s%3N)
 k=0
 for f in sig/f*; do

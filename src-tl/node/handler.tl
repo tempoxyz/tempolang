@@ -542,7 +542,19 @@ var hd_snk: [u8; HD_SNK_B];
 // out32 = seen[h32]'s slot (keccak256(h32 || pad32(HD_SEEN))), noted.
 @span(out32, 32, h32, 32) fn hd_seen_map(out32: u64, h32: u64) -> u64 {
     hd_map(out32, h32, 32, HD_SEEN);
+    hd_seen_last(out32, h32);
     return hd_seen_note(out32);
+}
+
+// The last seen slot mapped and its replay hash (xe/xe_x4.tl x4s_rd_nm:
+// with the state process, L's table lags for the entries hot segments
+// wrote; xe's seen table, by hash, answers them).
+var hd_slk: [u8; 32];
+var hd_slh: [u8; 32];
+@span(k32, 32, h32, 32) fn hd_seen_last(k32: u64, h32: u64) -> u64 {
+    hd_copy(bufaddr(hd_slk), k32, 32);
+    hd_copy(bufaddr(hd_slh), h32, 32);
+    return 0;
 }
 
 // A recovery worker's (node/propose.tl rcw_cls), off the validator's

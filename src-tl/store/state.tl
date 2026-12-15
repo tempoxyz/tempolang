@@ -4636,6 +4636,7 @@ var st_wbits: [u64; 1024];
     let i = 0;
     while i < an && bad == 0 fuel ST_D_CAP {
         let p = st_sl(buf, n, o, ST_DLA);
+        st_sj_jacct(p);
         if st_delta_acct(p, load64(p + 24), load64(p + 32), p + 40, p + 72, p + 104) == 0 {
             bad = 1;
         }
@@ -4646,6 +4647,9 @@ var st_wbits: [u64; 1024];
     while i < dn && bad == 0 fuel ST_D_CAP {
         let p2 = st_sl(buf, n, o, ST_DLS);
         let a0 = st_amk(p2);
+        if a0 != ST_FULL {
+            st_sj_jslot(a0, p2 + 24);
+        }
         if a0 == ST_FULL || st_delta_slot(a0, p2 + 24, p2 + 56) == 0 {
             bad = 1;
         }
@@ -4656,6 +4660,401 @@ var st_wbits: [u64; 1024];
         exit(83);
     }
     return 0;
+}
+
+// --- xe's state process: its undo (xe/xe_x4.tl x4s_*, TL_XE_S) -----------
+// S keeps the journal of each block it closes (every record as it was
+// before the block: st_jacct, st_jslot) for its last ST_SJ_K blocks instead
+// of forgetting it at the commit: st_s_keep copies it into a ring of
+// ST_SJ_K journals (one mapping, virtual until used), and st_s_undo(k)
+// writes the newest k kept journals back (the newest block first, each from
+// its last entry), so the tables are as they were before those blocks, every
+// record written back marked dirty (the next root follows). The records L
+// ships at a close (st_dl_apply) are journaled too while st_sj_on. S tracks
+// every record it writes or writes back (st_track_begin's bitmaps): st_s_ship
+// writes the tracked records at their values now in st_dl_ship's format and
+// clears their bits, so L can take them over its own tables (st_dl_apply)
+// after an undo. Off with TL_PW (the journal shared with the party helpers).
+const ST_SJ_K = 16;
+const ST_SJ_B = ST_SJ_K * ST_J_B;
+machine StSjOn {
+    Off, On;
+    * -> Off;
+    * -> On;
+}
+var st_sj_on: StSjOn;             // S: On while each closed block's journal is kept
+var st_sj_m: u64;                 // the kept journals (ST_SJ_B bytes: journal i at ST_J_B i)
+var st_sj_n: [u64; 16];           // kept journal i's entries
+var st_sj_t: u64;                 // the next kept journal's index
+@capacity(ST_SJ_K, drop) var st_sj_h: u64;   // journals kept (the newest at st_sj_t - 1)
+machine StSjMore {
+    Done, More;
+    * -> Done;
+    * -> More;
+}
+var st_sj_more: StSjMore;         // st_s_ship: More when it left tracked records for the next call
+
+// S: tracking from now, journals kept from the next close: 1, else 0.
+fn st_s_begin() -> u64 {
+    if st_pa != StPa.Off || st_j == 0 || st_ready == StReady.Unset || st_sj_m != 0 {
+        return 0;
+    }
+    st_sj_m = mpt_block(ST_SJ_B, 1);
+    if st_sj_m == 0 {
+        return 0;
+    }
+    st_track_begin();
+    st_sj_on = StSjOn.On;
+    return 1;
+}
+
+@span(return, ST_SJ_B) fn st_sj_mem() -> u64 {
+    if st_sj_m == 0 {
+        exit(82);
+    }
+    return st_sj_m;
+}
+
+// The journal's buffer (halts when none is mapped).
+@span(return, ST_J_B) fn st_jall() -> u64 {
+    if st_j == 0 {
+        exit(82);
+    }
+    return st_j;
+}
+
+// n bytes from s to d, a word at a time (n a multiple of 8).
+@span(d, n, s, n) fn st_wcopy(d: u64, s: u64, n: u64) -> u64 {
+    if n > ST_J_B {
+        return 0;
+    }
+    let w = n / 8;
+    let i = 0;
+    while i < w fuel 67108864 {
+        store64(d + 8 * i, load64(s + 8 * i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Kept journal s's entry j.
+@span(return, ST_J_REC) fn st_sj_ent(s: u64, j: u64) -> u64 {
+    return st_sl(st_sj_mem(), ST_SJ_B, wadd(wmul(s & (ST_SJ_K - 1), ST_J_B), wmul(j, ST_J_REC)), ST_J_REC);
+}
+
+@total fn st_s_more() -> u64 {
+    if st_sj_more == StSjMore.More {
+        return 1;
+    }
+    return 0;
+}
+
+@total fn st_s_kept() -> u64 {
+    if st_sj_on == StSjOn.Off {
+        return 0;
+    }
+    return st_sj_h;
+}
+
+// S (while st_sj_on): the shipped account at p20 journaled before
+// st_dl_apply writes it.
+@span(p20, 20) fn st_sj_jacct(p20: u64) -> u64 {
+    if st_sj_on == StSjOn.Off {
+        return 0;
+    }
+    let a0 = st_amk(p20);
+    if a0 != ST_FULL {
+        st_jacct(st_ar(a0));
+    }
+    return 0;
+}
+
+// S (while st_sj_on): slot slot32 of account record a0 journaled before
+// st_dl_apply writes it.
+@span(slot32, 32) fn st_sj_jslot(a0: u64, slot32: u64) -> u64 {
+    if st_sj_on == StSjOn.Off {
+        return 0;
+    }
+    let s0 = st_smk(st_ar(a0), slot32);
+    if s0 != ST_FULL {
+        st_jslot(st_sr(s0));
+    }
+    return 0;
+}
+
+// S: the block just committed (its journal's jn entries, in st_j) kept as
+// the newest, the oldest dropped when ST_SJ_K are kept. 1, else 0 (none
+// kept from here: st_sj_on 0).
+fn st_s_keep(jn: u64) -> u64 {
+    if st_sj_on == StSjOn.Off {
+        return 0;
+    }
+    let s = st_sj_t & (ST_SJ_K - 1);
+    if jn > ST_J_CAP || st_j == 0 {
+        st_sj_on = StSjOn.Off;
+        st_sj_h = 0;
+        return 0;
+    }
+    let nb = wmul(jn, ST_J_REC);
+    st_wcopy(st_sl(st_sj_mem(), ST_SJ_B, wmul(s, ST_J_B), nb), st_sl(st_jall(), ST_J_B, 0, nb), nb);
+    st_sj_n[s] = jn;
+    st_sj_t = (s + 1) & (ST_SJ_K - 1);
+    if st_sj_h < ST_SJ_K {
+        st_sj_h = st_sj_h + 1;
+    }
+    return 1;
+}
+
+// S, between blocks: the newest k kept blocks undone, the newest first: k,
+// else 0 (fewer kept, or a block open: nothing done).
+fn st_s_undo(k: u64) -> u64 {
+    if k > st_sj_h || st_in_block == StBlock.Open || st_sj_on == StSjOn.Off {
+        return 0;
+    }
+    let i = 0;
+    while i < k fuel ST_SJ_K {
+        let s = (st_sj_t + ST_SJ_K - 1) & (ST_SJ_K - 1);
+        let j = st_sj_n[s];
+        while j > 0 fuel ST_J_CAP {
+            j = j - 1;
+            st_undo(st_sj_ent(s, j));
+        }
+        st_sj_t = s;
+        if st_sj_h > 0 {
+            st_sj_h = st_sj_h - 1;
+        }
+        i = i + 1;
+    }
+    st_jep = wadd(st_jep, 1);
+    return k;
+}
+
+// S: the newest kept journal's index, and the next one's (the oldest's
+// when ST_SJ_K are kept).
+@total fn st_s_top() -> u64 {
+    return (st_sj_t + ST_SJ_K - 1) & (ST_SJ_K - 1);
+}
+@total fn st_s_next() -> u64 {
+    return st_sj_t & (ST_SJ_K - 1);
+}
+
+// S, between blocks: the records of the newest kept block's journal at
+// their values now into buf, as st_dl_ship writes them (written over the
+// tables again after its undo, they redo it): the bytes, 0 when none is
+// kept or they do not fit.
+@span(buf, cap) fn st_s_save(buf: u64, cap: u64) -> u64 {
+    if st_sj_on == StSjOn.Off || st_sj_h == 0 || st_in_block == StBlock.Open || st_jn != 0 || st_j == 0 {
+        return 0;
+    }
+    let s = st_s_top();
+    let jn = st_sj_n[s];
+    if jn > ST_J_CAP {
+        return 0;
+    }
+    // (between blocks the journal is empty: the kept one copied in, shipped)
+    let nb = wmul(jn, ST_J_REC);
+    st_wcopy(st_sl(st_jall(), ST_J_B, 0, nb), st_sl(st_sj_mem(), ST_SJ_B, wmul(s, ST_J_B), nb), nb);
+    st_jn = jn;
+    let n = st_dl_ship(buf, cap);
+    st_jn = 0;
+    return n;
+}
+
+// S: the open block (a hot post whose close never came) undone: 1, else 0.
+fn st_s_abort() -> u64 {
+    if st_in_block != StBlock.Open {
+        return 0;
+    }
+    bk_state_abort();
+    return 1;
+}
+
+
+// S, after an undo: the records of the journal entries the undo wrote back
+// (entries 0 .. jo of the open block's journal, st_j, which its abort
+// leaves in place, and kept journals top, top - 1, .. k of them, as they
+// were before st_s_undo) at their values now into buf, as st_s_ship writes
+// them, each record once (a tracked record's bit cleared as it goes: one
+// the undo wrote back is tracked). 1 when all fit (the bytes in
+// st_sj_shn), else 0 (then st_s_ship, which takes every tracked record, is
+// the way left).
+var st_sj_shn: u64;
+// Entry j of the open block's journal (b 0), else of kept journal s.
+@span(return, ST_J_REC) fn st_sj_or(b: u64, s: u64, j: u64) -> u64 {
+    if b == 0 {
+        return st_jent(j);
+    }
+    return st_sj_ent(s, j);
+}
+@span(buf, cap) fn st_s_ship_j(buf: u64, cap: u64, jo: u64, top: u64, k: u64) -> u64 {
+    st_sj_shn = 0;
+    if cap < 16 || jo > ST_J_CAP || k > ST_SJ_K || st_trk != StTrack.On || st_trk_a == 0 || st_trk_s == 0 {
+        return 0;
+    }
+    // the accounts first (the format puts them ahead of the slots), then the slots
+    let o = 16;
+    let an = 0;
+    let dn = 0;
+    let pass = 1;
+    while pass <= 2 fuel 2 {
+        let b = 0;
+        while b <= k fuel 17 {
+            // b 0: the open block's journal; b 1 .. k: kept journal top + 1 - b
+            let n = jo;
+            let s = 0;
+            if b > 0 {
+                s = wsub(wadd(top, ST_SJ_K + 1), b) & (ST_SJ_K - 1);
+                n = st_sj_n[s];
+            }
+            let j = 0;
+            while j < n fuel ST_J_CAP {
+                let r = st_sj_or(b, s, j);
+                let kind = load64(r);
+                if kind == 1 && pass == 1 {
+                    let a = st_ar(load64(r + 8));
+                    let ai = wsub(a, st_aslab) / ST_A_SIZE;
+                    let w = ai / 64;
+                    let m = st_bw_get(st_trk_a, st_awl, w);
+                    if ((m >> (ai & 63)) & 1) == 1 {
+                        if wadd(o, ST_DLA) > cap {
+                            return 0;
+                        }
+                        let p = st_sl(buf, cap, o, ST_DLA);
+                        store64(p, load64(a));
+                        store64(p + 8, load64(a + 8));
+                        store64(p + 16, load64(a + 16));
+                        store64(p + 24, load64(a + ST_A_EXISTS));
+                        store64(p + 32, load64(a + ST_A_NONCE));
+                        st_cp32(p + 40, a + ST_A_BAL);
+                        st_cp32(p + 72, a + ST_A_CH);
+                        st_cp32(p + 104, a + ST_A_CC);
+                        o = wadd(o, ST_DLA);
+                        an = wadd(an, 1);
+                        st_bw_put(st_trk_a, st_awl, w, m ^ (1 << (ai & 63)));
+                    }
+                } else if kind == 2 && pass == 2 {
+                    let sr = st_sr(load64(r + 8));
+                    let si = wsub(sr, st_sslab) / ST_S_SIZE;
+                    let w2 = si / 64;
+                    let m2 = st_bw_get(st_trk_s, st_swl, w2);
+                    if ((m2 >> (si & 63)) & 1) == 1 {
+                        if wadd(o, ST_DLS) > cap {
+                            return 0;
+                        }
+                        let ar = st_ar(load64(sr + ST_S_ACCT));
+                        let p2 = st_sl(buf, cap, o, ST_DLS);
+                        store64(p2, load64(ar));
+                        store64(p2 + 8, load64(ar + 8));
+                        store64(p2 + 16, load64(ar + 16));
+                        st_cp32(p2 + 24, sr + ST_S_RAW);
+                        st_cp32(p2 + 56, sr + ST_S_VAL);
+                        o = wadd(o, ST_DLS);
+                        dn = wadd(dn, 1);
+                        st_bw_put(st_trk_s, st_swl, w2, m2 ^ (1 << (si & 63)));
+                    }
+                }
+                j = j + 1;
+            }
+            b = b + 1;
+        }
+        pass = pass + 1;
+    }
+    store64(st_sl(buf, cap, 0, 8), an);
+    store64(st_sl(buf, cap, 8, 8), dn);
+    st_sj_shn = o;
+    return 1;
+}
+
+// Word w of the n-word bitmap m; and set to v.
+@span(m, n * 8) fn st_bw_get(m: u64, n: u64, w: u64) -> u64 {
+    return load64(st_sl(m, 8 * n, 8 * w, 8));
+}
+@span(m, n * 8) fn st_bw_put(m: u64, n: u64, w: u64, v: u64) -> u64 {
+    store64(st_sl(m, 8 * n, 8 * w, 8), v);
+    return 0;
+}
+
+// S: the tracked records at their values now into buf (cap bytes), as
+// st_dl_ship writes a block's (the two counts, the accounts, the slots), as
+// many as fit, their bits cleared; st_sj_more 1 when some are left. The
+// bytes (16 at least), 0 when cap is under 16 or nothing is tracked.
+@span(buf, cap) fn st_s_ship(buf: u64, cap: u64) -> u64 {
+    st_sj_more = StSjMore.Done;
+    if cap < 16 || st_trk_a == 0 || st_trk_s == 0 || st_trk != StTrack.On {
+        return 0;
+    }
+    let o = 16;
+    let an = 0;
+    let dn = 0;
+    let aw = wadd(st_an, 64) / 64;
+    if aw > st_awl {
+        aw = st_awl;
+    }
+    let w = 0;
+    while w < aw && st_sj_more == StSjMore.Done fuel 18446744073709551615 {
+        let m = st_bw_get(st_trk_a, st_awl, w);
+        let left = m;
+        let b = 0;
+        while m != 0 && b < 64 fuel 64 {
+            if ((m >> b) & 1) == 1 {
+                if wadd(o, ST_DLA) > cap {
+                    st_sj_more = StSjMore.More;
+                    break;
+                }
+                let a = st_ar(wadd(st_aslab, wmul(ST_A_SIZE, wadd(wmul(64, w), b))));
+                let p = st_sl(buf, cap, o, ST_DLA);
+                store64(p, load64(a));
+                store64(p + 8, load64(a + 8));
+                store64(p + 16, load64(a + 16));
+                store64(p + 24, load64(a + ST_A_EXISTS));
+                store64(p + 32, load64(a + ST_A_NONCE));
+                st_cp32(p + 40, a + ST_A_BAL);
+                st_cp32(p + 72, a + ST_A_CH);
+                st_cp32(p + 104, a + ST_A_CC);
+                o = wadd(o, ST_DLA);
+                an = wadd(an, 1);
+                left = left ^ (1 << b);
+            }
+            b = b + 1;
+        }
+        st_bw_put(st_trk_a, st_awl, w, left);
+        w = w + 1;
+    }
+    let sw = wadd(st_sn, 64) / 64;
+    if sw > st_swl {
+        sw = st_swl;
+    }
+    w = 0;
+    while w < sw && st_sj_more == StSjMore.Done fuel 18446744073709551615 {
+        let m2 = st_bw_get(st_trk_s, st_swl, w);
+        let left2 = m2;
+        let b2 = 0;
+        while m2 != 0 && b2 < 64 fuel 64 {
+            if ((m2 >> b2) & 1) == 1 {
+                if wadd(o, ST_DLS) > cap {
+                    st_sj_more = StSjMore.More;
+                    break;
+                }
+                let sr = st_sr(wadd(st_sslab, wmul(ST_S_SIZE, wadd(wmul(64, w), b2))));
+                let ar = st_ar(load64(sr + ST_S_ACCT));
+                let p2 = st_sl(buf, cap, o, ST_DLS);
+                store64(p2, load64(ar));
+                store64(p2 + 8, load64(ar + 8));
+                store64(p2 + 16, load64(ar + 16));
+                st_cp32(p2 + 24, sr + ST_S_RAW);
+                st_cp32(p2 + 56, sr + ST_S_VAL);
+                o = wadd(o, ST_DLS);
+                dn = wadd(dn, 1);
+                left2 = left2 ^ (1 << b2);
+            }
+            b2 = b2 + 1;
+        }
+        st_bw_put(st_trk_s, st_swl, w, left2);
+        w = w + 1;
+    }
+    store64(st_sl(buf, cap, 0, 8), an);
+    store64(st_sl(buf, cap, 8, 8), dn);
+    return o;
 }
 
 
