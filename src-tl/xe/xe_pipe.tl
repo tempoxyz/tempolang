@@ -2574,7 +2574,7 @@ var xsp_eb: [u8; 16];              // xsp_enc's RLP
 // TL_XE_SP_FILL=<ms> (20 under TL_XE_SP; 0 off: cb95484's behavior): the
 // build ahead fed. A proposal that built N + 1 right after N's selection
 // took a pool still refilling: the queue after it held less than a block
-// (xe_glue.tl xgg_q_full), so the next view waited out the node input's
+// (xpp_q_full), so the next view waited out the node input's
 // cadence (140-270 ms, a stall) although a block was held. With it the
 // leader, before building N + 1, waits (while S roots N, a wait it makes
 // anyway in x4s_take) until the ready queue holds a whole block or ms
@@ -2936,6 +2936,23 @@ fn xsp_on() -> u64 {
     return 1;
 }
 
+// 1 when the ready queue holds a whole block by the last selection's caps.
+// Here, not in xe_glue.tl, so builds of xe_pipe.tl without the validator's
+// glue (the offline builder, refck_x3, xe_nst) link.
+fn xpp_q_full() -> u64 {
+    let q = xe_src_ready();
+    if xpp_l_scap > 0 && q >= xpp_l_scap {
+        return 1;
+    }
+    if xpp_l_sn == 0 || xpp_l_budget == 0 {
+        return 0;
+    }
+    if wmul(q, xpp_l_sb) >= wmul(xpp_l_budget, xpp_l_sn) {
+        return 1;
+    }
+    return 0;
+}
+
 // TL_XE_SP_FILL's deadline (ms; 0 off), read once.
 fn xsp_fill_dl() -> u64 {
     if xsp_fr == 0 {
@@ -2951,7 +2968,7 @@ fn xsp_fill_dl() -> u64 {
 fn xsp_fill_wait(dl: u64) -> u64 {
     xsp_l_r0 = xe_src_ready();
     xsp_l_fw = 0;
-    if dl == 0 || xgg_q_full() == 1 {
+    if dl == 0 || xpp_q_full() == 1 {
         return 0;
     }
     let t0 = imp_now_us();
@@ -2959,7 +2976,7 @@ fn xsp_fill_wait(dl: u64) -> u64 {
     let it = 0;
     while it < 1000000000 fuel 1000000000 {
         let d = wsub(imp_now_us(), t0);
-        if xgg_q_full() == 1 {
+        if xpp_q_full() == 1 {
             xsp_l_fw = d;
             return 1;
         }

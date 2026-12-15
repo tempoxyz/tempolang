@@ -679,12 +679,22 @@ fn x3_vmap() -> u64 {
     return 0;
 }
 
+// Each mapped private at its first use when x3_vmap did not run (a build
+// without xe_glue.tl's xpv_init: the offline builder, refck_x3; no helpers
+// read them there). xpv_init calls both right after x3_vmap, so the
+// validator's block path never maps.
 @span(return, X3_VRB) fn x3_vrecm() -> u64 {
+    if x3_vrec_p == 0 {
+        x3_vrec_p = nd_mmap(X3_VRB);
+    }
     if x3_vrec_p == 0 { exit(99); }
     return x3_vrec_p;
 }
 
 @span(return, X3_VWB) fn x3_vrawm() -> u64 {
+    if x3_vraw_p == 0 {
+        x3_vraw_p = nd_mmap(X3_VWB);
+    }
     if x3_vraw_p == 0 { exit(99); }
     return x3_vraw_p;
 }
@@ -904,8 +914,9 @@ fn x3_rk_next(n: u64) -> u64 {
 // a verify record (x3_vrecm), X3_MKT for a record outside both (it keeps
 // no mark).
 @span(x, XR_SZ) fn x3_mki(x: u64) -> u64 {
-    let vb = x3_vrecm();
-    if x >= vb {
+    // no verify records before they are mapped (x3_vrecm): x is not one
+    let vb = x3_vrec_p;
+    if vb != 0 && x >= vb {
         let ov = x - vb;
         let iv = ov / XR_SZ;
         if iv < PR_MAXTX && ov == XR_SZ * iv {

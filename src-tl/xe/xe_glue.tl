@@ -124,7 +124,7 @@ var xgg_k42: [u8; 16] = "sv_send_us";
 // XP line then carries full=<proposals that skipped the cadence>.
 // TL_XE_FULL=2: the cadence skipped only when the ready queue, after the
 // block (its cuts back at the head), already holds a whole next block
-// (xgg_q_full): as many refs as the selection's count cap, or, at the
+// (xe_pipe.tl xpp_q_full): as many refs as the selection's count cap, or, at the
 // block's mean raw size, the selection's byte budget (PR_CAP - 65,536):
 // so a full block is followed by a full one, not by the small block
 // TL_XE_FULL=1 proposes from what arrived while it was built. Every
@@ -169,21 +169,6 @@ fn xgg_full_init() -> u64 {
     return xgg_full;
 }
 
-// 1 when the ready queue holds a whole block by the last selection's caps.
-fn xgg_q_full() -> u64 {
-    let q = xe_src_ready();
-    if xpp_l_scap > 0 && q >= xpp_l_scap {
-        return 1;
-    }
-    if xpp_l_sn == 0 || xpp_l_budget == 0 {
-        return 0;
-    }
-    if wmul(q, xpp_l_sb) >= wmul(xpp_l_budget, xpp_l_sn) {
-        return 1;
-    }
-    return 0;
-}
-
 // After a proposal that returned a block (ok 1): 0 when it was full.
 fn xgg_full_after(ok: u64) -> u64 {
     if xgg_full < 2 {
@@ -198,7 +183,7 @@ fn xgg_full_after(ok: u64) -> u64 {
         skip = 1;
     }
     if xgg_full == 3 {
-        skip = xgg_q_full();
+        skip = xpp_q_full();
     }
     // TL_XE_SP_FILL (xe_pipe.tl): a block held, built after its fill wait
     if skip == 0 && xsp_hold == XspHold.Held && xsp_hn > 0 && xsp_fill_dl() > 0 {
@@ -792,6 +777,8 @@ fn xpv_init() -> u64 {
     x3_accm();
     x4k_pre();                       // TL_X3_KW=1: x3_tsm's and x3_mka's mappings made shared first (xe_x4.tl)
     x3_vmap();                       // a peer block's records and raw bytes, shared (xe_x3.tl)
+    x3_vrecm();
+    x3_vrawm();
     x3_tsm();
     x3_rmm();
     x3_rsm();

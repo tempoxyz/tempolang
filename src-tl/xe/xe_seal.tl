@@ -2423,7 +2423,8 @@ fn xsl_lput(m: u64, k0: u64, k1: u64) -> u64 {
     }
     let vl = wadd(hl, tl);
     let o = xsl_lo;
-    if vl == 0 || vl > XSL_VMAX || o > XSL_SH || vl > XSL_SH - o {
+    // hl and tl each bounded too (xsl_vcopy's @pre): their sum wraps
+    if hl > XSL_VMAX || tl > XSL_VMAX || vl == 0 || vl > XSL_VMAX || o > XSL_SH || vl > XSL_SH - o {
         xsl_lid = 0;
         return 1;
     }
