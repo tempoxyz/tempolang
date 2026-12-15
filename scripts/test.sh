@@ -1800,13 +1800,15 @@ if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi_neg; then
   took xe_multi_neg
 fi
 # The same network with xe's state process (tests/xe/multi.sh S=1:
-# TL_XE=4 TL_XE_S=1, streamed verify on), and a test of its undo where
+# TL_XE=4 TL_XE_S=1, streamed verify on), and two tests of its undo where
 # L's tables lag S's and xe's cache is kept: _rbt (S_RBT=3: every third
 # close undone and redone, the cache put right from the records shipped
-# back, an account among them keeping its other balance cells). Each must
-# keep every check: no refusal, every transfer included, the full node
-# importing the chain.
-for sx in "xe_multi_s:" "xe_multi_s_rbt:S_RBT=3"; do
+# back, an account among them keeping its other balance cells) and _undo
+# (S_UNDO=7: every seventh streamed chunk fails after its kernel ran,
+# before its hot post, and the stream's run is taken back with its cells'
+# logged values). Each must keep every check: no refusal, every transfer
+# included, the full node importing the chain.
+for sx in "xe_multi_s:" "xe_multi_s_rbt:S_RBT=3" "xe_multi_s_undo:S_UNDO=7"; do
   sn=${sx%%:*}; se=${sx#*:}
   if [ -f tests/xe/multi.sh ] && grp xe && want "$sn"; then
     # shellcheck disable=SC2086

@@ -932,7 +932,7 @@ fn x3v_summary() -> u64 {
 // x3s_why counts the ends by reason: 1 positions, 2 a record, 3 not a 0x76
 // transaction the kernel takes, 4 not the hot shape (x3_prep), 5 its tokens,
 // 6 a fill, 7 the ring and seen reads, 8 a refused candidate, 9 gas, 10 the
-// kernel, 11 a revert, 12 the begin's guards.
+// kernel, 11 a revert, 12 the begin's guards, 13 a test's (TL_SV_UNDO_T).
 var x3s_n: u64;                    // its transactions run: positions 0 .. x3s_n
 var x3s_hf: u64;                   // its fork
 var x3s_left: u64;                 // its gas left (gas limit less shared gas, less each one's)
@@ -1010,6 +1010,125 @@ fn xe_sv_abort() -> u64 {
     return 0;
 }
 
+// TL_XE_S (xe_x4.tl, x4s_on at the stream's begin): every cell a chunk's
+// kernel run can write (each position's payer's fee-token and token
+// balances, its recipient's, the fee manager's fee-token balance and the
+// collected fees) logged as it was before the run (x3s_ulog), so x3s_undo
+// puts them back instead of dropping them: L's tables lag S's for the
+// balances earlier hot segments wrote, which only the cells hold (a cell
+// filled from them again would be stale), and the fee manager's cells are
+// read from xe's own (xe_x4.tl x4s_rd). Entry e: x3s_ul[3 e] the cell (t |
+// i << 8, i XE_MAXA: collected fees in token t), then its lo and hi.
+const X3S_UN = 163840;             // entries at most: PR_MAXTX positions of 5 cells
+var x3s_ul: [u64; 491520];         // 3 X3S_UN
+@capacity(X3S_UN, drop) var x3s_un: u64;   // entries logged (a full log marks the stream Over: x3s_undo drops)
+machine X3sUl {
+    Off, On, Over;
+    * -> Off;
+    * -> On;
+    * -> Over;
+}
+var x3s_ulo: X3sUl;                // On: this stream logs; Over: the log filled (x3s_undo drops)
+var x3s_n_ulr: u64;                // undos that put the cells back from the log
+
+// Cell (t, i) (i XE_MAXA: collected fees in token t) as it is now, logged.
+@pre(t < XE_NTOK && i <= XE_MAXA) fn x3s_ulog(t: u64, i: u64) -> u64 {
+    if x3s_un >= X3S_UN {
+        x3s_ulo = X3sUl.Over;
+        return 0;
+    }
+    let o = 3 * x3s_un;
+    x3s_ul[o] = t | (i << 8);
+    if i < XE_MAXA {
+        let c = xe_cell(t, i);
+        x3s_ul[o + 1] = load64(c);
+        x3s_ul[o + 2] = load64(c + 8);
+    } else {
+        let cl = mem_sl(xe_misc(), 512, XM_COLL + 16 * t, 16);
+        x3s_ul[o + 1] = load64(cl);
+        x3s_ul[o + 2] = load64(cl + 8);
+    }
+    x3s_un = x3s_un + 1;
+    return 0;
+}
+
+// The cells positions k0 .. k1 can write, logged before the kernel runs them.
+fn x3s_ulog_at(k0: u64, k1: u64) -> u64 {
+    if x3s_ulo != X3sUl.On {
+        return 0;
+    }
+    let fm = xi_fm;
+    let i = k0;
+    while i < k1 && i < PR_MAXTX fuel PR_MAXTX {
+        let r = x3_rec(i);
+        let s = xr_sender_idx(r);
+        let d = xr_recip_idx(r);
+        let tk = xr_token_col(r);
+        let fc = xr_fee_col(r);
+        if s >= XE_MAXA || d >= XE_MAXA || fm >= XE_MAXA || tk >= XE_NTOK || fc >= XE_NTOK {
+            x3s_ulo = X3sUl.Over;
+            return 0;
+        }
+        x3s_ulog(fc, s);
+        x3s_ulog(tk, s);
+        x3s_ulog(tk, d);
+        x3s_ulog(fc, fm);
+        x3s_ulog(fc, XE_MAXA);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The logged cells back, the newest first (the oldest value of each wins).
+fn x3s_ulog_undo() -> u64 {
+    let e = x3s_un;
+    while e > 0 && e <= X3S_UN fuel X3S_UN {
+        e = e - 1;
+        let o = 3 * e;
+        let w = x3s_ul[o];
+        let t = w & 255;
+        let i = w >> 8;
+        if t < XE_NTOK && i < XE_MAXA {
+            let c = xe_cell(t, i);
+            store64(c, x3s_ul[o + 1]);
+            store64(c + 8, x3s_ul[o + 2]);
+        } else if t < XE_NTOK && i == XE_MAXA {
+            let cl = mem_sl(xe_misc(), 512, XM_COLL + 16 * t, 16);
+            store64(cl, x3s_ul[o + 1]);
+            store64(cl + 8, x3s_ul[o + 2]);
+        }
+    }
+    x3s_un = 0;
+    x3s_n_ulr = wadd(x3s_n_ulr, 1);
+    return 0;
+}
+
+// TL_SV_UNDO_T=<n> (a test of x3s_undo; read once, default 0: off): every
+// n-th chunk whose kernel ran positions fails before its hot post
+// (x3s_why[13]), so its stream aborts with positions S never saw.
+var x3s_kut: [u8; 16] = "TL_SV_UNDO_T=";
+var x3s_ut: u64;
+machine X3sUtR {
+    Unread, Read;
+    Unread -> Read;
+}
+var x3s_utr: X3sUtR;
+var x3s_n_utc: u64;                // chunks counted for it
+fn x3s_ut_hit() -> u64 {
+    if x3s_utr == X3sUtR.Unread {
+        x3s_ut = imp_env(bufaddr(x3s_kut), 13, 0);
+        x3s_utr = X3sUtR.Read;
+    }
+    if x3s_ut == 0 {
+        return 0;
+    }
+    x3s_n_utc = wadd(x3s_n_utc, 1);
+    if x3s_n_utc % x3s_ut == 0 {
+        return 1;
+    }
+    return 0;
+}
+
 // The stream's kernel run taken back out of the arenas, so a stream that
 // ends without its block costs no cache drop (x3_drop: a new epoch, the
 // ring's coverage lost until it is held again): positions x3s_ran - 1 down
@@ -1019,11 +1138,13 @@ fn xe_sv_abort() -> u64 {
 // ran on stale (filled again from the node state, the parent's once the
 // glue rewound the open block). The rest the chunks filled or read is the
 // parent's (the open block held only the kernel's own writes), and the fee
-// manager's cells are read again every block. 1 done, 0 not (the cache is
-// then dropped at its next use).
+// manager's cells are read again every block. Under TL_XE_S the balance
+// cells and the fee manager's go back to their logged values instead
+// (x3s_ulog: L's tables lag S's), and a log that overflowed undoes
+// nothing. 1 done, 0 not (the cache is then dropped at its next use).
 fn x3s_undo() -> u64 {
     let n = x3s_ran;
-    if n > PR_MAXTX || x3_ptr0 >= XE_RN {
+    if n > PR_MAXTX || x3_ptr0 >= XE_RN || x3s_ulo == X3sUl.Over {
         return 0;
     }
     let mm = xe_mm();
@@ -1057,9 +1178,14 @@ fn x3s_undo() -> u64 {
         if s >= XI_MAX || d >= XI_MAX || tk >= XE_NTOK || fc >= XE_NTOK {
             return 0;
         }
-        store64(x3_ar(s) + X3_ABE + 8 * fc, 0);
-        store64(x3_ar(s) + X3_ABE + 8 * tk, 0);
-        store64(x3_ar(d) + X3_ABE + 8 * tk, 0);
+        if x3s_ulo != X3sUl.On {
+            store64(x3_ar(s) + X3_ABE + 8 * fc, 0);
+            store64(x3_ar(s) + X3_ABE + 8 * tk, 0);
+            store64(x3_ar(d) + X3_ABE + 8 * tk, 0);
+        }
+    }
+    if x3s_ulo == X3sUl.On {
+        x3s_ulog_undo();
     }
     store64(xe_misc() + XM_PTR, x3_ptr0);
     return 1;
@@ -1138,6 +1264,11 @@ fn x3s_undo() -> u64 {
     x3_live = X3Live.Live;
     mem_copy(bufaddr(x3_tag), par, 32);    // the arenas reflect the parent (dropped to it if they did not)
     x3s_ran = 0;
+    x3s_un = 0;
+    x3s_ulo = X3sUl.Off;
+    if x4s_on() == 1 {
+        x3s_ulo = X3sUl.On;          // TL_XE_S: the kernel's cells logged (x3s_ulog)
+    }
     x3s_arr = x3_arr;
     x3_arr = 1;
     x3r_step();
@@ -1327,6 +1458,7 @@ fn x3s_r1() -> u64 {
     }
     x3_n_rfn = wadd(x3_n_rfn, x3_l_rfn);
     x3_l_rfn = 0;
+    x3s_ulog_at(k0, k1);             // TL_XE_S: the cells the kernel can write, as they are
     // the kernel, in block order
     let mm = xe_mm();
     let wsb = xe_wsm();
@@ -1417,6 +1549,9 @@ fn x3s_r1() -> u64 {
     x3_h = h;
     x3_gas = gas;
     x3_ptr1 = load64(xe_misc() + XM_PTR);
+    if h > k0 && x3s_ut_hit() == 1 {
+        return x3s_fail(13);         // TL_SV_UNDO_T: the run never posted
+    }
     // the chunk's keys, then its writes and receipts into the open block
     // (xe_x3.tl xe_hot_put, the writer of the hot segment's cells, with
     // x3s_on: x3s_put over positions k0 .. h)
@@ -1499,7 +1634,7 @@ fn x3s_summary() -> u64 {
     x3s_kv(7, x3s_n_rh);
     x3s_kv(5, x3s_why[1]);
     let w = 2;
-    while w < 13 fuel 16 {
+    while w < 14 fuel 16 {
         put('/');
         put_num(x3s_why[w]);
         w = w + 1;
