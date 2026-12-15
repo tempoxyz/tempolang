@@ -991,6 +991,25 @@ var vq_from: [u64; VD_VQ];
 var vq_buf: [u8; 49152];
 var vq_head: u64;
 var vq_tail: u64;
+// When each queued vote arrived (sk_now_ms), for the deferral below.
+var vq_at: [u64; VD_VQ];
+
+// Votes are checked lazily, as commonware's voter batches them only once a
+// quorum could build a certificate: a queued vote that still needs a check
+// waits until it is vq_defer ms old, so the certificate its partials build
+// proves it (cct_proven) or makes it moot (cct_moot) instead of a pairing
+// per vote (checked on arrival, n4 at 300k spent ~2% of the consensus
+// thread on such votes, about one per vote received before its
+// certificate). A certificate that fails its check (cct_vbad grew) turns
+// the deferral off for VQ_URGENT ms, so the queued partials are checked
+// at once and cct_drop finds the faulty signer as before. TL_VQ_DEFER=<ms>
+// (default VQ_DEFER_DEF), 0 checks on arrival as before.
+const VQ_DEFER_DEF = 100;
+const VQ_URGENT = 2000;
+var vd_k_vqd: [u8; 16] = "TL_VQ_DEFER=";
+var vq_defer: u64;
+var vq_vbad: u64;
+var vq_urgent: u64;
 
 @span(m, n) fn vq_push(from: u64, m: u64, n: u64) -> u64 {
     if n > VD_VREC {
@@ -1004,6 +1023,7 @@ var vq_tail: u64;
     sx_copy(mem_sl(bufaddr(vq_buf), 49152, VD_VREC * e, n), m, n);
     vq_len[e] = n;
     vq_from[e] = from;
+    vq_at[e] = sk_now_ms();
     vq_head = wadd(vq_head, 1);
     return 1;
 }
@@ -1026,16 +1046,34 @@ fn vq_check() -> u64 {
     if VD_VBATCH == 1 {
         want = CWV_VBMAX;
     }
+    let now = sk_now_ms();
+    if cct_vbad != vq_vbad {
+        vq_vbad = cct_vbad;
+        vq_urgent = wadd(now, VQ_URGENT);
+    }
+    let lazy = vq_defer != 0 && now >= vq_urgent;
     let n = 0;
     let k = 0;
     while vq_tail != vq_head && n < want && k < 8 fuel 8 {
         let e = vq_tail % VD_VQ;
+        let need = vq_need(e);
+        // the oldest vote that needs a check is too young: it and every
+        // later one wait (vq_need again on a later call)
+        if need == 1 && lazy && now < wadd(vq_at[e], vq_defer) {
+            break;
+        }
         vq_tail = wadd(vq_tail, 1);
         k = k + 1;
-        if vq_need(e) == 1 {
+        if need == 1 {
             vq_be[n] = e;
             n = n + 1;
         }
+    }
+    if n == 0 {
+        if k > 0 {
+            return 1;
+        }
+        return 0;
     }
     if n >= 2 {
         cwv_vb_reset();
@@ -3485,6 +3523,7 @@ fn main() -> u64 {
     rv_init(sk_now_ms());
     sq_init();
     rv_trace = vd_verbose;
+    vq_defer = imp_env(bufaddr(vd_k_vqd), 12, VQ_DEFER_DEF);
     if jpath != 0 {
         bs_prealloc = imp_env(bufaddr(vd_k_bsp), 15, 128);
         rv_open(bufaddr(vd_jbuf), ep_strlen(bufaddr(vd_jbuf), VD_JCAP));
