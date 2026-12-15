@@ -1587,6 +1587,16 @@ fn st_x_flush() -> u64 {
 }
 const ST_AHEAD = 2097152;
 const ST_SPF = 6;
+// st_snew's freed records on their way: a cursor ST_FPK records down the
+// last account's free list, moved on with each record taken (its next
+// link read from a record prefetched that many takes before), each
+// record it reaches prefetched; restarted when the list's head is not the
+// one it left (another account's list, records freed since). Hints only.
+const ST_FPK = 8;
+var st_fpa: u64;           // the account record whose list it walks (0: none)
+var st_fph: u64;           // the list's head when it last moved
+var st_fpc: u64;           // the cursor (0: the list's end)
+var st_fpd: u64;           // records from that head to the cursor
 var st_apc: u64;           // st_ahead's chunks: account slab, slot slab
 var st_spc: u64;
 
@@ -1601,6 +1611,44 @@ fn st_q_flush() -> u64 {
     return 0;
 }
 
+// A slot record handle the slab holds whole (st_fpf's walk: any other
+// is not followed).
+fn st_fp_in(s: u64) -> u64 {
+    if s < st_sslab || wsub(s, st_sslab) >= st_sbytes || wsub(st_sbytes, wsub(s, st_sslab)) < ST_S_SIZE {
+        return 0;
+    }
+    return 1;
+}
+
+// Freed record f of account record a taken, its list's head now nx.
+fn st_fpf(a: u64, f: u64, nx: u64) -> u64 {
+    if st_fpa != a || st_fph != f || st_fpd == 0 {
+        st_fpa = a;
+        st_fpc = nx;
+        st_fpd = 0;
+    } else {
+        st_fpd = st_fpd - 1;
+    }
+    st_fph = nx;
+    let n = 0;
+    while n < 2 && st_fpd < ST_FPK && st_fpc != 0 fuel 2 {
+        if st_fp_in(st_fpc) == 0 {
+            st_fpc = 0;
+            return 0;
+        }
+        let nc = load64(st_sr(st_fpc) + ST_S_FNEXT);
+        if nc != 0 && st_fp_in(nc) == 1 {
+            prefetch(nc);
+            prefetch(wadd(nc, 64));
+            prefetch(wadd(nc, ST_S_SIZE - 8));
+        }
+        st_fpc = nc;
+        st_fpd = wadd(st_fpd, 1);
+        n = n + 1;
+    }
+    return 0;
+}
+
 // A zeroed slot record of account a for slot32 at table cell c: one of
 // a's freed records (st_sfree_one) when it has one, else the slab's next;
 // ST_FULL when the slab is used up.
@@ -1610,7 +1658,9 @@ fn st_q_flush() -> u64 {
         let fe = st_sr(f);
         if load64(fe + ST_S_ACCT) == 0 {
             // still on a's slot list: its link kept
-            store64(a + ST_A_FREE, load64(fe + ST_S_FNEXT));
+            let fx = load64(fe + ST_S_FNEXT);
+            store64(a + ST_A_FREE, fx);
+            st_fpf(a, f, fx);
             let nx = load64(fe + ST_S_NEXT);
             st_zero(fe, ST_S_SIZE);
             store64(fe + ST_S_ACCT, a);
