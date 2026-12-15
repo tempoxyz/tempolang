@@ -646,14 +646,14 @@ var xb_ref0: [u8; 64];           // its ref: 0, the record at the front of xb_re
 }
 
 // Case 21's planted hash k (homed at cell hh) at h: odd ones share the
-// tag of the transactions' hash (hh << 22 | 77 << 45), so only the ring's
+// tag of the transactions' hash (hh << 23 | 77 << 47), so only the ring's
 // whole hash tells them apart.
 @total @span(h, 32) @pre(k < 64) fn xb_phash(h: u64, hh: u64, k: u64) -> u64 {
     let tg = k + 100;
     if (k & 1) == 1 {
         tg = 77;
     }
-    store64(h, ((hh & XE_SMASK) << 22) | (tg << 45));
+    store64(h, ((hh & XE_SMASK) << 23) | (tg << 47));
     store64(h + 8, k + 1000);
     store64(h + 16, 0);
     store64(h + 24, 0);

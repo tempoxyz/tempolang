@@ -196,7 +196,7 @@ fn xk_t(t: u64) -> u64 {
         return 0;
     }
     let home = (XE_SCAP - 8 + (h & 15)) & XE_SMASK;
-    store64(p, (home << 22) | (((h >> 4) & 7) << 45) | ((wmul(h, 2654435761) ^ xk_salt[0]) & 4194303));
+    store64(p, (home << 23) | (((h >> 4) & 7) << 47) | ((wmul(h, 2654435761) ^ xk_salt[0]) & 8388607));
     store64(p + 8, (h & 65535) | ((xk_salt[1] & 0xffffffffffff) << 16));
     store64(p + 16, xk_salt[2]);
     store64(p + 24, h ^ xk_salt[3]);

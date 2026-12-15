@@ -197,7 +197,7 @@ var xy_wsf: u64;
 var xy_mut: u64;
 var xy_nacct: u64;
 var xy_marg: u64;
-@range(2999999) var xy_ptr0: u64;
+@range(5999999) var xy_ptr0: u64;
 var xy_now: u64;
 
 // this process's lists and maps
