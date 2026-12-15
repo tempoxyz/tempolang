@@ -33,7 +33,15 @@
 #
 # At the end it prints scripts/netbench/n4_steady.py's line: steady.py's
 # window over validator 0's finalized blocks (tps, fill, full=<blocks at
-# 32392>/<window blocks>) and lost=<fed - included>.
+# 32392>/<window blocks>) and lost=<fed - included>, then full_refused=<each
+# validator's admission refusals for a full pool, XadRej.Full>: at RATE
+# 300000 the pool ran at ~506k of its 524,288 slots and refused 177 to
+# 7,783 a validator a run, and a mempool-file line refused so was dropped,
+# so one all four refused was lost (TL_XE_S=1: lost=1 in 3 of 5 runs, Dec
+# 15 2026). Such a line goes to today's path now (src-tl/xe/xe_in.tl
+# xin_mf_redo), and TL_XE_MF_GAP=1 or TL_XE_S=1 stops the file's workers
+# (workers + 3) rings short of full (xin_init): 0 to 3 refused a run. CHECK=1
+# exits 1 unless lost=0 and full_refused is 0 on every validator.
 #
 # usage: W=<dir> VAL=<xe validator ELF> bash scripts/netbench/n4.sh
 # VAL built as the bench builds xe (r3's roots linked):
@@ -204,4 +212,15 @@ for p in $(pgrep -x "$(basename "$VAL")"); do kill -9 "$p" 2> /dev/null; done
 for i in 2 3 4 5; do v=$((i - 2)); mkdir -p validator-$v; { echo 'Started tempo-node.service'; cat o$i e$i; } > validator-$v/tempo-node.log; done
 # the journals (j<i>.blocks, ~2 GB a validator a run) go, keep.blocks stays
 cp j2.blocks keep.blocks 2> /dev/null; rm -rf sig j? j?.* m?
-echo "n4: RATE $RATE VW $VW: $(python3 "$R/scripts/netbench/n4_steady.py" "$W" "$NS")"
+ST=$(python3 "$R/scripts/netbench/n4_steady.py" "$W" "$NS")
+# admission's full-pool refusals (XadRej.Full, reason 10 of the "node: xin"
+# stats line's refused list) per validator: a mempool-file line refused so
+# takes today's path (xin_mf_redo), work the workers' threshold should spare
+FR=$(for i in 0 1 2 3; do grep -a 'node: xin in/adm' "validator-$i/tempo-node.log" | tail -n 1 | awk '{ n = 0; for (i = 1; i < NF; i++) if ($i == "refused") for (j = i + 1; j <= NF && $j ~ /^[0-9]+:[0-9]+$/; j++) { split($j, a, ":"); if (a[1] == 10) n = a[2] }; print n + 0 }'; done | paste -sd/)
+echo "n4: RATE $RATE VW $VW: $ST full_refused=${FR:-?}"
+# CHECK=1: exit 1 unless every fed transfer was included and no validator
+# refused one for a full pool (TL_XE_MF_GAP=1 or TL_XE_S=1 keeps the file's
+# workers (workers + 3) rings short of full, src-tl/xe/xe_in.tl xin_init)
+if [ "${CHECK:-0}" = 1 ]; then
+  echo "$ST" | grep -q ' lost=0$' && [ "$(echo "$FR" | tr '/' '\n' | awk '{ s += $1 } END { print s + 0 }')" = 0 ] || { echo "n4: CHECK failed: lost or full-pool refusals (full_refused=$FR)" >&2; exit 1; }
+fi

@@ -1806,9 +1806,15 @@ fi
 # back, an account among them keeping its other balance cells) and _undo
 # (S_UNDO=7: every seventh streamed chunk fails after its kernel ran,
 # before its hot post, and the stream's run is taken back with its cells'
-# logged values). Each must keep every check: no refusal, every transfer
-# included, the full node importing the chain.
-for sx in "xe_multi_s:" "xe_multi_s_rbt:S_RBT=3" "xe_multi_s_undo:S_UNDO=7"; do
+# logged values), and _full (S_FULL=8: xe's intake on, admission refuses
+# an eighth of the hot transfers as a full pool at every validator, and the
+# mempool files' workers forward those lines to today's path,
+# src-tl/xe/xe_in.tl xin_mf_redo; SVER=0: blocks with those general
+# records fall back from streamed verify as not hot, reason 3, so its
+# every-validator check does not apply). Each must keep every check: no
+# proposal refused, every transfer included, the full node importing the
+# chain.
+for sx in "xe_multi_s:" "xe_multi_s_rbt:S_RBT=3" "xe_multi_s_undo:S_UNDO=7" "xe_multi_s_full:S_FULL=8 SVER=0"; do
   sn=${sx%%:*}; se=${sx#*:}
   if [ -f tests/xe/multi.sh ] && grp xe && want "$sn"; then
     # shellcheck disable=SC2086
