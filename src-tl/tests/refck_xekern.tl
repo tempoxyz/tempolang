@@ -1376,8 +1376,6 @@ var rx_mwhy: u64;                    // why the kernel may answer XeStat.Slow (0
     let why = 0;
     if lk_kind[li] != XrKind.Hot {
         why = 1;
-    } else if snd == rcp {
-        why = 2;
     } else if (rx_cfg[lk_ftk[li] & 1] & XC_FEE) == 0 {
         why = 3;
     } else if (rx_fl[snd % 3] & (XF_SLOW | XF_WIDE)) != 0 {
@@ -2156,8 +2154,8 @@ var rx_pmold: [u64; 16];
     if rx_lane == 2 {
         let y = 1;
         while y < 10 fuel 10 {
-            if rx_c[RN_WHY + y] == 0 {
-                return 10 + y;
+            if y != 2 && rx_c[RN_WHY + y] == 0 {
+                return 10 + y;           // (2, a self-transfer: the kernel runs it)
             }
             y = y + 1;
         }
