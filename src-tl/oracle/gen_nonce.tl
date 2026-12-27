@@ -15,7 +15,7 @@
 //     EXTERNS2, [WITNESS: idx, the ring pointer], OP, CELLS.
 // The ENV kinds are raw-storage edits on the reference (docs/ARCHITECTURE.md, Oracle).
 
-const GN_CAPACITY = 3000000;
+const GN_CAPACITY = 6000000;
 const GN_WINDOW = 6;
 const GN_MSG_LEN = 80;
 

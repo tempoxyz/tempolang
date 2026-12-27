@@ -174,7 +174,7 @@ fn tlg_nonce_check_and_mark_expiring_nonce(a: u64) -> u64 {
         if lr_add(w + 1120, w + 1056, w + 1088) != 0 {
             return LR_FAULT;
         }
-        lr_set(w + 1152, 3000000, 0, 0, 0);
+        lr_set(w + 1152, 6000000, 0, 0, 0);
         if lr_cmp(w + 1120, w + 1152) == 0 {
             c = 1;
         }
@@ -216,7 +216,7 @@ var tlg_nonce_w: u64;
         tlg_nonce_w = 1;
         lr_set(bufaddr(tlg_nonce_wb) + 544, 18446744073709551615, 0, 0, 0);
         lr_set(bufaddr(tlg_nonce_wb) + 576, 300, 0, 0, 0);
-        lr_set(bufaddr(tlg_nonce_wb) + 608, 3000000, 0, 0, 0);
+        lr_set(bufaddr(tlg_nonce_wb) + 608, 6000000, 0, 0, 0);
         lr_set(bufaddr(tlg_nonce_wb) + 640, 30, 0, 0, 0);
         lr_set(bufaddr(tlg_nonce_wb) + 672, 300000, 0, 0, 0);
     }

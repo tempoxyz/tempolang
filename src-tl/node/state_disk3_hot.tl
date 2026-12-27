@@ -103,7 +103,7 @@ enum D3hRole {
     Builder,
 }
 
-const D3H_CAP = 3000000;            // ring capacity (T11; 300,000 before, within it)
+const D3H_CAP = 6000000;            // ring capacity (T11; 300,000 before, within it)
 // Before T11 the precompile's pointer wraps at 300,000 (node/pc_lg_nonce.tl
 // check_and_mark, its pre_t11 slot), from T11 at D3H_CAP. The tables hold
 // every index below D3H_CAP either way (a pre-T11 ring's indices from
@@ -115,9 +115,9 @@ const D3H_CAP = 3000000;            // ring capacity (T11; 300,000 before, withi
 // wrapped there, and one at or past 300,000 is a T11 ring.
 const D3H_CAP0 = 300000;
 const D3H_QB = 201326592;           // seen table: 4,194,304 cells of V2Q_E (48)
-const D3H_RB = 96000000;            // ring values: D3H_CAP * 32
-const D3H_SB = 96000000;            // seen values: D3H_CAP entries * 32
-const D3H_FB = 24000000;            // free seen entries: D3H_CAP * 8
+const D3H_RB = 192000000;            // ring values: D3H_CAP * 32
+const D3H_SB = 192000000;            // seen values: D3H_CAP entries * 32
+const D3H_FB = 48000000;            // free seen entries: D3H_CAP * 8
 const D3H_B = 417326592;            // all four
 const D3H_M = 417330688;            // and a 4096-byte header (the builder's words)
 const D3H_QMAX = 3565158;           // 85% of the cells: past this the set is not held

@@ -594,7 +594,7 @@ var nb_noacct_rd: u64;       // 1 once read
 // TL_NB_RING_LIVE=<j + 1> gives offset j's hash seen = TL_NB_RING_LEXP
 // (default 4) instead: still live when the pointer reaches it early (the
 // ring is full: the transaction is invalid until the block time passes it).
-const NB_RN = 3000000;
+const NB_RN = 6000000;
 var nb_ek10: [u8; 16] = "TL_NB_RING=";
 var nb_ek11: [u8; 24] = "TL_NB_RING_LIVE=";
 var nb_ek12: [u8; 24] = "TL_NB_RING_LEXP=";

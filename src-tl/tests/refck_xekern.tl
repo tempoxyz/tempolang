@@ -104,8 +104,8 @@ const RX_NOW0 = 1000;
 const RX_OFF = 1799999000;           // kernel time = model time + RX_OFF
 const RX_PS = 1000000000;            // kernel price units per model unit
 const RX_BGL = 1000000;              // block gas limit
-const RX_HA = 8388607;               // seen homes: the table's last cell (runs wrap)
-const RX_HB = 4194303;               //   2^22 - 1 (a shard boundary for 2 and 4 shards)
+const RX_HA = 16777215;              // seen homes: the table's last cell (runs wrap)
+const RX_HB = 8388607;               //   2^23 - 1 (a shard boundary for 2 and 4 shards)
 const RX_HC = 2097157;
 const RX_SALT2 = 6616814716312879509;
 const RX_SALT3 = 11400714819323198485;
@@ -302,7 +302,7 @@ const RN_WIDE = 29;
     if id == 5 {
         tx = 1;
     }
-    store64(p, (rx_home(id) << 22) | (tx << 45) | (id & 4194303));
+    store64(p, (rx_home(id) << 23) | (tx << 47) | (id & 8388607));
     store64(p + 8, 4369 ^ id);
     store64(p + 16, RX_SALT2);
     store64(p + 24, id ^ RX_SALT3);
@@ -780,7 +780,7 @@ var rx_sc: [u64; 80];                // RX_LV * 8
 @trusted("the driver's arena is XE_BYTES") fn rx_frame() -> u64 {
     rx_erase();
     let i = 0;
-    while i < XE_BYTES / 8 fuel 40894464 {
+    while i < XE_BYTES / 8 fuel 64225280 {
         if load64(rx_m + 8 * i) != 0 {
             return 8 * i + 1;
         }

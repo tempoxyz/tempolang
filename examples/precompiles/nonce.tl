@@ -53,7 +53,7 @@ ledger nonce;
 const U64_MAX: u256 = 18446744073709551615;
 // expiring_nonce_max_expiry_secs() and expiring_nonce_set_capacity() at T11+.
 const MAX_EXPIRY_SECS: u256 = 300;
-const CAPACITY: u256 = 3000000;
+const CAPACITY: u256 = 6000000;
 // The same before T11.
 const PRE_T11_MAX_EXPIRY_SECS: u256 = 30;
 const PRE_T11_CAPACITY: u256 = 300000;
@@ -71,7 +71,7 @@ extern block_timestamp: u256;
 extern pre_t11: bool;
 
 // The ring pointer stays in [0, CAPACITY) (it wraps at CAPACITY, not u32::MAX).
-invariant ptr_bound: expiring_nonce_ring_ptr < 3000000;
+invariant ptr_bound: expiring_nonce_ring_ptr < 6000000;
 
 // (A guard 'nonce_key != 0 before nonces' is not provable yet: the checker
 // does not carry a bytes32 != 0 require as a fact for guards.)

@@ -351,7 +351,7 @@ fn v3k_ring(ptr: u64, n: u64) -> u64 {
     let w = bufaddr(v3k_ix);
     let i = 0;
     while i < n && i < V3K_CAP fuel V3K_CAP {
-        let x = wadd(ptr, i) % 3000000;
+        let x = wadd(ptr, i) % 6000000;
         pf_zero(w, 32);
         let k = 0;
         while k < 8 fuel 8 {

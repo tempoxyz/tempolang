@@ -310,13 +310,13 @@ fn xpt_arg(i: u64, d: u64) -> u64 {
         return xpt_below(262144);
     }
     let b = xpt_below(10);
-    let e = 8388608;
+    let e = 16777216;
     if b < 7 {
-        e = 1048576 * (b + 1);
+        e = 2097152 * (b + 1);
     } else if b == 7 {
-        e = 2796203;
-    } else if b == 8 {
         e = 5592406;
+    } else if b == 8 {
+        e = 11184811;
     }
     return wsub(e, 1 + xpt_next() % 48);
 }
@@ -325,7 +325,7 @@ fn xpt_arg(i: u64, d: u64) -> u64 {
 // earlier hash's first word (the same tag, so lookups compare through the
 // ring).
 @total @span(h, 32) fn xpt_hash(h: u64) -> u64 {
-    let w0 = (xpt_next() & 0xFFFFE00000000000) | (xpt_home() << 22) | (xpt_next() & 4194303);
+    let w0 = (xpt_next() & 0xFFFF800000000000) | (xpt_home() << 23) | (xpt_next() & 8388607);
     if xpt_hn > 16 && xpt_below(10) == 0 {
         w0 = xpt_hseen[xpt_below(xpt_hn) & 1023];
     }
@@ -1137,15 +1137,15 @@ fn xpt_wscheck(k: u64, p: u64) -> u64 {
         return 0;
     }
     if i < 8 {
-        return 1048576 * i - 64;
+        return 2097152 * i - 64;
     }
     if i == 8 {
-        return 2796203 - 64;
-    }
-    if i == 9 {
         return 5592406 - 64;
     }
-    return 8388608 - 64;
+    if i == 9 {
+        return 11184811 - 64;
+    }
+    return 16777216 - 64;
 }
 
 @total fn xpt_wlen(i: u64) -> u64 {
