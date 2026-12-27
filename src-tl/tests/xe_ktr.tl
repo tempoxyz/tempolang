@@ -520,9 +520,6 @@ fn xk_oos(b: u64, r: u64, j: u64) -> u64 {
     if kind != XrKind.Hot {
         return 1;
     }
-    if snd == rcp {
-        return 2;
-    }
     if (xk_cfg[ftk] & XC_FEE) == 0 {
         return 3;
     }
