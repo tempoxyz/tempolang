@@ -75,11 +75,11 @@ const BS_MAGIC = 1396855892;
 const BS_CMAX = 1024;
 // A block up to the proposer's cap (node/propose.tl PR_CAP, 8 MiB): a larger
 // one was never stored, so peers could not serve it to a validator catching up.
-const BS_BMAX = 8388608;
+const BS_BMAX = 16777216;
 // BS_HDR + BS_CMAX + BS_BMAX: the largest record, the size of bs_wbuf
-const BS_RMAX = 8389696;
+const BS_RMAX = 16778304;
 // BS_CMAX + BS_BMAX: the largest body
-const BS_BODYMAX = 8389632;
+const BS_BODYMAX = 16778240;
 const BS_FNV0 = 14695981039346656037;
 const BS_FNVP = 1099511628211;
 const BS_GOLD = 11400714819323198485;
@@ -164,7 +164,7 @@ fn bs_tab(k: u64, i: u64) -> u64 {
     return bs_wbuf;
 }
 
-@span(dst, n, src, n) @pre(n <= 8389632) fn bs_cpy(dst: u64, src: u64, n: u64) -> u64 {
+@span(dst, n, src, n) @pre(n <= 16778240) fn bs_cpy(dst: u64, src: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 4294967296 {
         mem_st8(dst, n, i, mem_ld8(src, n, i) & 255);
@@ -215,20 +215,20 @@ fn bs_tab(k: u64, i: u64) -> u64 {
 // instead: a block is megabytes, copied on the validator's thread (rv_store
 // of each block proposed or received, bs_wput of each finalized one), and
 // the word loop took about 1.7 ms a copy of a 300k tx/s block.
-@span(dst, n, src, n) @pre(n <= 8389632) fn bs_mv(dst: u64, src: u64, n: u64) -> u64 {
+@span(dst, n, src, n) @pre(n <= 16778240) fn bs_mv(dst: u64, src: u64, n: u64) -> u64 {
     if n >= 4096 && xj_cpf != 0 {
         xj_copy(dst, src, n);
         return n;
     }
     let i = 0;
-    while i < n fuel 1048704 {
+    while i < n fuel 2097280 {
         if n - i < 8 {
             break;
         }
         store64(dst + i, load64(src + i));
         i = i + 8;
     }
-    while i < n fuel 8389632 {
+    while i < n fuel 16778240 {
         store8(dst + i, load8(src + i));
         i = i + 1;
     }
@@ -257,7 +257,7 @@ fn bs_tab(k: u64, i: u64) -> u64 {
     return bs_get32(a) | (bs_get32(a + 4) << 32);
 }
 
-@span(a, n) @pre(n <= 8389632) fn bs_fnv(h: u64, a: u64, n: u64) -> u64 {
+@span(a, n) @pre(n <= 16778240) fn bs_fnv(h: u64, a: u64, n: u64) -> u64 {
     let x = h;
     let i = 0;
     while i < n fuel 4294967296 {
@@ -275,8 +275,8 @@ fn bs_tab(k: u64, i: u64) -> u64 {
 // an 8 MiB block's sum took ~10 ms of the writer that bs_durable waits on
 // at every finalization (fin_us's bs_us); 8 chains of words take ~0.5 ms.
 const BS_SUM2 = 1;
-const BS_LSTEPS = 131089;          // BS_BODYMAX / 64 + 1
-@span(a, n) @pre(n <= 8389632) fn bs_lanes(h: u64, a: u64, n: u64) -> u64 {
+const BS_LSTEPS = 262161;          // BS_BODYMAX / 64 + 1
+@span(a, n) @pre(n <= 16778240) fn bs_lanes(h: u64, a: u64, n: u64) -> u64 {
     let a0 = h ^ 1;
     let a1 = h ^ 2;
     let a2 = h ^ 3;
@@ -315,7 +315,7 @@ const BS_LSTEPS = 131089;          // BS_BODYMAX / 64 + 1
 
 // Checksum of a record at r (header, then body bytes of body), by the
 // header's sum kind (word 12).
-@span(r, BS_RMAX) @pre(body <= 8389632) fn bs_sum(r: u64, body: u64) -> u64 {
+@span(r, BS_RMAX) @pre(body <= 16778240) fn bs_sum(r: u64, body: u64) -> u64 {
     let h = bs_fnv(BS_FNV0, r, 56);
     if bs_get32(r + 12) == BS_SUM2 {
         return bs_lanes(h, r + BS_HDR, body);
@@ -911,7 +911,7 @@ fn bs_durable() -> u64 {
 const BS_WRN = 67108864;
 const BS_WE = 16;
 // BS_WE + BS_RMAX: an entry's span
-const BS_WSPAN = 8389712;
+const BS_WSPAN = 16778320;
 // control page words (each written by one side)
 const BS_W_HEAD = 0;       // ring bytes published (producer)
 const BS_W_TAIL = 64;      // ring bytes released (writer)

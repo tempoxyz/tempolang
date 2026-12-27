@@ -249,7 +249,7 @@ const XSL_S_BON = 48;             // the caller's: XSL_BB, the helper writes eac
 const XSL_S_BOK = 80;             // the helper's: the sequence number whose list xsl_bb holds (0: none)
 const XSL_S_BT = 88;              // the helper's: that list's items' bytes, from XSL_BODY
 const XSL_BODY = 131072;          // where the items start: room for the block's header before them
-const XSL_BB = 8519680;           // XSL_BODY + xe_pipe.tl's XPP_CAP
+const XSL_BB = 16908288;           // XSL_BODY + xe_pipe.tl's XPP_CAP
 const XSL_NOLIST = 18446744073709551615;
 machine XslBbWant {
     Off, On = 1;

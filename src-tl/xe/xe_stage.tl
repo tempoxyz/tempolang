@@ -103,7 +103,7 @@ const XSG_L_PID = 16;
 const XSG_L_SLP = 24;              //   1 while it sleeps
 
 // a slot (XSG_SLOTB bytes): header, refs, cells, outputs
-const XSG_SLOTB = 409600;
+const XSG_SLOTB = 802816;
 const XSG_B_EPOCH = 0;             // the epoch in the slot
 const XSG_B_PHASE = 8;             // XSG_P_* bits
 const XSG_B_NUM = 16;              // block number
@@ -132,11 +132,11 @@ const XSG_B_CB = 128;              // coinbase (20 bytes)
 const XSG_B_PDIG = 160;            // parent digest (32)
 const XSG_B_DIG = 192;             // the block's digest once SEALED (32)
 const XSG_B_REFS = 4096;           // n u32 refs (XSG_NMAX)
-const XSG_B_CELLS = 135168;        // n result cells, 8 bytes each (XSG_B_REFS + 4 XSG_NMAX)
-const XSG_B_OUT = 397312;          // + 1536 k: stage k's output area (XSG_B_CELLS + 8 XSG_NMAX)
+const XSG_B_CELLS = 266240;        // n result cells, 8 bytes each (XSG_B_REFS + 4 XSG_NMAX)
+const XSG_B_OUT = 790528;          // + 1536 k: stage k's output area (XSG_B_CELLS + 8 XSG_NMAX)
 const XSG_OUTB = 1536;
-const XSG_NMAX = 32768;            // transactions a block (PR_MAXTX)
-const XSG_REGB = 3309568;          // XSG_CTLB + XSG_NB * XSG_SLOTB, rounded up to 4 KiB
+const XSG_NMAX = 65536;            // transactions a block (PR_MAXTX)
+const XSG_REGB = 6455296;          // XSG_CTLB + XSG_NB * XSG_SLOTB, rounded up to 4 KiB
 
 // phase bits
 const XSG_P_POSTED = 1;

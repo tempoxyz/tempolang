@@ -684,7 +684,7 @@ const D3B_RESPAWN = 8;
 // the post's start
 var d3b_v: [u64; 16];
 var d3b_kon: [u8; 16] = "TL_D3_PW=";
-var d3b_sel: [u64; 32768];        // the job's selection (pr_sel), kept for the take's header
+var d3b_sel: [u64; 65536];        // the job's selection (pr_sel), kept for the take's header
 var d3b_real: [u8; 32];           // worker: P's digest (imp_b_preal)
 var d3b_key: [u8; 32];            // worker: its receipts' key
 var d3b_fr: [u8; 32];            // L: the take's beneficiary
